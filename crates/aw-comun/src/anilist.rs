@@ -229,6 +229,15 @@ pub struct Relaciones {
     pub edges: Vec<Relacion>,
 }
 
+/// Episodios y secuela de un anime (ver [`Cliente::info_medio`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InfoMedio {
+    pub id: u64,
+    pub episodios: Option<u32>,
+    pub titulo: String,
+    pub secuela: Option<u64>,
+}
+
 /// Resultado de una búsqueda de anime.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResultadoBusqueda {
@@ -420,6 +429,47 @@ impl Cliente {
             .consulta(QUERY, json!({ "q": texto, "n": cuantos }))
             .await?;
         Ok(r.pagina.media)
+    }
+
+    /// Datos mínimos de un anime para repartir episodios con numeración continua entre
+    /// temporadas: número de episodios y secuela.
+    pub async fn info_medio(&self, media_id: u64) -> Resultado<InfoMedio> {
+        #[derive(Deserialize)]
+        struct R {
+            #[serde(rename = "Media")]
+            media: M,
+        }
+        #[derive(Deserialize)]
+        struct M {
+            id: u64,
+            episodes: Option<u32>,
+            title: TituloCorto,
+            relations: Relaciones,
+        }
+        const QUERY: &str = r#"query($id: Int) { Media(id: $id, type: ANIME) {
+            id episodes title { userPreferred }
+            relations { edges { relationType(version: 2) node { id type format status title { userPreferred } } } }
+        } }"#;
+        let r: R = self.consulta(QUERY, json!({ "id": media_id })).await?;
+        let m = r.media;
+        // Secuela: preferir la temporada de TV a películas u OVAs.
+        let secuela = m
+            .relations
+            .edges
+            .iter()
+            .filter(|e| e.tipo == "SEQUEL" && e.node.tipo == "ANIME")
+            .min_by_key(|r| match r.node.format.as_deref() {
+                Some("TV") => 0,
+                Some("TV_SHORT" | "ONA") => 1,
+                _ => 2,
+            })
+            .map(|r| r.node.id);
+        Ok(InfoMedio {
+            id: m.id,
+            episodios: m.episodes,
+            titulo: m.title.preferido,
+            secuela,
+        })
     }
 
     /// Descarga un archivo (p. ej. una portada).

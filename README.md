@@ -83,7 +83,8 @@ Barra superior con secciones: **Lista**, **Biblioteca** y **Torrents** (fase 3).
 Pestañas Viendo (incluye lo que estás reviendo, marcado con ↻) · Pendiente · En pausa ·
 Completado · Abandonado. Color del título:
 
-- **verde**: el siguiente episodio ya está en el servidor
+- **verde**: el siguiente episodio ya está en el servidor (la columna «Servidor» muestra qué
+  episodios hay, p. ej. `6-8,10,12`; en verde si está el siguiente)
 - **amarillo**: hay episodios emitidos sin ver
 - **magenta**: lo estás reviendo
 
@@ -114,7 +115,10 @@ Los archivos del servidor, con dos vistas: **Sin identificar** y **Todos** (`←
 `Intro` abre el diálogo para vincular un archivo:
 
 1. Escribe para buscar: salen primero los anime de tu lista (★) y luego los de AniList.
-   La última opción, «Ignorar», sirve para openings, extras, etc.
+   La última opción, «Ignorar», sirve para openings, extras, etc. A la derecha hay una vista
+   previa del anime seleccionado (portada, títulos, temporada, estudio, sinopsis).
+   `Ctrl+A` lo abre en AniList y `Ctrl+P` abre el archivo en mpv para ver qué es
+   (sin marcar nada como visto).
 2. Elige a qué se aplica: **todos los archivos con ese título** (también los episodios que se
    descarguen después), **toda la carpeta** o **solo ese archivo**. Si la serie sigue numerando
    desde la temporada anterior (p. ej. `S2 - 25`), escribe el episodio real (1) y se aplicará

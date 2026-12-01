@@ -3,7 +3,7 @@
 use aw_comun::api::{Alcance, Origen};
 
 use super::*;
-use crate::tui::app::{PasoVinculo, Vinculo, VistaBiblioteca};
+use crate::tui::app::{PasoVinculo, VistaBiblioteca};
 
 pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
     if !app.tiene_servidor() {
@@ -226,8 +226,22 @@ fn tamaño(bytes: u64) -> String {
     }
 }
 
-pub(super) fn dibujar_vincular(f: &mut Frame, v: &mut Vinculo) {
-    let area = centrado(f.area(), 84, 24);
+/// Diálogo de vincular: casi a pantalla completa, con la lista a la izquierda y una vista
+/// previa (portada, títulos, sinopsis) del anime seleccionado a la derecha.
+pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App) {
+    let App {
+        modo,
+        fichas,
+        portadas,
+        picker,
+        ..
+    } = app;
+    let Modo::Vincular(v) = modo else { return };
+
+    let pantalla = f.area();
+    let ancho = pantalla.width.saturating_sub(6).min(150);
+    let alto = pantalla.height.saturating_sub(2);
+    let area = centrado(pantalla, ancho, alto);
     f.render_widget(Clear, area);
     let titulo = match v.paso {
         PasoVinculo::Buscar => " Vincular archivo · 1/2: elegir anime ",
@@ -235,9 +249,11 @@ pub(super) fn dibujar_vincular(f: &mut Frame, v: &mut Vinculo) {
     };
     let ayuda = match v.paso {
         PasoVinculo::Buscar => {
-            " escribe para buscar · ↑/↓ elegir · Intro siguiente · Esc cancelar "
+            " escribe para buscar · ↑/↓ elegir · Intro siguiente · Ctrl+A ver en AniList · Ctrl+P ver el archivo · Esc cancelar "
         }
-        PasoVinculo::Alcance => " ↑/↓ alcance · números: episodio · Intro vincular · Esc volver ",
+        PasoVinculo::Alcance => {
+            " ↑/↓ alcance · números: episodio · Intro vincular · Ctrl+P ver el archivo · Esc volver "
+        }
     };
     let exterior = bloque(titulo)
         .title_bottom(Line::from(ayuda).right_aligned())
@@ -245,15 +261,27 @@ pub(super) fn dibujar_vincular(f: &mut Frame, v: &mut Vinculo) {
     let interior = exterior.inner(area);
     f.render_widget(exterior, area);
 
+    // Ruta completa (con la carpeta, que a menudo ayuda a saber qué es).
     let [cabecera, cuerpo] =
-        Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).areas(interior);
+        Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).areas(interior);
     f.render_widget(
         Paragraph::new(Line::from(vec![
             Span::styled("Archivo: ", Style::new().fg(ACENTO)),
-            Span::styled(v.archivo.nombre().to_string(), Style::new().dark_gray()),
-        ])),
+            Span::styled(v.archivo.ruta.clone(), Style::new().fg(Color::Gray)),
+        ]))
+        .wrap(Wrap { trim: true }),
         cabecera,
     );
+
+    let ancho_previa = (cuerpo.width * 2 / 5).max(30).min(cuerpo.width / 2);
+    let [cuerpo, _, previa] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(2),
+        Constraint::Length(ancho_previa),
+    ])
+    .areas(cuerpo);
+    let elegido = v.elegido().map(|c| (c.media_id, c.titulo.clone()));
+    dibujar_vista_previa(f, picker, portadas, fichas, elegido, previa);
 
     match v.paso {
         PasoVinculo::Buscar => {
@@ -271,28 +299,32 @@ pub(super) fn dibujar_vincular(f: &mut Frame, v: &mut Vinculo) {
             }
             f.render_widget(Paragraph::new(Line::from(spans)), entrada);
 
+            // Dos líneas por candidato: título (entero si cabe) y detalle debajo.
             let items: Vec<ListItem> = v
                 .candidatos
                 .iter()
                 .map(|c| {
-                    let mut spans = vec![if c.en_lista {
+                    let marca = if c.en_lista {
                         Span::styled("★ ", Style::new().fg(Color::Yellow))
                     } else {
                         Span::raw("  ")
-                    }];
+                    };
                     let estilo = if c.media_id.is_none() {
                         Style::new().fg(Color::Gray).italic()
                     } else {
-                        Style::new()
+                        Style::new().bold()
                     };
-                    spans.push(Span::styled(c.titulo.clone(), estilo));
+                    let mut lineas = vec![Line::from(vec![
+                        marca,
+                        Span::styled(c.titulo.clone(), estilo),
+                    ])];
                     if !c.detalle.is_empty() {
-                        spans.push(Span::styled(
+                        lineas.push(Line::from(Span::styled(
                             format!("  {}", c.detalle),
                             Style::new().fg(Color::Gray),
-                        ));
+                        )));
                     }
-                    ListItem::new(Line::from(spans))
+                    ListItem::new(lineas)
                 })
                 .collect();
             let lista_w = List::new(items)
@@ -365,4 +397,139 @@ pub(super) fn dibujar_vincular(f: &mut Frame, v: &mut Vinculo) {
             f.render_stateful_widget(lista_w, opciones, &mut v.alcance);
         }
     }
+}
+
+/// Vista previa del candidato: portada a la izquierda y título completo, otros títulos,
+/// formato, géneros y sinopsis a la derecha (o debajo si no hay sitio).
+fn dibujar_vista_previa(
+    f: &mut Frame,
+    picker: &Picker,
+    portadas: &mut HashMap<u64, Carga<Portada>>,
+    fichas: &HashMap<u64, Carga<Ficha>>,
+    elegido: Option<(Option<u64>, String)>,
+    area: Rect,
+) {
+    let bloque = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().dark_gray())
+        .title(" Vista previa ")
+        .padding(Padding::new(1, 1, 0, 0));
+    let interior = bloque.inner(area);
+    f.render_widget(bloque, area);
+
+    let tenue = Style::new().fg(Color::Gray);
+    let Some((media_id, titulo)) = elegido else {
+        return;
+    };
+    let Some(id) = media_id else {
+        let texto = vec![
+            Line::from(Span::styled("Ignorar", Style::new().bold())),
+            Line::default(),
+            Line::from(Span::styled(
+                "Para openings, endings, extras o archivos que no son de ningún anime. \
+                 No contarán como episodios ni aparecerán en «Sin identificar».",
+                tenue,
+            )),
+        ];
+        f.render_widget(Paragraph::new(texto).wrap(Wrap { trim: true }), interior);
+        return;
+    };
+
+    let ficha = match fichas.get(&id) {
+        Some(Carga::Lista(ficha)) => ficha,
+        otro => {
+            let estado = match otro {
+                Some(Carga::Error(e)) => format!("No se pudo cargar: {e}"),
+                _ => "cargando…".into(),
+            };
+            let texto = vec![
+                Line::from(Span::styled(titulo, Style::new().bold())),
+                Line::default(),
+                Line::from(Span::styled(estado, tenue)),
+            ];
+            f.render_widget(Paragraph::new(texto).wrap(Wrap { trim: true }), interior);
+            return;
+        }
+    };
+
+    // Portada al lado del texto si hay anchura; si no, encima y más pequeña.
+    let (area_portada, area_texto) = if interior.width >= 50 {
+        let [p, _, t] = Layout::horizontal([
+            Constraint::Length(interior.width * 2 / 5),
+            Constraint::Length(2),
+            Constraint::Fill(1),
+        ])
+        .areas(interior);
+        (p, t)
+    } else {
+        let alto = (interior.height / 2).max(6);
+        let [p, t] =
+            Layout::vertical([Constraint::Length(alto), Constraint::Fill(1)]).areas(interior);
+        let ancho = (interior.width / 2).max(12);
+        (
+            Rect { width: ancho, ..p },
+            Rect {
+                y: t.y + 1,
+                height: t.height.saturating_sub(1),
+                ..t
+            },
+        )
+    };
+    super::dibujar_portada(f, picker, portadas, id, area_portada);
+
+    let t = &ficha.titulo;
+    let mut lineas = vec![Line::from(Span::styled(
+        t.preferido.clone(),
+        Style::new().fg(ACENTO).bold(),
+    ))];
+    let mut otros: Vec<&str> = [
+        t.romaji.as_deref(),
+        t.english.as_deref(),
+        t.native.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|s| *s != t.preferido)
+    .collect();
+    otros.dedup();
+    for o in otros {
+        lineas.push(Line::from(Span::styled(o.to_string(), tenue)));
+    }
+    lineas.push(Line::default());
+
+    let mut datos = vec![textos::formato(ficha.format.as_deref().unwrap_or("")).to_string()];
+    if let (Some(tem), Some(año)) = (&ficha.season, ficha.season_year) {
+        datos.push(format!("{} {año}", textos::temporada(tem)));
+    } else if let Some(año) = ficha.inicio.year {
+        datos.push(año.to_string());
+    }
+    if let Some(n) = ficha.episodes {
+        datos.push(format!("{n} eps"));
+    }
+    datos.push(textos::emision(ficha.status.as_deref().unwrap_or("")).to_string());
+    lineas.push(Line::from(datos.join(" · ")));
+    if !ficha.studios.nodes.is_empty() {
+        let estudios: Vec<&str> = ficha
+            .studios
+            .nodes
+            .iter()
+            .map(|n| n.name.as_str())
+            .collect();
+        lineas.push(Line::from(Span::styled(estudios.join(", "), tenue)));
+    }
+    if !ficha.genres.is_empty() {
+        let generos: Vec<&str> = ficha.genres.iter().map(|g| textos::genero(g)).collect();
+        lineas.push(Line::from(Span::styled(generos.join(" · "), tenue)));
+    }
+    if let Some(d) = ficha
+        .description
+        .as_deref()
+        .filter(|d| !d.trim().is_empty())
+    {
+        lineas.push(Line::default());
+        for l in textos::limpiar_descripcion(d).lines() {
+            lineas.push(Line::from(l.to_string()));
+        }
+    }
+    f.render_widget(Paragraph::new(lineas).wrap(Wrap { trim: true }), area_texto);
 }

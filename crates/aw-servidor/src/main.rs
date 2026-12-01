@@ -39,16 +39,30 @@ enum Orden {
 pub struct Estado {
     pub config: Config,
     pub bd: Bd,
-    emparejar_tx: UnboundedSender<(String, String)>,
-    /// Búsquedas en AniList encoladas o en curso.
+    emparejar_tx: UnboundedSender<emparejar::Tarea>,
+    /// Consultas a AniList encoladas o en curso.
     pub emparejando: AtomicUsize,
 }
 
 impl Estado {
-    pub fn emparejar(&self, clave: String, texto: String) {
+    pub fn encolar(&self, tarea: emparejar::Tarea) {
         self.emparejando.fetch_add(1, Ordering::Relaxed);
-        if self.emparejar_tx.send((clave, texto)).is_err() {
+        if self.emparejar_tx.send(tarea).is_err() {
             self.emparejando.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn emparejar(&self, clave: String, texto: String) {
+        self.encolar(emparejar::Tarea::Buscar(clave, texto));
+    }
+
+    /// Encola los anime vinculados de los que falta saber episodios y secuela.
+    pub fn completar_medios(&self) {
+        match self.bd.medios_que_faltan() {
+            Ok(ids) => ids
+                .into_iter()
+                .for_each(|id| self.encolar(emparejar::Tarea::Medio(id))),
+            Err(e) => warn!("error buscando anime sin datos: {e:#}"),
         }
     }
 }
@@ -104,6 +118,7 @@ async fn main() -> Result<()> {
     for (clave, texto) in estado.bd.por_emparejar()? {
         estado.emparejar(clave, texto);
     }
+    estado.completar_medios();
     let vigilante = estado.clone();
     tokio::spawn(async move {
         if let Err(e) = escaner::vigilar(vigilante).await {

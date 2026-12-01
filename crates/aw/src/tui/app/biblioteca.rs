@@ -6,6 +6,8 @@ use super::*;
 
 /// Retraso entre la última tecla y la búsqueda en AniList.
 const ESPERA_BUSQUEDA: Duration = Duration::from_millis(500);
+/// Retraso antes de cargar la vista previa del candidato seleccionado.
+const ESPERA_FICHA: Duration = Duration::from_millis(250);
 /// Cada cuánto se recarga la biblioteca.
 const INTERVALO_BIBLIOTECA: Duration = Duration::from_secs(60);
 
@@ -57,6 +59,9 @@ pub struct Vinculo {
     remotos: Vec<ResultadoBusqueda>,
     peticion: u64,
     buscar_en: Option<Instant>,
+    /// Ficha (portada, sinopsis…) que hay que pedir para la vista previa del candidato
+    /// seleccionado; se espera un momento para no pedir todas al moverse rápido.
+    ficha_en: Option<(u64, Instant)>,
 }
 
 impl Vinculo {
@@ -229,6 +234,40 @@ impl App {
             self.buscar_en_anilist(&mut v);
             self.modo = Modo::Vincular(v);
         }
+        let ficha = match &mut self.modo {
+            Modo::Vincular(v) => match v.ficha_en {
+                Some((id, t)) if t <= ahora => {
+                    v.ficha_en = None;
+                    Some(id)
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(id) = ficha {
+            self.pedir_ficha(id);
+        }
+    }
+
+    /// Programa la carga de la vista previa del candidato seleccionado.
+    fn previsualizar_candidato(v: &mut Vinculo) {
+        v.ficha_en = v
+            .elegido()
+            .and_then(|c| c.media_id)
+            .map(|id| (id, Instant::now() + ESPERA_FICHA));
+    }
+
+    /// Abre el archivo en mpv para ver de qué anime es (sin marcar nada como visto).
+    fn ver_archivo(&mut self, archivo: &Archivo) {
+        self.reproducir(archivo, 0, 0, archivo.nombre());
+    }
+
+    fn abrir_en_anilist(media_id: u64) {
+        let _ = std::process::Command::new("xdg-open")
+            .arg(format!("https://anilist.co/anime/{media_id}"))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
     }
 
     /// Candidatos: coincidencias en tu lista, luego resultados de AniList y por último «ignorar».
@@ -281,6 +320,7 @@ impl App {
             .unwrap_or(0);
         v.candidatos = c;
         v.lista.select(Some(pos));
+        Self::previsualizar_candidato(v);
     }
 
     fn abrir_vincular(&mut self) {
@@ -309,6 +349,7 @@ impl App {
             remotos: Vec::new(),
             peticion: 0,
             buscar_en: None,
+            ficha_en: None,
         });
         self.reconstruir_candidatos(&mut v);
         self.buscar_en_anilist(&mut v);
@@ -401,6 +442,23 @@ impl App {
     }
 
     pub(super) fn tecla_vincular(&mut self, t: KeyEvent, mut v: Box<Vinculo>) {
+        // En los dos pasos: Ctrl+A abre el candidato en AniList, Ctrl+P abre el archivo en mpv.
+        if t.modifiers.contains(KeyModifiers::CONTROL) {
+            match t.code {
+                KeyCode::Char('a') => {
+                    if let Some(id) = v.elegido().and_then(|c| c.media_id) {
+                        Self::abrir_en_anilist(id);
+                    }
+                }
+                KeyCode::Char('p') => {
+                    let archivo = v.archivo.clone();
+                    self.ver_archivo(&archivo);
+                }
+                _ => {}
+            }
+            self.modo = Modo::Vincular(v);
+            return;
+        }
         match v.paso {
             PasoVinculo::Buscar => match t.code {
                 KeyCode::Esc => return,
@@ -416,10 +474,12 @@ impl App {
                         .selected()
                         .map_or(0, |i| (i + 1).min(n.saturating_sub(1)));
                     v.lista.select(Some(i));
+                    Self::previsualizar_candidato(&mut v);
                 }
                 KeyCode::Up => {
                     let i = v.lista.selected().unwrap_or(0).saturating_sub(1);
                     v.lista.select(Some(i));
+                    Self::previsualizar_candidato(&mut v);
                 }
                 KeyCode::Backspace => {
                     v.consulta.pop();

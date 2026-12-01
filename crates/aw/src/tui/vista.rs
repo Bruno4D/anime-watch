@@ -10,9 +10,12 @@ use ratatui::{
         Block, BorderType, Cell, Clear, List, ListItem, Padding, Paragraph, Row, Table, Tabs, Wrap,
     },
 };
+use std::collections::HashMap;
+
+use ratatui_image::picker::Picker;
 use ratatui_image::{FilterType, Image, Resize};
 
-use super::app::{App, Carga, EstadoServidor, Grupo, Modo, Orden, Seccion};
+use super::app::{App, Carga, EstadoServidor, Grupo, Modo, Orden, Portada, Seccion};
 
 mod biblioteca;
 use crate::lista::{self, Emision};
@@ -103,7 +106,7 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
             f.render_widget(Clear, area);
             f.render_widget(p, area);
         }
-        Modo::Vincular(v) => biblioteca::dibujar_vincular(f, v),
+        Modo::Vincular(_) => biblioteca::dibujar_vincular(f, app),
         Modo::Ayuda => dibujar_ayuda(f),
         Modo::Normal | Modo::Filtro => {}
     }
@@ -257,6 +260,7 @@ fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
             Row::new(vec![
                 Cell::from(Line::from(titulo)),
                 Cell::from(Line::from(lista::texto_progreso(e)).alignment(Alignment::Right)),
+                Cell::from(texto_servidor(app, e)),
                 Cell::from(Line::from(lista::texto_puntuacion(e)).alignment(Alignment::Right)),
                 Cell::from(formato.to_string()),
                 Cell::from(Span::styled(lista::texto_proximo(e), tenue)),
@@ -270,6 +274,7 @@ fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
     let cabecera = Row::new(vec![
         Cell::from("   Título"),
         Cell::from(Line::from("Progreso").alignment(Alignment::Right)),
+        Cell::from("Servidor"),
         Cell::from(Line::from("Nota").alignment(Alignment::Right)),
         Cell::from("Tipo"),
         Cell::from("Próximo"),
@@ -306,6 +311,7 @@ fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
         [
             Constraint::Fill(1),
             Constraint::Length(9),
+            Constraint::Length(ANCHO_SERVIDOR),
             Constraint::Length(5),
             Constraint::Length(9),
             Constraint::Length(16),
@@ -334,6 +340,26 @@ fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
         let area = centrado(area, texto.chars().count() as u16, 1);
         f.render_widget(Paragraph::new(texto).dark_gray(), area);
     }
+}
+
+const ANCHO_SERVIDOR: u16 = 12;
+
+/// Episodios que hay en el servidor («1-5, 7» o «12 eps» si no cabe). En verde si está el
+/// siguiente por ver; vacío si no hay ninguno.
+fn texto_servidor<'a>(app: &App, e: &Entrada) -> Span<'a> {
+    let Some(eps) = app.descargados.get(&e.media.id).filter(|m| !m.is_empty()) else {
+        return Span::raw("");
+    };
+    let mut texto = crate::servidor::rangos(eps.keys().copied()).replace(", ", ",");
+    if texto.chars().count() > ANCHO_SERVIDOR as usize {
+        texto = format!("{} eps", eps.len());
+    }
+    let color = if app.siguiente_descargado(e) {
+        COLOR_DESCARGADO
+    } else {
+        Color::Gray
+    };
+    Span::styled(texto, Style::new().fg(color))
 }
 
 fn dibujar_detalle(f: &mut Frame, app: &App, area: Rect) {
@@ -438,7 +464,7 @@ fn dibujar_ficha(f: &mut Frame, app: &mut App, area: Rect) {
     .areas(interior);
 
     // Columna izquierda: portada + datos.
-    let alto_portada = dibujar_portada(f, app, id, izq);
+    let alto_portada = dibujar_portada(f, &app.picker, &mut app.portadas, id, izq);
     let datos = Rect {
         y: izq.y + alto_portada + 1,
         height: izq.height.saturating_sub(alto_portada + 1),
@@ -466,10 +492,16 @@ fn dibujar_ficha(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 /// Dibuja la portada arriba del área y devuelve cuántas filas ocupa.
-fn dibujar_portada(f: &mut Frame, app: &mut App, id: u64, area: Rect) -> u16 {
-    let fuente = app.picker.font_size();
-    let Some(Carga::Lista(portada)) = app.portadas.get_mut(&id) else {
-        let texto = match app.portadas.get(&id) {
+fn dibujar_portada(
+    f: &mut Frame,
+    picker: &Picker,
+    portadas: &mut HashMap<u64, Carga<Portada>>,
+    id: u64,
+    area: Rect,
+) -> u16 {
+    let fuente = picker.font_size();
+    let Some(Carga::Lista(portada)) = portadas.get_mut(&id) else {
+        let texto = match portadas.get(&id) {
             Some(Carga::Cargando) => "cargando portada…",
             _ => "sin portada",
         };
@@ -499,7 +531,7 @@ fn dibujar_portada(f: &mut Frame, app: &mut App, id: u64, area: Rect) -> u16 {
 
     let reutilizable = matches!(&portada.protocolo, Some((s, _)) if *s == tamaño);
     if !reutilizable {
-        let nuevo = app.picker.new_protocol(
+        let nuevo = picker.new_protocol(
             portada.imagen.clone(),
             tamaño,
             Resize::Fit(Some(FilterType::Triangle)),
@@ -787,7 +819,12 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
     let derecha = if app.saliendo() {
         Span::styled("guardando… ", Style::new().fg(Color::Yellow))
     } else if let Some((_, ep)) = app.reproduciendo {
-        Span::styled(format!("▶ reproduciendo ep {ep} "), Style::new().fg(ACENTO))
+        let texto = if ep == 0 {
+            "▶ vista previa ".to_string()
+        } else {
+            format!("▶ reproduciendo ep {ep} ")
+        };
+        Span::styled(texto, Style::new().fg(ACENTO))
     } else if app.cargando || app.enviando > 0 {
         Span::styled("⟳ sincronizando ", Style::new().fg(ACENTO))
     } else if app.num_pendientes() > 0 {
@@ -934,7 +971,39 @@ mod tests {
             entrada(4, "Cowboy Bebop", Estado::Repeating, 3),
         ];
         app.tabla.select(Some(0));
+        // Episodios en el servidor: Cowboy Bebop (progreso 3) tiene el 4 → verde;
+        // Dandadan (progreso 7) tiene episodios sueltos pero no el 8.
+        let archivo = |media_id: u64, ep: u32| aw_comun::api::Archivo {
+            ruta: format!("{media_id}-{ep}.mkv"),
+            tamaño: 1,
+            modificado: 0,
+            analisis: Default::default(),
+            media_id: Some(media_id),
+            titulo_anime: None,
+            episodio: Some(ep),
+            origen: None,
+            ignorado: false,
+        };
+        app.descargados = crate::servidor::agrupar(&[
+            archivo(4, 4),
+            archivo(4, 5),
+            archivo(2, 1),
+            archivo(2, 2),
+            archivo(2, 3),
+            archivo(2, 10),
+        ]);
         app
+    }
+
+    #[test]
+    fn columna_servidor() {
+        let mut app = app();
+        let mut t = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        t.draw(|f| dibujar(f, &mut app)).unwrap();
+        let s = texto(&t);
+        assert!(s.contains("Servidor"));
+        assert!(s.contains("4-5"), "Cowboy Bebop: eps 4-5");
+        assert!(s.contains("1-3,10"), "Dandadan: eps 1-3 y 10");
     }
 
     fn texto(t: &Terminal<TestBackend>) -> String {
@@ -986,6 +1055,68 @@ mod tests {
                 "«{}» ilegible sobre la selección",
                 c.symbol()
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn dibuja_vincular_con_vista_previa() {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let sesion = Sesion {
+            token: "x".into(),
+            usuario_id: 1,
+            usuario: "prueba".into(),
+        };
+        let config = crate::config::Config {
+            servidor: Some(crate::config::ConfigServidor {
+                url: "http://127.0.0.1:9".into(),
+                token: "t".into(),
+            }),
+            ..Default::default()
+        };
+        let mut app = App::new(sesion, config, tx, Picker::halfblocks());
+        let ficha: Ficha =
+            serde_json::from_str(include_str!("../../tests/ficha_frieren.json")).unwrap();
+        let mut frieren = entrada(1, "Sousou no Frieren", Estado::Current, 5);
+        frieren.media.id = ficha.id;
+        app.entradas = vec![frieren];
+        let ruta = "Carpeta de prueba/[Grupo] Sousou no Frieren - 06 [1080p].mkv";
+        let analisis = aw_comun::nombre::analizar(ruta.rsplit('/').next().unwrap());
+        app.archivos = vec![aw_comun::api::Archivo {
+            ruta: ruta.into(),
+            tamaño: 1,
+            modificado: 0,
+            episodio: None,
+            analisis,
+            media_id: None,
+            titulo_anime: None,
+            origen: None,
+            ignorado: false,
+        }];
+        app.seccion = Seccion::Biblioteca;
+        app.tabla_biblioteca.select(Some(0));
+        app.fichas.insert(ficha.id, Carga::Lista(ficha));
+        app.portadas.insert(
+            154587,
+            Carga::Lista(Portada {
+                imagen: image::DynamicImage::new_rgb8(460, 650),
+                protocolo: None,
+            }),
+        );
+        app.evento(Event::Key(KeyCode::Enter.into()));
+        assert!(matches!(app.modo, Modo::Vincular(_)));
+        for (ancho, alto) in [(140, 40), (70, 20), (20, 8)] {
+            let mut t = Terminal::new(TestBackend::new(ancho, alto)).unwrap();
+            t.draw(|f| dibujar(f, &mut app)).unwrap();
+            if ancho == 140 {
+                let s = texto(&t);
+                assert!(s.contains("Vista previa"));
+                assert!(
+                    s.contains("Frieren: Beyond Journey"),
+                    "falta el título inglés"
+                );
+                assert!(s.contains("Carpeta de prueba/"), "falta la ruta completa");
+                println!("{}", t.backend());
+            }
         }
     }
 

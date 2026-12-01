@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use aw_comun::anilist::InfoMedio;
 use aw_comun::api::{Alcance, Archivo, Origen};
 use aw_comun::nombre::{self, Analisis};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -110,6 +111,13 @@ impl Bd {
              CREATE TABLE IF NOT EXISTS meta (
                  clave TEXT PRIMARY KEY,
                  valor TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS medios (
+                 id INTEGER PRIMARY KEY,
+                 episodios INTEGER,
+                 titulo TEXT NOT NULL,
+                 secuela INTEGER,
+                 fecha INTEGER NOT NULL
              );",
         )?;
         // Migración: título de la carpeta como alternativa al del archivo.
@@ -183,6 +191,52 @@ impl Bd {
             }
         }
         Ok(v)
+    }
+
+    pub fn guardar_medio(&self, m: &InfoMedio) -> Result<()> {
+        self.con().execute(
+            "INSERT INTO medios (id, episodios, titulo, secuela, fecha) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET episodios = ?2, titulo = ?3, secuela = ?4, fecha = ?5",
+            params![m.id, m.episodios, m.titulo, m.secuela, ahora()],
+        )?;
+        Ok(())
+    }
+
+    fn medios(con: &Connection) -> Result<HashMap<u64, InfoMedio>> {
+        let mut st = con.prepare("SELECT id, episodios, titulo, secuela FROM medios")?;
+        let filas = st.query_map([], |r| {
+            Ok(InfoMedio {
+                id: r.get(0)?,
+                episodios: r.get(1)?,
+                titulo: r.get(2)?,
+                secuela: r.get(3)?,
+            })
+        })?;
+        Ok(filas.filter_map(|f| f.ok()).map(|m| (m.id, m)).collect())
+    }
+
+    /// Anime con archivos vinculados de los que aún no se sabe el número de episodios ni la
+    /// secuela (o se consultaron hace tiempo y seguían en emisión sin total conocido).
+    pub fn medios_que_faltan(&self) -> Result<Vec<u64>> {
+        let archivos = self.biblioteca()?;
+        let con = self.con();
+        let mut st = con.prepare("SELECT id, episodios, fecha FROM medios")?;
+        let conocidos: HashMap<u64, (Option<u32>, i64)> = st
+            .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
+            .collect::<Result<_, _>>()?;
+        let mut faltan: Vec<u64> = archivos
+            .iter()
+            .filter_map(|a| a.media_id)
+            .filter(|id| match conocidos.get(id) {
+                None => true,
+                // En emisión sin total: volver a mirar cada día.
+                Some((None, fecha)) => ahora() - fecha > 24 * 3600,
+                Some(_) => false,
+            })
+            .collect();
+        faltan.sort_unstable();
+        faltan.dedup();
+        Ok(faltan)
     }
 
     fn con(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -293,6 +347,7 @@ impl Bd {
             })
             .collect()
         };
+        let medios = Self::medios(&con)?;
         let busquedas: HashMap<String, (u64, Option<String>)> = {
             let mut st = con.prepare(
                 "SELECT clave, media_id, titulo FROM busquedas WHERE media_id IS NOT NULL",
@@ -352,6 +407,7 @@ impl Bd {
                 archivo.titulo_anime = titulo.clone();
                 archivo.episodio = archivo.analisis.episodio;
             }
+            pasar_a_secuela(&mut archivo, &medios);
             archivos.push(archivo);
         }
         Ok(archivos)
@@ -364,6 +420,31 @@ impl Bd {
                 r.get(0)
             })
             .optional()?)
+    }
+}
+
+/// Numeración continua entre temporadas (p. ej. Erai-raws «01 ~ 24» con el título de la 1.ª):
+/// si el episodio pasa del total del anime, corresponde a su secuela. Se repite para series
+/// con más de dos temporadas.
+fn pasar_a_secuela(archivo: &mut Archivo, medios: &HashMap<u64, InfoMedio>) {
+    for _ in 0..10 {
+        let (Some(id), Some(ep)) = (archivo.media_id, archivo.episodio) else {
+            return;
+        };
+        let Some(InfoMedio {
+            episodios: Some(total),
+            secuela: Some(secuela),
+            ..
+        }) = medios.get(&id)
+        else {
+            return;
+        };
+        if ep <= *total || *total == 0 {
+            return;
+        }
+        archivo.media_id = Some(*secuela);
+        archivo.episodio = Some(ep - total);
+        archivo.titulo_anime = medios.get(secuela).map(|m| m.titulo.clone());
     }
 }
 
@@ -475,6 +556,49 @@ mod tests {
         let nced = b.iter().find(|a| a.ruta.ends_with("NCED.mkv")).unwrap();
         assert!(nced.ignorado && nced.media_id.is_none());
         assert!(bd.por_emparejar().unwrap().is_empty());
+    }
+
+    #[test]
+    fn numeracion_continua_pasa_a_las_secuelas() {
+        let bd = Bd::en_memoria().unwrap();
+        let carpeta = "[Erai-raws] Akagami no Shirayuki-hime - 01 ~ 24 [1080p]";
+        let eps: Vec<EnDisco> = (1..=30)
+            .map(|n| {
+                disco(&format!(
+                    "{carpeta}/[Erai-raws] Akagami no Shirayuki-hime - {n:02} [1080p].mkv"
+                ))
+            })
+            .collect();
+        bd.sincronizar(&eps).unwrap();
+        bd.guardar_busqueda("akagami no shirayuki hime", Some(21058), Some("Akagami S1"))
+            .unwrap();
+        // Sin datos de episodios todavía: todo a la 1.ª temporada y hay que pedirlos.
+        assert_eq!(bd.medios_que_faltan().unwrap(), [21058]);
+
+        let medio = |id, episodios, secuela| InfoMedio {
+            id,
+            episodios: Some(episodios),
+            titulo: format!("Akagami {id}"),
+            secuela,
+        };
+        bd.guardar_medio(&medio(21058, 12, Some(21258))).unwrap();
+        // Los episodios 13+ pasan a la secuela, de la que aún no se sabe nada.
+        assert_eq!(bd.medios_que_faltan().unwrap(), [21258]);
+        bd.guardar_medio(&medio(21258, 12, Some(99999))).unwrap();
+        bd.guardar_medio(&medio(99999, 12, None)).unwrap();
+        assert!(bd.medios_que_faltan().unwrap().is_empty());
+
+        let b = bd.biblioteca().unwrap();
+        let ep = |n: u32| {
+            let a = b.iter().find(|a| a.analisis.episodio == Some(n)).unwrap();
+            (a.media_id.unwrap(), a.episodio.unwrap())
+        };
+        assert_eq!(ep(12), (21058, 12));
+        assert_eq!(ep(13), (21258, 1));
+        assert_eq!(ep(24), (21258, 12));
+        assert_eq!(ep(25), (99999, 1));
+        let ep13 = b.iter().find(|a| a.analisis.episodio == Some(13)).unwrap();
+        assert_eq!(ep13.titulo_anime.as_deref(), Some("Akagami 21258"));
     }
 
     #[test]
