@@ -17,6 +17,38 @@ pub struct Config {
     /// Base de datos SQLite.
     #[serde(default = "por_defecto_bd")]
     pub bd: PathBuf,
+    #[serde(default)]
+    pub qbittorrent: ConfigQbit,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ConfigQbit {
+    /// Interfaz web de qBittorrent vista desde el servidor.
+    #[serde(default = "por_defecto_qbit")]
+    pub url: String,
+    /// Credenciales de la interfaz web. Si se omiten, qBittorrent debe permitir el acceso sin
+    /// contraseña desde el servidor («Omitir autenticación para clientes en localhost», o una
+    /// lista blanca de red que incluya la IP con la que se conecta).
+    pub usuario: Option<String>,
+    pub contraseña: Option<String>,
+    /// Carpeta donde qBittorrent guarda las descargas; por defecto, la de la biblioteca.
+    /// Cada serie va a una subcarpeta con su título.
+    pub carpeta: Option<PathBuf>,
+}
+
+impl Default for ConfigQbit {
+    fn default() -> Self {
+        Self {
+            url: por_defecto_qbit(),
+            usuario: None,
+            contraseña: None,
+            carpeta: None,
+        }
+    }
+}
+
+fn por_defecto_qbit() -> String {
+    "http://127.0.0.1:8080".into()
 }
 
 fn por_defecto_escuchar() -> String {

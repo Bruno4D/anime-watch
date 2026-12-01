@@ -12,3 +12,14 @@ token = "CAMBIAME"
 
 # Base de datos (por defecto en /var/lib/aw-servidor/aw.db).
 # bd = "/var/lib/aw-servidor/aw.db"
+
+# qBittorrent (para descargar desde aw). Se usa desde el propio servidor.
+[qbittorrent]
+# url = "http://127.0.0.1:8080"
+# Si qBittorrent pide contraseña desde el servidor, pon aquí las credenciales de su web.
+# (Alternativa sin guardar la contraseña: usar la IP de red del servidor, p. ej.
+#  url = "http://192.168.0.128:8080", si esa red está en la lista blanca de qBittorrent.)
+# usuario = "admin"
+# contraseña = "…"
+# Carpeta de descargas; por defecto la «biblioteca». Cada serie va a su propia subcarpeta.
+# carpeta = "/srv/anime"

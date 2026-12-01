@@ -36,6 +36,19 @@ pub struct Config {
     pub servidor: Option<ConfigServidor>,
     #[serde(default)]
     pub reproductor: ConfigReproductor,
+    #[serde(default)]
+    pub descargas: ConfigDescargas,
+}
+
+/// Preferencias para ordenar los resultados de nyaa.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigDescargas {
+    /// Grupos preferidos, de más a menos (p. ej. `["Erai-raws", "SubsPlease"]`).
+    #[serde(default)]
+    pub grupos_preferidos: Vec<String>,
+    /// Resolución preferida (`"1080p"`, `"720p"`…).
+    pub resolucion: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

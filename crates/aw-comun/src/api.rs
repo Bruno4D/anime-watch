@@ -36,6 +36,9 @@ pub struct Archivo {
     pub origen: Option<Origen>,
     /// El usuario ha marcado este archivo para ignorarlo (openings, extras…).
     pub ignorado: bool,
+    /// Si qBittorrent aún lo está descargando, el progreso (0.0 – 1.0).
+    #[serde(default)]
+    pub descargando: Option<f32>,
 }
 
 impl Archivo {
@@ -94,6 +97,35 @@ pub struct Vincular {
     /// Se suma al episodio del nombre (p. ej. -24 si la 2.ª temporada sigue numerando desde 25).
     #[serde(default)]
     pub desfase: i32,
+}
+
+/// Petición de descargar un torrent de nyaa con qBittorrent.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PeticionDescarga {
+    /// Enlace al `.torrent` (de nyaa).
+    pub url_torrent: String,
+    /// Subcarpeta de la biblioteca donde guardarlo (normalmente el título del anime).
+    pub carpeta: Option<String>,
+    /// Anime al que pertenece: la carpeta queda vinculada a él.
+    pub media_id: Option<u64>,
+    pub titulo_anime: Option<String>,
+}
+
+/// Torrent en qBittorrent.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Descarga {
+    pub hash: String,
+    pub nombre: String,
+    /// 0.0 – 1.0
+    pub progreso: f32,
+    /// Bytes por segundo.
+    pub velocidad: u64,
+    /// Segundos que faltan (None si no se sabe).
+    pub eta: Option<i64>,
+    /// Estado de qBittorrent (downloading, stalledDL, pausedUP…).
+    pub estado: String,
+    pub tamaño: u64,
+    pub añadido: i64,
 }
 
 /// Petición de borrar archivos de la biblioteca (rutas relativas).

@@ -21,9 +21,11 @@ use crate::servidor::{self, Descargados, Servidor};
 mod biblioteca;
 mod borrado;
 mod reproduccion;
+mod torrents;
 
 pub use biblioteca::{PasoVinculo, Vinculo, VistaBiblioteca};
 pub use borrado::Confirmacion;
+pub use torrents::{ConfirmarDescarga, VistaTorrents, etiqueta_subs};
 
 /// Tiempo de espera antes de enviar un cambio, para agrupar pulsaciones seguidas de `+`.
 const ESPERA_ENVIO: Duration = Duration::from_millis(1200);
@@ -47,6 +49,12 @@ pub enum Mensaje {
         evento: reproductor::Evento,
     },
     Borrado(Result<aw_comun::api::ResultadoBorrar, String>),
+    /// Resultados de nyaa (con su número de petición).
+    Nyaa(u64, Result<Vec<aw_comun::nyaa::Resultado>, String>),
+    /// Comprobación de subtítulos de un torrent de nyaa (por id).
+    Comprobado(u64, Result<Option<aw_comun::nyaa::Comprobacion>, String>),
+    Descargas(Result<Vec<aw_comun::api::Descarga>, String>),
+    Descargado(Result<(), String>),
 }
 
 /// Estado de la conexión con aw-servidor.
@@ -126,6 +134,7 @@ pub enum Modo {
     Puntuacion(String),
     Vincular(Box<Vinculo>),
     Confirmar(Box<Confirmacion>),
+    Descargar(Box<ConfirmarDescarga>),
     Ayuda,
 }
 
@@ -213,6 +222,10 @@ pub struct App {
     pub filtro_biblioteca: String,
     /// Archivos marcados en la Biblioteca (para borrar varios a la vez).
     pub marcados: std::collections::HashSet<String>,
+
+    // Torrents
+    pub torrents: VistaTorrents,
+    config_descargas: crate::config::ConfigDescargas,
     pub orden: Orden,
     pub modo: Modo,
 
@@ -279,6 +292,8 @@ impl App {
             filtro: String::new(),
             filtro_biblioteca: String::new(),
             marcados: Default::default(),
+            torrents: VistaTorrents::default(),
+            config_descargas: config.descargas,
             orden: Orden::Titulo,
             modo: Modo::Normal,
             ficha: None,
@@ -498,6 +513,7 @@ impl App {
             self.refrescar_biblioteca();
         }
         self.tick_vincular(ahora);
+        self.tick_torrents(ahora);
     }
 
     pub fn recibir(&mut self, msg: Mensaje) {
@@ -556,6 +572,10 @@ impl App {
                 evento,
             } => self.evento_reproductor(media_id, episodio, evento),
             Mensaje::Borrado(r) => self.borrado_recibido(r),
+            Mensaje::Nyaa(n, r) => self.nyaa_recibido(n, r),
+            Mensaje::Comprobado(id, r) => self.comprobado_recibido(id, r),
+            Mensaje::Descargas(r) => self.descargas_recibidas(r),
+            Mensaje::Descargado(r) => self.descargado_recibido(r),
         }
     }
 
@@ -849,6 +869,7 @@ impl App {
             Modo::Puntuacion(texto) => self.tecla_puntuacion(tecla, texto),
             Modo::Vincular(v) => self.tecla_vincular(tecla, v),
             Modo::Confirmar(c) => self.tecla_confirmar(tecla, *c),
+            Modo::Descargar(c) => self.tecla_descargar(tecla, *c),
         }
     }
 
@@ -862,6 +883,10 @@ impl App {
     }
 
     fn tecla_normal(&mut self, t: KeyEvent) {
+        // Escribiendo la búsqueda de torrents, todas las teclas son texto.
+        if self.seccion == Seccion::Torrents && self.torrents.editando {
+            return self.tecla_torrents(t);
+        }
         // Teclas globales
         match t.code {
             KeyCode::Tab => return self.cambiar_seccion(1),
@@ -874,11 +899,7 @@ impl App {
             Seccion::Lista if self.ficha.is_some() => self.tecla_ficha(t),
             Seccion::Lista => self.tecla_lista(t),
             Seccion::Biblioteca => self.tecla_biblioteca(t),
-            Seccion::Torrents => {
-                if matches!(t.code, KeyCode::Char('q') | KeyCode::Esc) {
-                    self.salir();
-                }
-            }
+            Seccion::Torrents => self.tecla_torrents(t),
         }
     }
 
@@ -920,6 +941,7 @@ impl App {
             }
             KeyCode::Char('p') => self.reproducir_siguiente(),
             KeyCode::Char('x') => self.borrar_vistos(),
+            KeyCode::Char('b') => self.buscar_torrents_de(),
             _ => return false,
         }
         true
@@ -1201,6 +1223,7 @@ mod tests {
             episodio: Some(ep),
             origen: None,
             ignorado: false,
+            descargando: None,
         }
     }
 
@@ -1297,6 +1320,7 @@ mod tests {
                 titulo_anime: media_id.map(|_| "Beta (anime)".into()),
                 origen: None,
                 ignorado: false,
+                descargando: None,
             }
         };
         app.archivos = vec![

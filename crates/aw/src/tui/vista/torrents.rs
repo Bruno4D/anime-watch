@@ -1,0 +1,416 @@
+//! Dibujo de la sección «Torrents» y del diálogo de descarga.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use aw_comun::nyaa::Subs;
+
+use super::*;
+use crate::servidor::texto_tamaño;
+use crate::tui::app::{ConfirmarDescarga, etiqueta_subs};
+
+fn ahora() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// «hace 3 h», «hace 2 d».
+fn hace(ts: i64) -> String {
+    let s = (ahora() - ts).max(0);
+    match s {
+        0..3600 => format!("{} min", (s / 60).max(1)),
+        3600..86400 => format!("{} h", s / 3600),
+        86400..2_592_000 => format!("{} d", s / 86400),
+        _ => format!("{} mes", s / 2_592_000),
+    }
+}
+
+fn estado_qbit(e: &str) -> &'static str {
+    match e {
+        "downloading" | "forcedDL" => "descargando",
+        "metaDL" | "forcedMetaDL" => "metadatos",
+        "stalledDL" => "sin fuentes",
+        "pausedDL" | "stoppedDL" => "en pausa",
+        "queuedDL" => "en cola",
+        "checkingDL" | "checkingUP" | "checkingResumeData" => "comprobando",
+        "uploading" | "stalledUP" | "forcedUP" | "queuedUP" => "compartiendo",
+        "pausedUP" | "stoppedUP" => "completado",
+        "missingFiles" => "faltan archivos",
+        "moving" => "moviendo",
+        "error" => "error",
+        _ => "?",
+    }
+}
+
+pub(super) fn dibujar_torrents(f: &mut Frame, app: &mut App, area: Rect) {
+    if !app.tiene_servidor() {
+        f.render_widget(bloque(" Torrents "), area);
+        let texto = "Configura [servidor] en ~/.config/aw/config.toml para buscar y descargar.";
+        let area = centrado(area, texto.chars().count() as u16, 1);
+        f.render_widget(Paragraph::new(texto).dark_gray(), area);
+        return;
+    }
+    let num_descargas = app.torrents.descargas.len().min(5) as u16;
+    let alto_descargas = if num_descargas == 0 && app.torrents.error_descargas.is_none() {
+        3
+    } else {
+        num_descargas.max(1) + 2
+    };
+    let [busqueda, tabla, detalle, descargas] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(5),
+        Constraint::Length(5),
+        Constraint::Length(alto_descargas),
+    ])
+    .areas(area);
+
+    dibujar_busqueda(f, app, busqueda);
+    dibujar_resultados(f, app, tabla);
+    dibujar_detalle_torrent(f, app, detalle);
+    dibujar_descargas(f, app, descargas);
+}
+
+fn dibujar_busqueda(f: &mut Frame, app: &App, area: Rect) {
+    let t = &app.torrents;
+    let [izq, der] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(area);
+    let mut spans = vec![
+        Span::styled(" nyaa: ", Style::new().fg(ACENTO).bold()),
+        Span::styled(t.consulta.clone(), Style::new().bold()),
+    ];
+    if t.editando {
+        spans.push(Span::styled("▏", Style::new().fg(ACENTO)));
+        spans.push(Span::styled(
+            "   Intro: buscar · Esc: dejar de escribir",
+            Style::new().dark_gray(),
+        ));
+    } else if t.buscando {
+        spans.push(Span::styled("   buscando…", Style::new().dark_gray()));
+    } else if t.consulta.is_empty() {
+        spans.push(Span::styled(
+            "pulsa / para buscar (o b desde la Lista)",
+            Style::new().dark_gray(),
+        ));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), izq);
+
+    if let Some(o) = &t.objetivo {
+        let mut texto = format!("para «{}»", o.titulo);
+        if let Some(ep) = o.episodio {
+            texto.push_str(&format!(" · ep {ep}"));
+        }
+        f.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(texto, Style::new().fg(ACENTO)),
+                Span::styled("  (Esc: quitar) ", Style::new().dark_gray()),
+            ]))
+            .alignment(Alignment::Right),
+            der,
+        );
+    }
+}
+
+fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
+    let t = &app.torrents;
+    let seleccion = t.tabla.selected();
+    let filas: Vec<Row> = t
+        .resultados
+        .iter()
+        .enumerate()
+        .map(|(pos, r)| {
+            let elegida = seleccion == Some(pos);
+            let tenue = if elegida {
+                Style::new().fg(Color::Gray)
+            } else {
+                Style::new().dark_gray()
+            };
+            let c = t.comprobacion(r);
+            let (texto, color) = if t.comprobando(r.id) && !c.confirmado {
+                ("…", Color::Gray)
+            } else {
+                etiqueta_subs(&c)
+            };
+            let apertura = if elegida {
+                Span::styled(" › ", Style::new().fg(ACENTO))
+            } else {
+                Span::raw(" ")
+            };
+            // El episodio que se busca, resaltado.
+            let estilo_titulo = if t.tiene_episodio(r) {
+                Style::new().fg(ACENTO)
+            } else {
+                Style::new()
+            };
+            Row::new(vec![
+                Cell::from(Line::from(vec![
+                    apertura,
+                    Span::styled(texto, Style::new().fg(color).bold()),
+                ])),
+                Cell::from(Span::styled(r.titulo.clone(), estilo_titulo)),
+                Cell::from(Line::from(texto_tamaño(r.tamaño)).alignment(Alignment::Right)),
+                Cell::from(
+                    Line::from(r.seeders.to_string())
+                        .alignment(Alignment::Right)
+                        .style(Style::new().fg(if r.seeders > 0 {
+                            Color::Green
+                        } else {
+                            Color::Red
+                        })),
+                ),
+                Cell::from(
+                    Line::from(hace(r.fecha))
+                        .alignment(Alignment::Right)
+                        .style(tenue),
+                ),
+                Cell::from(if elegida { "‹ " } else { "" }).style(Style::new().fg(ACENTO)),
+            ])
+        })
+        .collect();
+
+    let cabecera = Row::new(vec![
+        Cell::from(" Subs"),
+        Cell::from("Título"),
+        Cell::from(Line::from("Tamaño").alignment(Alignment::Right)),
+        Cell::from(Line::from("Seed").alignment(Alignment::Right)),
+        Cell::from(Line::from("Hace").alignment(Alignment::Right)),
+        Cell::from(""),
+    ])
+    .style(Style::new().fg(ACENTO).bold());
+    let leyenda = Line::from(vec![
+        Span::raw(" "),
+        Span::styled("✔ CAST", Style::new().fg(Color::Green)),
+        Span::styled(" confirmado  ", Style::new().dark_gray()),
+        Span::styled("CAST?", Style::new().fg(Color::Green)),
+        Span::styled(" por el título  ", Style::new().dark_gray()),
+        Span::styled("MULTI?", Style::new().fg(Color::Yellow)),
+        Span::styled(" probable  ", Style::new().dark_gray()),
+        Span::styled("LAT", Style::new().fg(Color::Rgb(250, 165, 60))),
+        Span::styled(" solo latino  ", Style::new().dark_gray()),
+        Span::styled("✗", Style::new().fg(Color::Red)),
+        Span::styled(" sin español ", Style::new().dark_gray()),
+    ]);
+    let vacio = filas.is_empty();
+    let titulo = format!(" Resultados ({}) ", t.resultados.len());
+    let tabla = Table::new(
+        filas,
+        [
+            Constraint::Length(10),
+            Constraint::Fill(1),
+            Constraint::Length(9),
+            Constraint::Length(5),
+            Constraint::Length(7),
+            Constraint::Length(2),
+        ],
+    )
+    .header(cabecera)
+    .column_spacing(1)
+    .block(bloque(&titulo).title_bottom(leyenda))
+    .row_highlight_style(
+        Style::new()
+            .bg(FONDO_SELECCION)
+            .add_modifier(Modifier::BOLD),
+    );
+    f.render_stateful_widget(tabla, area, &mut app.torrents.tabla);
+
+    if vacio {
+        let t = &app.torrents;
+        let texto = match (&t.error, t.buscando) {
+            (Some(e), _) => format!("Error: {e}"),
+            (None, true) => "Buscando en nyaa…".into(),
+            _ if t.consulta.is_empty() => "Pulsa / y escribe qué buscar.".into(),
+            _ => "Sin resultados.".into(),
+        };
+        let ancho = (texto.chars().count() as u16).min(area.width.saturating_sub(4));
+        let area = centrado(area, ancho, 2);
+        f.render_widget(
+            Paragraph::new(texto).dark_gray().wrap(Wrap { trim: true }),
+            area,
+        );
+    }
+}
+
+fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
+    let bloque = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().dark_gray())
+        .padding(Padding::horizontal(1));
+    let t = &app.torrents;
+    let Some(r) = t.seleccionado() else {
+        f.render_widget(bloque, area);
+        return;
+    };
+    let c = t.comprobacion(r);
+    let mut lineas = vec![Line::from(Span::styled(
+        r.titulo.clone(),
+        Style::new().bold(),
+    ))];
+    let subs = if t.comprobando(r.id) {
+        Span::styled(
+            "comprobando la página del torrent…",
+            Style::new().fg(Color::Gray),
+        )
+    } else {
+        let (texto, color) = etiqueta_subs(&c);
+        let origen = if c.confirmado {
+            "según la página del torrent"
+        } else {
+            "estimado por el título (c para comprobar la página)"
+        };
+        Span::styled(format!("{texto}  {origen}"), Style::new().fg(color))
+    };
+    lineas.push(Line::from(subs));
+    if !c.detalle.is_empty() {
+        lineas.push(Line::from(Span::styled(
+            c.detalle.join(" · "),
+            Style::new().fg(Color::Gray),
+        )));
+    }
+    let mut datos = vec![
+        format!("{} semillas", r.seeders),
+        format!("{} descargas", r.descargas),
+    ];
+    if r.trusted {
+        datos.push("uploader de confianza".into());
+    }
+    if r.remake {
+        datos.push("remake".into());
+    }
+    datos.push("Intro descargar · a ver en nyaa".into());
+    lineas.push(Line::from(Span::styled(
+        datos.join(" · "),
+        Style::new().dark_gray(),
+    )));
+    f.render_widget(
+        Paragraph::new(lineas)
+            .block(bloque)
+            .wrap(Wrap { trim: true }),
+        area,
+    );
+}
+
+fn dibujar_descargas(f: &mut Frame, app: &App, area: Rect) {
+    let t = &app.torrents;
+    let bloque = bloque(" Descargas en qBittorrent ");
+    let interior = bloque.inner(area);
+    f.render_widget(bloque, area);
+    if let Some(e) = &t.error_descargas {
+        f.render_widget(
+            Paragraph::new(Span::styled(format!(" {e}"), Style::new().fg(Color::Red))),
+            interior,
+        );
+        return;
+    }
+    if t.descargas.is_empty() {
+        f.render_widget(
+            Paragraph::new(Span::styled(" No hay torrents.", Style::new().dark_gray())),
+            interior,
+        );
+        return;
+    }
+    let filas: Vec<Row> = t
+        .descargas
+        .iter()
+        .take(interior.height as usize)
+        .map(|d| {
+            let pct = (d.progreso * 100.0).round() as u16;
+            let ancho = 16usize;
+            let llenos = ((d.progreso.clamp(0.0, 1.0)) * ancho as f32).round() as usize;
+            let barra = format!("{}{}", "█".repeat(llenos), "░".repeat(ancho - llenos));
+            let color = if d.progreso >= 1.0 {
+                Color::Green
+            } else {
+                ACENTO
+            };
+            let mut info = vec![estado_qbit(&d.estado).to_string()];
+            if d.velocidad > 0 {
+                info.push(format!("{}/s", texto_tamaño(d.velocidad)));
+            }
+            if let Some(eta) = d.eta.filter(|_| d.progreso < 1.0) {
+                info.push(if eta >= 3600 {
+                    format!("{} h {} min", eta / 3600, (eta % 3600) / 60)
+                } else {
+                    format!("{} min", (eta / 60).max(1))
+                });
+            }
+            Row::new(vec![
+                Cell::from(format!(" {}", d.nombre)),
+                Cell::from(Span::styled(barra, Style::new().fg(color))),
+                Cell::from(Line::from(format!("{pct}%")).alignment(Alignment::Right)),
+                Cell::from(Span::styled(info.join(" · "), Style::new().fg(Color::Gray))),
+            ])
+        })
+        .collect();
+    let tabla = Table::new(
+        filas,
+        [
+            Constraint::Fill(1),
+            Constraint::Length(16),
+            Constraint::Length(4),
+            Constraint::Length(30),
+        ],
+    )
+    .column_spacing(1);
+    f.render_widget(tabla, interior);
+}
+
+pub(super) fn dibujar_confirmar_descarga(f: &mut Frame, c: &ConfirmarDescarga) {
+    let r = &c.resultado;
+    let (texto_subs, color_subs) = etiqueta_subs(&c.comprobacion);
+    let mut lineas = vec![
+        Line::from(Span::styled(r.titulo.clone(), Style::new().bold())),
+        Line::default(),
+        Line::from(vec![
+            Span::styled("Subtítulos: ", Style::new().fg(ACENTO)),
+            Span::styled(texto_subs, Style::new().fg(color_subs).bold()),
+            Span::styled(
+                if c.comprobacion.confirmado {
+                    "  (según la página del torrent)"
+                } else {
+                    "  (sin confirmar, solo por el título)"
+                },
+                Style::new().fg(Color::Gray),
+            ),
+        ]),
+    ];
+    if matches!(c.comprobacion.subs, Subs::No | Subs::Latino) {
+        lineas.push(Line::from(Span::styled(
+            "⚠ Este torrent no tiene subtítulos en castellano.",
+            Style::new().fg(Color::Red),
+        )));
+    }
+    lineas.push(Line::from(vec![
+        Span::styled("Tamaño: ", Style::new().fg(ACENTO)),
+        Span::raw(format!(
+            "{} · {} semillas",
+            texto_tamaño(r.tamaño),
+            r.seeders
+        )),
+    ]));
+    lineas.push(Line::from(vec![
+        Span::styled("Carpeta: ", Style::new().fg(ACENTO)),
+        Span::raw(format!("biblioteca/{}", c.carpeta)),
+    ]));
+    if let Some(o) = &c.objetivo {
+        lineas.push(Line::from(vec![
+            Span::styled("Anime: ", Style::new().fg(ACENTO)),
+            Span::raw(format!("{} (la carpeta queda vinculada)", o.titulo)),
+        ]));
+    }
+    let ancho = f.area().width.saturating_sub(4).min(110);
+    let alto = lineas.len() as u16 + 4;
+    let area = centrado(f.area(), ancho, alto);
+    f.render_widget(Clear, area);
+    f.render_widget(
+        Paragraph::new(lineas)
+            .block(
+                bloque(" Descargar con qBittorrent ")
+                    .title_bottom(
+                        Line::from(" Intro descargar · cualquier otra tecla: cancelar ")
+                            .right_aligned(),
+                    )
+                    .padding(Padding::new(2, 2, 1, 0)),
+            )
+            .wrap(Wrap { trim: true }),
+        area,
+    );
+}

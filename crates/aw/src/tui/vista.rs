@@ -18,6 +18,7 @@ use ratatui_image::{FilterType, Image, Resize};
 use super::app::{App, Carga, EstadoServidor, Grupo, Modo, Orden, Portada, Seccion};
 
 mod biblioteca;
+mod torrents;
 use crate::lista::{self, Emision};
 use crate::textos;
 
@@ -58,7 +59,7 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
         Seccion::Lista if app.ficha.is_some() => dibujar_ficha(f, app, cuerpo),
         Seccion::Lista => dibujar_lista(f, app, cuerpo),
         Seccion::Biblioteca => biblioteca::dibujar_biblioteca(f, app, cuerpo),
-        Seccion::Torrents => dibujar_torrents(f, cuerpo),
+        Seccion::Torrents => torrents::dibujar_torrents(f, app, cuerpo),
     }
     dibujar_barra(f, app, barra);
 
@@ -108,6 +109,7 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
         }
         Modo::Vincular(_) => biblioteca::dibujar_vincular(f, app),
         Modo::Confirmar(c) => dibujar_confirmacion(f, c),
+        Modo::Descargar(c) => torrents::dibujar_confirmar_descarga(f, c),
         Modo::Ayuda => dibujar_ayuda(f),
         Modo::Normal | Modo::Filtro => {}
     }
@@ -760,26 +762,6 @@ fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> {
     v
 }
 
-// ---------- torrents ----------
-
-fn dibujar_torrents(f: &mut Frame, area: Rect) {
-    f.render_widget(bloque(" Torrents "), area);
-    let lineas = vec![
-        Line::from(Span::styled("Próximamente", Style::new().bold())),
-        Line::default(),
-        Line::from(Span::styled(
-            "Búsqueda en nyaa.si con comprobación de subtítulos en castellano",
-            Style::new().dark_gray(),
-        )),
-        Line::from(Span::styled(
-            "y descargas en el servidor (fase 3).",
-            Style::new().dark_gray(),
-        )),
-    ];
-    let area = centrado(area, 66, 4);
-    f.render_widget(Paragraph::new(lineas).alignment(Alignment::Center), area);
-}
-
 // ---------- barra inferior ----------
 
 fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
@@ -811,7 +793,9 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
             (Seccion::Biblioteca, _) => {
                 " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · espacio marcar · d borrar · ? ayuda"
             }
-            (Seccion::Torrents, _) => " Tab sección · ? ayuda · q salir",
+            (Seccion::Torrents, _) => {
+                " Tab sección · / buscar · ↑/↓ elegir · Intro descargar · c comprobar · a ver en nyaa · ? ayuda"
+            }
         };
         Line::from(Span::styled(ayuda, Style::new().dark_gray()))
     };
@@ -890,6 +874,7 @@ fn dibujar_ayuda(f: &mut Frame) {
         ("g / G", "inicio / final"),
         ("Intro  i", "ver ficha / vincular archivo"),
         ("p", "reproducir el siguiente episodio"),
+        ("b", "buscar torrents del siguiente episodio"),
         ("x", "borrar del servidor los episodios vistos"),
         ("espacio  *", "biblioteca: marcar uno / todos"),
         ("d  Supr", "biblioteca: borrar marcados"),
@@ -1027,6 +1012,7 @@ mod tests {
             episodio: Some(ep),
             origen: None,
             ignorado: false,
+            descargando: None,
         };
         app.descargados = crate::servidor::agrupar(&[
             archivo(4, 4),
@@ -1135,6 +1121,7 @@ mod tests {
             titulo_anime: None,
             origen: None,
             ignorado: false,
+            descargando: None,
         }];
         app.seccion = Seccion::Biblioteca;
         app.tabla_biblioteca.select(Some(0));

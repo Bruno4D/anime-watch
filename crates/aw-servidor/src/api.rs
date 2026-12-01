@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use aw_comun::api::{Alcance, Biblioteca, Borrar, Estado as EstadoApi, ResultadoBorrar, Vincular};
 use axum::{
     Json, Router,
-    extract::{Request, State},
+    extract::{Path, Query, Request, State},
     http::{StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -24,7 +24,11 @@ pub fn rutas(estado: Arc<Estado>) -> Router {
         .route("/biblioteca", get(biblioteca))
         .route("/vincular", post(vincular))
         .route("/borrar", post(borrar))
-        .route("/escanear", post(escanear));
+        .route("/escanear", post(escanear))
+        .route("/nyaa/buscar", get(nyaa_buscar))
+        .route("/nyaa/comprobar/{id}", get(nyaa_comprobar))
+        .route("/descargas", get(descargas))
+        .route("/descargar", post(descargar));
     Router::new()
         .nest("/api", api)
         .nest_service("/ver", ServeDir::new(&estado.config.biblioteca))
@@ -76,11 +80,104 @@ async fn estado_api(State(estado): State<Arc<Estado>>) -> Result<Json<EstadoApi>
 
 async fn biblioteca(State(estado): State<Arc<Estado>>) -> Result<Json<Biblioteca>, ErrorApi> {
     let est = estado.clone();
-    let archivos = tokio::task::spawn_blocking(move || est.bd.biblioteca()).await??;
+    let mut archivos = tokio::task::spawn_blocking(move || est.bd.biblioteca()).await??;
+    // Marcar lo que qBittorrent aún está descargando (aunque no use la extensión .!qB),
+    // para que no cuente como disponible. Si qBittorrent no responde, no pasa nada.
+    if let Ok(torrents) = estado.qbit.torrents().await {
+        let incompletos: Vec<(&str, f32)> = torrents
+            .iter()
+            .filter(|t| !t.completo() && !t.content_path.is_empty())
+            .map(|t| (t.content_path.as_str(), t.progress))
+            .collect();
+        for a in &mut archivos {
+            let ruta = estado.config.biblioteca.join(&a.ruta);
+            a.descargando = incompletos
+                .iter()
+                .find(|(c, _)| ruta.starts_with(c))
+                .map(|(_, p)| *p);
+        }
+    }
     Ok(Json(Biblioteca {
         archivos,
         emparejando: estado.emparejando.load(Ordering::Relaxed),
     }))
+}
+
+#[derive(serde::Deserialize)]
+struct ConsultaNyaa {
+    q: String,
+    #[serde(default)]
+    c: Option<String>,
+}
+
+async fn nyaa_buscar(
+    State(estado): State<Arc<Estado>>,
+    Query(c): Query<ConsultaNyaa>,
+) -> Result<Json<Vec<aw_comun::nyaa::Resultado>>, ErrorApi> {
+    let categoria = c.c.as_deref().unwrap_or(aw_comun::nyaa::CAT_ANIME);
+    Ok(Json(estado.buscador.buscar(&c.q, categoria).await?))
+}
+
+async fn nyaa_comprobar(
+    State(estado): State<Arc<Estado>>,
+    Path(id): Path<u64>,
+) -> Result<Json<Option<aw_comun::nyaa::Comprobacion>>, ErrorApi> {
+    Ok(Json(estado.buscador.comprobar(&estado.bd, id).await?))
+}
+
+async fn descargas(
+    State(estado): State<Arc<Estado>>,
+) -> Result<Json<Vec<aw_comun::api::Descarga>>, ErrorApi> {
+    let mut ts: Vec<_> = estado
+        .qbit
+        .torrents()
+        .await?
+        .iter()
+        .map(|t| t.a_descarga())
+        .collect();
+    ts.sort_by_key(|d| std::cmp::Reverse(d.añadido));
+    Ok(Json(ts))
+}
+
+async fn descargar(
+    State(estado): State<Arc<Estado>>,
+    Json(p): Json<aw_comun::api::PeticionDescarga>,
+) -> Result<StatusCode, ErrorApi> {
+    let url = p.url_torrent.trim();
+    if !(url.starts_with("https://nyaa.si/download/") || url.starts_with("magnet:")) {
+        return Ok(StatusCode::BAD_REQUEST);
+    }
+    let base = estado
+        .config
+        .qbittorrent
+        .carpeta
+        .clone()
+        .unwrap_or_else(|| estado.config.biblioteca.clone());
+    let sub = p
+        .carpeta
+        .as_deref()
+        .map(crate::qbit::nombre_carpeta)
+        .filter(|s| !s.is_empty());
+    let destino = match &sub {
+        Some(s) => base.join(s),
+        None => base,
+    };
+    estado.qbit.añadir(url, &destino).await?;
+    tracing::info!("descargando {url} en {}", destino.display());
+    // Vincular la carpeta al anime para que los episodios se reconozcan al llegar.
+    if let (Some(id), Some(_)) = (p.media_id, &sub)
+        && let Ok(rel) = destino.strip_prefix(&estado.config.biblioteca)
+    {
+        estado.bd.guardar_regla(&Regla {
+            alcance: Alcance::Carpeta,
+            valor: rel.to_string_lossy().replace('\\', "/"),
+            media_id: Some(id),
+            titulo: p.titulo_anime.clone(),
+            desfase: 0,
+        })?;
+        estado.completar_medios();
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn vincular(

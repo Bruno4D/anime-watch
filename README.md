@@ -133,6 +133,35 @@ que queden vacías. El usuario del servicio necesita permiso de escritura en esa
 `/` filtra por nombre (ruta, carpeta, título detectado o anime vinculado; ignora la
 puntuación, así que «re zero» encuentra «ReːZero»). `p` reproduce el archivo seleccionado; `r` recarga.
 
+### Torrents
+
+Búsqueda en nyaa.si y descarga con el qBittorrent del servidor.
+
+- Desde la **Lista** o la **ficha**, `b` busca el anime seleccionado (por su título en romaji) y
+  resalta el **siguiente episodio** que te toca.
+- En la sección, `/` para escribir otra búsqueda e `Intro` para buscar.
+- La columna **Subs** indica si hay subtítulos en español:
+  - `✔ CAST` castellano **confirmado** leyendo la página del torrent (p. ej. Erai-raws lista
+    «Spanish (CR_Spanish)» y «Spanish (CR_Spanish(Latin_America))»), `CAST?` solo por el título;
+  - `MULTI?` probable (multi-sub sin confirmar), `?` no se sabe, `LAT` solo latino, `✗` sin español.
+  Los 8 primeros resultados y el que selecciones se comprueban solos; `c` vuelve a comprobar.
+- Orden: el episodio buscado, después castellano, después tus grupos y resolución preferidos
+  (`[descargas]` en la config) y por último semillas.
+- `Intro` descarga: se guarda en `biblioteca/<título del anime>` y esa carpeta queda vinculada al
+  anime, así que los episodios se reconocen al llegar. Abajo se ven las descargas en curso.
+  Lo que qBittorrent aún está descargando no cuenta como disponible (no hace falta `.!qB`).
+- `a` abre el torrent en nyaa.
+
+```toml
+# ~/.config/aw/config.toml
+[descargas]
+grupos_preferidos = ["Erai-raws"]
+resolucion = "1080p"
+```
+
+El servidor necesita acceso a la web de qBittorrent: ver `[qbittorrent]` en
+`despliegue/config.ejemplo.toml`.
+
 ## Archivos
 
 - `~/.config/aw/config.toml`: configuración (permisos 600: contiene el token del servidor).

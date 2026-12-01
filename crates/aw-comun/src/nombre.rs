@@ -77,6 +77,12 @@ re!(
     r"(?i)^(?:NC\s?(?:OP|ED)|Creditless\b.*|OP|ED|PV|CM|Preview|Trailer|Teaser|Menu)\s*\d*$"
 );
 re!(PELICULA, r"(?i)\s+[-–]\s+Movie(?:\s+\d{1,2})?$");
+// «[12]», «[12v2]», «(01-12)», «[01~24]». Como mucho 3 cifras sueltas para no confundir
+// años como «(2024)» con episodios.
+re!(
+    EPISODIO_ETIQUETA,
+    r"^[\[(](\d{1,3})(?:v\d)?(?:\s*[-~]\s*(\d{1,4}))?(?:\s*(?:END|Fin))?[\])]$"
+);
 re!(
     BASURA_TECNICA,
     r"(?i)\b(?:web(?:-?dl|rip)?|bluray|bd(?:rip)?|hevc|x26[45]|h\.?26[45]|aac\d?(?:\.\d)?|flac|opus|10-?bit|multi-?subs?|dual[- ]audio)\b.*$"
@@ -106,10 +112,18 @@ pub fn analizar(nombre: &str) -> Analisis {
         a.resolucion = Some(m[1].to_lowercase());
     }
 
-    // Temporada dentro de una etiqueta: «(Season 02)», «[S2]».
+    // Temporada dentro de una etiqueta: «(Season 02)», «[S2]». Y episodio o lote entre
+    // corchetes («[12]», «(01-12)»), que se usa si el nombre no lo dice de otra forma.
+    let mut ep_etiqueta: Option<(u32, Option<u32>)> = None;
     for m in ETIQUETA.find_iter(&texto) {
         if let Some(c) = TEMPORADA_ETIQUETA.captures(m.as_str()) {
             a.temporada = c.get(1).or(c.get(2)).and_then(|v| v.as_str().parse().ok());
+        } else if let Some(c) = EPISODIO_ETIQUETA.captures(m.as_str())
+            && ep_etiqueta.is_none()
+        {
+            let ini = c[1].parse().ok();
+            let fin = c.get(2).and_then(|v| v.as_str().parse().ok());
+            ep_etiqueta = ini.map(|i| (i, fin));
         }
     }
 
@@ -158,6 +172,12 @@ pub fn analizar(nombre: &str) -> Analisis {
             }
             _ => a.titulo = limpiar_titulo(sin_basura),
         }
+    }
+    if a.episodio.is_none()
+        && let Some((ini, fin)) = ep_etiqueta
+    {
+        a.episodio = Some(ini);
+        a.episodio_fin = fin;
     }
 
     // Extras: «Título - NCOP», «Título - NCED 2», «Título - PV»…
@@ -437,6 +457,21 @@ mod tests {
         );
         assert_eq!(variante_temporada("mob psycho 100"), None);
         assert_eq!(variante_temporada("frieren"), None);
+    }
+
+    #[test]
+    fn episodio_entre_corchetes() {
+        let r = a("[北宇治字幕组] 再见，菈菈 / Sayonara Lara [12][WebRip][HEVC_AAC][简繁日内封]");
+        assert_eq!(r.episodio, Some(12));
+        let r = a("[SubsPlease] Sayonara Lara (01-12) (1080p) [Batch]");
+        assert_eq!(r.titulo, "Sayonara Lara");
+        assert_eq!((r.episodio, r.episodio_fin), (Some(1), Some(12)));
+        // Un año no es un episodio.
+        let r = a("[Group] Some Anime (2024) [1080p].mkv");
+        assert_eq!(r.episodio, None);
+        // Si el nombre ya dice el episodio, manda el nombre.
+        let r = a("[SubsPlease] Sousou no Frieren - 12 (1080p) [ABCD1234].mkv");
+        assert_eq!(r.episodio, Some(12));
     }
 
     #[test]

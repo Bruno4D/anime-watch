@@ -60,6 +60,53 @@ impl Servidor {
         Ok(Self::comprobar(resp).await?.json().await?)
     }
 
+    async fn get_json<T: serde::de::DeserializeOwned>(&self, ruta: &str) -> Result<T> {
+        let resp = self
+            .http
+            .get(format!("{}{ruta}", self.url))
+            .bearer_auth(&self.token)
+            .timeout(Duration::from_secs(40))
+            .send()
+            .await
+            .context("no se pudo conectar con el servidor")?;
+        Ok(Self::comprobar(resp).await?.json().await?)
+    }
+
+    pub async fn nyaa_buscar(&self, consulta: &str) -> Result<Vec<aw_comun::nyaa::Resultado>> {
+        let q: String = consulta
+            .bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    (b as char).to_string()
+                }
+                _ => format!("%{b:02X}"),
+            })
+            .collect();
+        self.get_json(&format!("/api/nyaa/buscar?q={q}")).await
+    }
+
+    pub async fn nyaa_comprobar(&self, id: u64) -> Result<Option<aw_comun::nyaa::Comprobacion>> {
+        self.get_json(&format!("/api/nyaa/comprobar/{id}")).await
+    }
+
+    pub async fn descargas(&self) -> Result<Vec<aw_comun::api::Descarga>> {
+        self.get_json("/api/descargas").await
+    }
+
+    pub async fn descargar(&self, p: &aw_comun::api::PeticionDescarga) -> Result<()> {
+        let resp = self
+            .http
+            .post(format!("{}/api/descargar", self.url))
+            .bearer_auth(&self.token)
+            .json(p)
+            .timeout(Duration::from_secs(40))
+            .send()
+            .await
+            .context("no se pudo conectar con el servidor")?;
+        Self::comprobar(resp).await?;
+        Ok(())
+    }
+
     pub async fn borrar(&self, rutas: Vec<String>) -> Result<ResultadoBorrar> {
         let resp = self
             .http
@@ -99,6 +146,10 @@ pub fn agrupar(archivos: &[Archivo]) -> Descargados {
         let (Some(id), Some(ep)) = (a.media_id, a.episodio) else {
             continue;
         };
+        // Lo que qBittorrent aún está descargando no se puede ver todavía.
+        if a.descargando.is_some() {
+            continue;
+        }
         let eps = d.entry(id).or_default();
         let mejor = match eps.get(&ep) {
             None => true,
@@ -167,6 +218,7 @@ mod tests {
             titulo_anime: None,
             origen: None,
             ignorado: false,
+            descargando: None,
         }
     }
 

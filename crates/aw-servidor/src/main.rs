@@ -3,9 +3,11 @@
 mod api;
 mod bd;
 mod borrado;
+mod buscador;
 mod config;
 mod emparejar;
 mod escaner;
+mod qbit;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -43,6 +45,8 @@ pub struct Estado {
     emparejar_tx: UnboundedSender<emparejar::Tarea>,
     /// Consultas a AniList encoladas o en curso.
     pub emparejando: AtomicUsize,
+    pub qbit: qbit::Qbit,
+    pub buscador: buscador::Buscador,
 }
 
 impl Estado {
@@ -86,11 +90,14 @@ async fn main() -> Result<()> {
     let config = Config::cargar(&cli.config)?;
     let bd = Bd::abrir(&config.bd)?;
     let (tx, rx) = unbounded_channel();
+    let qbit = qbit::Qbit::new(&config.qbittorrent);
     let estado = Arc::new(Estado {
         config,
         bd,
         emparejar_tx: tx,
         emparejando: AtomicUsize::new(0),
+        qbit,
+        buscador: buscador::Buscador::new(),
     });
 
     if let Some(Orden::Escanear) = cli.orden {

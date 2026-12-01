@@ -1,0 +1,484 @@
+//! nyaa.si: búsqueda por RSS, lectura de la página de un torrent y detección de subtítulos
+//! en español (castellano o latino) antes de descargar.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+use crate::nombre::{self, Analisis};
+
+pub const BASE: &str = "https://nyaa.si";
+
+/// Categorías de anime de nyaa.
+pub const CAT_ANIME: &str = "1_0";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Subs {
+    /// Español de España.
+    Castellano,
+    /// Español, pero no se sabe de qué variante.
+    Espanol,
+    /// Por el título parece que hay español (Multi-Sub…), sin confirmar.
+    Probable,
+    /// No se sabe.
+    Desconocido,
+    /// Solo español latinoamericano.
+    Latino,
+    /// Sin subtítulos en español.
+    No,
+}
+
+impl Subs {
+    /// Puntuación para ordenar: mayor = mejor para alguien que quiere castellano.
+    pub fn puntos(self) -> u8 {
+        match self {
+            Subs::Castellano => 5,
+            Subs::Espanol => 4,
+            Subs::Probable => 3,
+            Subs::Desconocido => 2,
+            Subs::Latino => 1,
+            Subs::No => 0,
+        }
+    }
+}
+
+/// Resultado de comprobar los subtítulos de un torrent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Comprobacion {
+    pub subs: Subs,
+    /// true si sale de la página del torrent (descripción o lista de archivos), no solo del título.
+    pub confirmado: bool,
+    /// Líneas de la descripción o archivos que lo justifican (para mostrar).
+    pub detalle: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Resultado {
+    pub id: u64,
+    pub titulo: String,
+    pub url_torrent: String,
+    pub info_hash: String,
+    /// Marca de tiempo Unix.
+    pub fecha: i64,
+    pub seeders: u32,
+    pub leechers: u32,
+    pub descargas: u32,
+    pub categoria: String,
+    pub tamaño: u64,
+    pub trusted: bool,
+    pub remake: bool,
+    pub analisis: Analisis,
+    /// Estimación por el título y la categoría (se sustituye al comprobar la página).
+    pub comprobacion: Comprobacion,
+}
+
+impl Resultado {
+    pub fn url_vista(&self) -> String {
+        format!("{BASE}/view/{}", self.id)
+    }
+}
+
+/// URL del RSS de una búsqueda. Los guiones se cambian por espacios porque en nyaa
+/// `-palabra` significa «excluir» (y «Erai-raws» no encontraría nada).
+pub fn url_busqueda(consulta: &str, categoria: &str) -> String {
+    let limpia: String = consulta
+        .chars()
+        .map(|c| if c == '-' || c == '"' { ' ' } else { c })
+        .collect();
+    let limpia = limpia.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut q = String::new();
+    for b in limpia.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'~' => q.push(b as char),
+            b' ' => q.push('+'),
+            _ => q.push_str(&format!("%{b:02X}")),
+        }
+    }
+    format!("{BASE}/?page=rss&q={q}&c={categoria}&f=0")
+}
+
+macro_rules! re {
+    ($nombre:ident, $patron:expr) => {
+        static $nombre: LazyLock<Regex> = LazyLock::new(|| Regex::new($patron).unwrap());
+    };
+}
+
+re!(ITEM, r"(?s)<item>(.*?)</item>");
+re!(ENTIDAD, r"&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);");
+
+/// Decodifica las entidades HTML/XML habituales.
+pub fn desescapar(s: &str) -> String {
+    ENTIDAD
+        .replace_all(s, |c: &regex::Captures| {
+            let e = &c[1];
+            match e {
+                "amp" => "&".into(),
+                "lt" => "<".into(),
+                "gt" => ">".into(),
+                "quot" => "\"".into(),
+                "apos" => "'".into(),
+                _ => {
+                    let n = if let Some(h) = e.strip_prefix("#x") {
+                        u32::from_str_radix(h, 16).ok()
+                    } else {
+                        e[1..].parse().ok()
+                    };
+                    n.and_then(char::from_u32)
+                        .map(String::from)
+                        .unwrap_or_else(|| c[0].to_string())
+                }
+            }
+        })
+        .into_owned()
+}
+
+/// Contenido de `<nombre ...>…</nombre>` (la etiqueta puede llevar atributos).
+fn etiqueta<'a>(item: &'a str, nombre: &str) -> Option<&'a str> {
+    let ini = format!("<{nombre}");
+    let mut desde = 0;
+    let a = loop {
+        let p = item[desde..].find(&ini)? + desde + ini.len();
+        // Que sea exactamente esa etiqueta (no `<nombreX`).
+        match item[p..].chars().next()? {
+            '>' => break p + 1,
+            ' ' => break p + item[p..].find('>')? + 1,
+            _ => desde = p,
+        }
+    };
+    let fin = format!("</{nombre}>");
+    let b = item[a..].find(&fin)? + a;
+    Some(item[a..b].trim())
+}
+
+/// Lee el RSS de una búsqueda de nyaa.
+pub fn parsear_rss(xml: &str) -> Vec<Resultado> {
+    ITEM.captures_iter(xml)
+        .filter_map(|c| {
+            let item = c.get(1)?.as_str();
+            let titulo = desescapar(etiqueta(item, "title")?);
+            let id = etiqueta(item, "guid")?.rsplit('/').next()?.parse().ok()?;
+            let num = |n: &str| etiqueta(item, n).and_then(|v| v.parse().ok()).unwrap_or(0);
+            let categoria = etiqueta(item, "nyaa:categoryId").unwrap_or("").to_string();
+            let analisis = nombre::analizar(&titulo);
+            let comprobacion = subs_por_titulo(&titulo, &categoria);
+            Some(Resultado {
+                id,
+                url_torrent: etiqueta(item, "link")?.to_string(),
+                info_hash: etiqueta(item, "nyaa:infoHash").unwrap_or("").to_string(),
+                fecha: etiqueta(item, "pubDate")
+                    .and_then(fecha_rfc2822)
+                    .unwrap_or(0),
+                seeders: num("nyaa:seeders"),
+                leechers: num("nyaa:leechers"),
+                descargas: num("nyaa:downloads"),
+                tamaño: etiqueta(item, "nyaa:size").map(tamaño_bytes).unwrap_or(0),
+                trusted: etiqueta(item, "nyaa:trusted") == Some("Yes"),
+                remake: etiqueta(item, "nyaa:remake") == Some("Yes"),
+                categoria,
+                titulo,
+                analisis,
+                comprobacion,
+            })
+        })
+        .collect()
+}
+
+/// «390.4 MiB» → bytes.
+pub fn tamaño_bytes(s: &str) -> u64 {
+    let mut partes = s.split_whitespace();
+    let (Some(n), Some(u)) = (partes.next(), partes.next()) else {
+        return 0;
+    };
+    let n: f64 = n.parse().unwrap_or(0.0);
+    let mult = match u {
+        "KiB" => 1024.0,
+        "MiB" => 1024.0 * 1024.0,
+        "GiB" => 1024.0 * 1024.0 * 1024.0,
+        "TiB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => 1.0,
+    };
+    (n * mult) as u64
+}
+
+/// «Sun, 29 Nov 2026 14:28:00 -0000» → marca de tiempo Unix (UTC).
+pub fn fecha_rfc2822(s: &str) -> Option<i64> {
+    let p: Vec<&str> = s.split_whitespace().collect();
+    let [_, dia, mes, año, hora, ..] = p.as_slice() else {
+        return None;
+    };
+    let mes = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ]
+    .iter()
+    .position(|m| m == mes)? as i64
+        + 1;
+    let (d, a): (i64, i64) = (dia.parse().ok()?, año.parse().ok()?);
+    let hms: Vec<i64> = hora.split(':').filter_map(|x| x.parse().ok()).collect();
+    let [h, mi, se] = hms.as_slice() else {
+        return None;
+    };
+    // Días desde 1970-01-01 (algoritmo de Howard Hinnant).
+    let y = if mes <= 2 { a - 1 } else { a };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (mes + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let dias = era * 146097 + doe - 719468;
+    Some(dias * 86400 + h * 3600 + mi * 60 + se)
+}
+
+// ---------- detección de subtítulos ----------
+
+re!(
+    T_CASTELLANO,
+    r"(?i)\b(castellano|castilian|es[-_]es|esp|spa|spain|españa|vose)\b"
+);
+re!(
+    T_LATINO,
+    r"(?i)\b(latino|latam|lat|es[-_]419|latin[-_ ]america)\b"
+);
+re!(T_ESPANOL, r"(?i)\b(spanish|español|espanol)\b");
+re!(
+    T_MULTI,
+    r"(?i)multi[-_ .]?subs?\b|multiple[-_ ]subtitles?|\bmulti[-_ .]?sub\b|\bmultisub\b|\bmulti\b"
+);
+re!(
+    T_OTRO_IDIOMA,
+    r"(?i)\b(vostfr|vost|ita|italian|german|deutsch|russian|arabic|pt-br|portuguese|indonesian|vietnamese|polish|turkish|french)\b|简|繁|内封|内嵌|內嵌|內封"
+);
+
+/// Estimación a partir del título y la categoría de nyaa (sin abrir la página).
+pub fn subs_por_titulo(titulo: &str, categoria: &str) -> Comprobacion {
+    let (castellano, latino) = (T_CASTELLANO.is_match(titulo), T_LATINO.is_match(titulo));
+    let subs = if castellano && !latino {
+        Subs::Castellano
+    } else if castellano {
+        // Nombra los dos: hay español, aunque no está claro cuál va primero.
+        Subs::Espanol
+    } else if latino {
+        Subs::Latino
+    } else if T_ESPANOL.is_match(titulo) {
+        Subs::Espanol
+    } else if T_MULTI.is_match(titulo) && !T_OTRO_IDIOMA.is_match(titulo) {
+        // «Multi» sin nombrar otro idioma: suele incluir español. (Con «VOSTFR», «ITA»…
+        // el «MULTI» suele ser el audio y los subtítulos de ese otro idioma.)
+        Subs::Probable
+    } else if categoria == "1_4" {
+        // RAW: sin subtítulos.
+        Subs::No
+    } else if categoria == "1_3" && T_OTRO_IDIOMA.is_match(titulo) {
+        // Traducido a otro idioma que se nombra en el título.
+        Subs::No
+    } else if categoria == "1_2" {
+        // Traducido al inglés y sin «multi-sub»: normalmente solo inglés.
+        Subs::Desconocido
+    } else {
+        Subs::Desconocido
+    };
+    Comprobacion {
+        subs,
+        confirmado: false,
+        detalle: Vec::new(),
+    }
+}
+
+re!(
+    DESCRIPCION,
+    r#"(?s)id="torrent-description"[^>]*>(.*?)</div>"#
+);
+re!(
+    LISTA_ARCHIVOS,
+    r#"(?s)class="torrent-file-list[^"]*"[^>]*>(.*?)</div>"#
+);
+re!(
+    ARCHIVO,
+    r#"(?s)<i class="fa fa-file"></i>\s*(.*?)\s*<span class="file-size">"#
+);
+re!(
+    P_CASTELLANO,
+    r"(?i)CR_Spanish\)|Spanish\s*\((?:Spain|España|European|Castilian|Castellano)\)|\bcastellano\b|español\s*\(españa\)|\bes[-_]ES\b|European Spanish|\bspa[-_]es\b"
+);
+re!(
+    P_LATINO,
+    r"(?i)Latin[-_ ]?America|\blatino\b|\bes[-_]419\b|\blatam\b"
+);
+re!(
+    P_ESPANOL,
+    r"(?i)\bspanish\b|\bespañol\b|\bspa\b|\.es\.(?:ass|srt|ssa)\b"
+);
+re!(P_SECCION_SUBS, r"(?i)subtitles?|subs\b|subtítulos|softsubs");
+
+/// Descripción (texto) y nombres de archivo de la página de un torrent.
+pub fn parsear_vista(html: &str) -> (String, Vec<String>) {
+    let descripcion = DESCRIPCION
+        .captures(html)
+        .map(|c| desescapar(&c[1]))
+        .unwrap_or_default();
+    let archivos = LISTA_ARCHIVOS
+        .captures(html)
+        .map(|c| {
+            ARCHIVO
+                .captures_iter(&c[1])
+                .map(|a| desescapar(a[1].trim()))
+                .collect()
+        })
+        .unwrap_or_default();
+    (descripcion, archivos)
+}
+
+/// Comprobación a partir de la página del torrent. None si la página no dice nada sobre
+/// los subtítulos (entonces vale la estimación por el título).
+pub fn subs_por_pagina(descripcion: &str, archivos: &[String]) -> Option<Comprobacion> {
+    let lineas: Vec<&str> = descripcion
+        .lines()
+        .chain(archivos.iter().map(String::as_str))
+        .collect();
+    let con = |re: &Regex| -> Vec<String> {
+        lineas
+            .iter()
+            .filter(|l| re.is_match(l))
+            .map(|l| limpiar_linea(l))
+            .collect()
+    };
+    let castellano = con(&P_CASTELLANO);
+    let latino = con(&P_LATINO);
+    let espanol: Vec<String> = con(&P_ESPANOL);
+
+    let (subs, mut detalle) = if !castellano.is_empty() {
+        (Subs::Castellano, castellano)
+    } else if !espanol.is_empty() && espanol.iter().any(|l| !P_LATINO.is_match(l)) {
+        (Subs::Espanol, espanol)
+    } else if !latino.is_empty() {
+        (Subs::Latino, latino)
+    } else if P_SECCION_SUBS.is_match(descripcion) {
+        // Hay una lista de subtítulos y el español no está.
+        (Subs::No, Vec::new())
+    } else {
+        return None;
+    };
+    detalle.dedup();
+    detalle.truncate(4);
+    Some(Comprobacion {
+        subs,
+        confirmado: true,
+        detalle,
+    })
+}
+
+fn limpiar_linea(l: &str) -> String {
+    let s: String = l.replace(['*', '`', '#'], "");
+    let s = s.trim().trim_start_matches('-').trim();
+    s.chars().take(80).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RSS: &str = include_str!("../tests/datos/nyaa_rss.xml");
+    const VISTA_ERAI: &str = include_str!("../tests/datos/nyaa_vista_erai.html");
+
+    #[test]
+    fn lee_el_rss() {
+        let rs = parsear_rss(RSS);
+        assert_eq!(rs.len(), 3);
+        let r = &rs[0];
+        assert!(r.titulo.starts_with("[7³ACG] Sayonara Lara"));
+        assert!(r.url_torrent.starts_with("https://nyaa.si/download/"));
+        assert!(r.id > 0 && r.fecha > 1_700_000_000);
+        assert_eq!(r.info_hash.len(), 40);
+        assert!(r.tamaño > 1_000_000_000);
+        // La KuroNeko es VOSTFR (francés) en 1_3 → sin español; la china también.
+        assert_eq!(rs[2].categoria, "1_3");
+        assert_eq!(rs[2].comprobacion.subs, Subs::No);
+    }
+
+    #[test]
+    fn pagina_de_erai_distingue_castellano_y_latino() {
+        let (descripcion, archivos) = parsear_vista(VISTA_ERAI);
+        assert!(descripcion.contains("Subtitles Info"));
+        assert_eq!(archivos.len(), 1);
+        assert!(archivos[0].starts_with("[Erai-raws] Sayonara Lara - 12"));
+        let c = subs_por_pagina(&descripcion, &archivos).unwrap();
+        assert_eq!(c.subs, Subs::Castellano);
+        assert!(c.confirmado);
+        assert!(c.detalle[0].contains("CR_Spanish)"), "{:?}", c.detalle);
+
+        // Si solo tuviera el latino:
+        let solo_latino = descripcion.replace(
+            "**Spanish** (CR_Spanish) | ASS",
+            "**Arabic** (CR_Arabic) | ASS",
+        );
+        assert_ne!(solo_latino, descripcion);
+        let c = subs_por_pagina(&solo_latino, &[]).unwrap();
+        assert_eq!(c.subs, Subs::Latino);
+
+        // Lista de subtítulos sin español:
+        let sin = "Subtitles: English, French, German";
+        assert_eq!(subs_por_pagina(sin, &[]).unwrap().subs, Subs::No);
+        // Nada sobre subtítulos: no se puede saber.
+        assert_eq!(subs_por_pagina("Encoded by X. Enjoy!", &[]), None);
+        // Archivos de subtítulos sueltos.
+        let archivos = vec!["Serie - 01.es.ass".to_string()];
+        assert_eq!(subs_por_pagina("", &archivos).unwrap().subs, Subs::Espanol);
+    }
+
+    #[test]
+    fn estimacion_por_titulo() {
+        let t = |s: &str, c: &str| subs_por_titulo(s, c).subs;
+        assert_eq!(
+            t("[Fansub] Frieren - 05 [Castellano][1080p]", "1_3"),
+            Subs::Castellano
+        );
+        assert_eq!(t("[X] Frieren - 05 (VOSE) 1080p", "1_3"), Subs::Castellano);
+        assert_eq!(
+            t("[X] Frieren - 05 [Sub Español Latino]", "1_3"),
+            Subs::Latino
+        );
+        assert_eq!(t("[X] Frieren - 05 [Spanish]", "1_3"), Subs::Espanol);
+        assert_eq!(
+            t(
+                "[Erai-raws] Sayonara Lara - 12 [1080p CR WEBRip HEVC AAC][MultiSub][BE18BA43]",
+                "1_2"
+            ),
+            Subs::Probable
+        );
+        assert_eq!(
+            t("[SubsPlease] Frieren - 05 (1080p) [ABCD1234].mkv", "1_2"),
+            Subs::Desconocido
+        );
+        assert_eq!(t("[Raw] Frieren - 05 (BS11 1080p)", "1_4"), Subs::No);
+        assert_eq!(
+            t(
+                "Sayonara.Lara.2026.S01E12.MULTI.Audio.Sub.1080p.BDRip.x264-KuroNeko VOSTFR",
+                "1_2"
+            ),
+            Subs::Desconocido
+        );
+        // «Spa» de «Space» o «Lat» de «Latte» no cuentan.
+        assert_eq!(t("[X] Space Dandy - 05", "1_2"), Subs::Desconocido);
+    }
+
+    #[test]
+    fn busqueda_sin_guiones() {
+        assert_eq!(
+            url_busqueda("Erai-raws Sayonara Lara", CAT_ANIME),
+            "https://nyaa.si/?page=rss&q=Erai+raws+Sayonara+Lara&c=1_0&f=0"
+        );
+        assert!(url_busqueda("Re:Zero", CAT_ANIME).contains("Re%3AZero"));
+    }
+
+    #[test]
+    fn utilidades() {
+        assert_eq!(tamaño_bytes("390.4 MiB"), (390.4 * 1048576.0) as u64);
+        assert_eq!(fecha_rfc2822("Thu, 01 Jan 1970 00:00:10 -0000"), Some(10));
+        assert_eq!(
+            fecha_rfc2822("Sun, 29 Nov 2026 14:28:00 -0000"),
+            Some(1_795_962_480)
+        );
+        assert_eq!(desescapar("A &amp; B &#34;x&#34; &#x41;"), "A & B \"x\" A");
+    }
+}

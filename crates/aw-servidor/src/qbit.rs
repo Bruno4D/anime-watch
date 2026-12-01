@@ -1,0 +1,210 @@
+//! Cliente mínimo de la API web de qBittorrent (v2).
+
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use aw_comun::api::Descarga;
+use reqwest::StatusCode;
+use serde::Deserialize;
+
+use crate::config::ConfigQbit;
+
+/// Categoría con la que se añaden los torrents de aw.
+pub const CATEGORIA: &str = "anime";
+
+pub struct Qbit {
+    http: reqwest::Client,
+    url: String,
+    usuario: Option<String>,
+    contraseña: Option<String>,
+    /// Cookie de sesión (`SID=…`) tras iniciar sesión.
+    sesion: Mutex<Option<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Torrent {
+    pub hash: String,
+    pub name: String,
+    pub progress: f32,
+    pub dlspeed: u64,
+    pub eta: i64,
+    pub state: String,
+    pub size: u64,
+    pub added_on: i64,
+    /// Ruta absoluta del archivo (torrent de un archivo) o de la carpeta raíz.
+    #[serde(default)]
+    pub content_path: String,
+}
+
+impl Torrent {
+    pub fn completo(&self) -> bool {
+        self.progress >= 1.0
+    }
+
+    pub fn a_descarga(&self) -> Descarga {
+        Descarga {
+            hash: self.hash.clone(),
+            nombre: self.name.clone(),
+            progreso: self.progress,
+            velocidad: self.dlspeed,
+            // qBittorrent usa 8640000 (100 días) para «infinito».
+            eta: (self.eta >= 0 && self.eta < 8_640_000).then_some(self.eta),
+            estado: self.state.clone(),
+            tamaño: self.size,
+            añadido: self.added_on,
+        }
+    }
+}
+
+impl Qbit {
+    pub fn new(config: &ConfigQbit) -> Self {
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("aw-servidor/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(Duration::from_secs(20))
+            .build()
+            .expect("no se pudo crear el cliente HTTP");
+        Self {
+            http,
+            url: config.url.trim_end_matches('/').to_string(),
+            usuario: config.usuario.clone(),
+            contraseña: config.contraseña.clone(),
+            sesion: Mutex::new(None),
+        }
+    }
+
+    fn sesion(&self) -> Option<String> {
+        self.sesion
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    async fn iniciar_sesion(&self) -> Result<()> {
+        let (Some(u), Some(c)) = (&self.usuario, &self.contraseña) else {
+            bail!(
+                "qBittorrent pide contraseña: añade usuario y contraseña en [qbittorrent] o \
+                 permite el acceso sin contraseña desde el servidor"
+            );
+        };
+        let resp = self
+            .http
+            .post(format!("{}/api/v2/auth/login", self.url))
+            // qBittorrent comprueba que la petición venga de su propia web.
+            .header("Referer", &self.url)
+            .form(&[("username", u), ("password", c)])
+            .send()
+            .await
+            .context("no se pudo conectar con qBittorrent")?;
+        let cookie = resp
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find_map(|v| v.split(';').next().filter(|c| c.starts_with("SID=")))
+            .map(str::to_string);
+        let texto = resp.text().await.unwrap_or_default();
+        match cookie {
+            Some(c) if texto.trim() == "Ok." => {
+                *self.sesion.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
+                Ok(())
+            }
+            _ => bail!("qBittorrent rechazó el usuario o la contraseña"),
+        }
+    }
+
+    /// Hace una petición; si qBittorrent responde 403 (sin sesión), inicia sesión y repite.
+    async fn peticion(
+        &self,
+        construir: impl Fn(&reqwest::Client) -> reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response> {
+        for intento in 0..2 {
+            let mut req = construir(&self.http).header("Referer", &self.url);
+            if let Some(s) = self.sesion() {
+                req = req.header("Cookie", s);
+            }
+            let resp = req
+                .send()
+                .await
+                .context("no se pudo conectar con qBittorrent")?;
+            if resp.status() == StatusCode::FORBIDDEN && intento == 0 {
+                self.iniciar_sesion().await?;
+                continue;
+            }
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let cuerpo = resp.text().await.unwrap_or_default();
+                bail!("qBittorrent respondió {status}: {}", cuerpo.trim());
+            }
+            return Ok(resp);
+        }
+        bail!("qBittorrent rechazó la petición")
+    }
+
+    pub async fn torrents(&self) -> Result<Vec<Torrent>> {
+        let url = format!("{}/api/v2/torrents/info", self.url);
+        let resp = self.peticion(|h| h.get(&url)).await?;
+        Ok(resp.json().await?)
+    }
+
+    /// Añade un torrent por URL (p. ej. el `.torrent` de nyaa) para guardarlo en `carpeta`.
+    pub async fn añadir(&self, url_torrent: &str, carpeta: &Path) -> Result<()> {
+        // Crear la categoría si no existe (si ya existe, qBittorrent responde 409; da igual).
+        let url_cat = format!("{}/api/v2/torrents/createCategory", self.url);
+        let _ = self
+            .peticion(|h| h.post(&url_cat).form(&[("category", CATEGORIA)]))
+            .await;
+        let url = format!("{}/api/v2/torrents/add", self.url);
+        let carpeta = carpeta.to_string_lossy().to_string();
+        let resp = self
+            .peticion(|h| {
+                h.post(&url).form(&[
+                    ("urls", url_torrent),
+                    ("savepath", carpeta.as_str()),
+                    ("category", CATEGORIA),
+                ])
+            })
+            .await?;
+        let texto = resp.text().await.unwrap_or_default();
+        if texto.trim() == "Fails." {
+            bail!("qBittorrent no pudo añadir el torrent (¿ya estaba añadido?)");
+        }
+        Ok(())
+    }
+}
+
+/// Nombre de carpeta seguro a partir del título de un anime.
+pub fn nombre_carpeta(titulo: &str) -> String {
+    let limpio: String = titulo
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect();
+    let limpio = limpio.split_whitespace().collect::<Vec<_>>().join(" ");
+    let limpio = limpio.trim_matches(['.', ' ']);
+    limpio.chars().take(120).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nombres_de_carpeta_seguros() {
+        assert_eq!(
+            nombre_carpeta("Re:Zero kara Hajimeru Isekai Seikatsu"),
+            "Re Zero kara Hajimeru Isekai Seikatsu"
+        );
+        assert_eq!(nombre_carpeta("../../etc"), "etc");
+        assert_eq!(nombre_carpeta("Fate/stay night"), "Fate stay night");
+        assert_eq!(
+            nombre_carpeta("Yahari… Machigatteiru."),
+            "Yahari… Machigatteiru"
+        );
+    }
+}

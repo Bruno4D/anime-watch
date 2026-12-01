@@ -112,6 +112,11 @@ impl Bd {
                  clave TEXT PRIMARY KEY,
                  valor TEXT NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS comprobaciones (
+                 id INTEGER PRIMARY KEY,
+                 json TEXT NOT NULL,
+                 fecha INTEGER NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS medios (
                  id INTEGER PRIMARY KEY,
                  episodios INTEGER,
@@ -191,6 +196,31 @@ impl Bd {
             }
         }
         Ok(v)
+    }
+
+    /// Comprobación de subtítulos guardada de un torrent de nyaa: None si no se ha hecho,
+    /// Some(None) si se hizo y la página no decía nada.
+    pub fn comprobacion(&self, id: u64) -> Result<Option<Option<aw_comun::nyaa::Comprobacion>>> {
+        let json: Option<String> = self
+            .con()
+            .query_row("SELECT json FROM comprobaciones WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(json.and_then(|j| serde_json::from_str(&j).ok()))
+    }
+
+    pub fn guardar_comprobacion(
+        &self,
+        id: u64,
+        c: &Option<aw_comun::nyaa::Comprobacion>,
+    ) -> Result<()> {
+        self.con().execute(
+            "INSERT INTO comprobaciones (id, json, fecha) VALUES (?1, ?2, ?3)
+             ON CONFLICT(id) DO UPDATE SET json = ?2, fecha = ?3",
+            params![id, serde_json::to_string(c)?, ahora()],
+        )?;
+        Ok(())
     }
 
     pub fn guardar_medio(&self, m: &InfoMedio) -> Result<()> {
@@ -383,6 +413,7 @@ impl Bd {
                 episodio: None,
                 origen: None,
                 ignorado: false,
+                descargando: None,
             };
             if let Some(regla) = regla_para(&reglas, &archivo.ruta, &clave) {
                 archivo.origen = Some(Origen::Regla);
@@ -449,7 +480,7 @@ fn pasar_a_secuela(archivo: &mut Archivo, medios: &HashMap<u64, InfoMedio>) {
 }
 
 /// Cambiar al modificar el análisis de nombres: fuerza a reanalizar la biblioteca al arrancar.
-const VERSION_ANALISIS: &str = "2";
+const VERSION_ANALISIS: &str = "3";
 
 /// Resultado de analizar la ruta de un archivo.
 pub struct AnalisisRuta {
