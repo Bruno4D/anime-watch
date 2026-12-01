@@ -39,6 +39,10 @@ pub struct Archivo {
     /// Si qBittorrent aún lo está descargando, el progreso (0.0 – 1.0).
     #[serde(default)]
     pub descargando: Option<f32>,
+    /// Subtítulos que tiene de verdad el archivo (leídos con ffprobe); None si aún no se ha
+    /// analizado.
+    #[serde(default)]
+    pub subs: Option<crate::nyaa::Comprobacion>,
 }
 
 impl Archivo {
@@ -60,6 +64,9 @@ pub struct Biblioteca {
     pub archivos: Vec<Archivo>,
     /// Hay búsquedas automáticas en AniList todavía en curso.
     pub emparejando: usize,
+    /// ¿Está ffprobe instalado en el servidor? (None si aún no se sabe.)
+    #[serde(default)]
+    pub ffprobe: Option<bool>,
 }
 
 /// A qué archivos se aplica una vinculación.

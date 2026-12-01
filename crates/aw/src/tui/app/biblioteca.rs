@@ -171,7 +171,9 @@ impl App {
                 self.descargados = servidor::agrupar(&b.archivos);
                 self.archivos = b.archivos;
                 self.emparejando = b.emparejando;
+                self.ffprobe = b.ffprobe;
                 self.estado_servidor = EstadoServidor::Conectado;
+                self.avisar_sin_castellano();
                 // Mientras el servidor busca en AniList, recargar más a menudo.
                 if b.emparejando > 0 {
                     self.proxima_biblioteca = Instant::now() + Duration::from_secs(5);
@@ -190,6 +192,55 @@ impl App {
                 self.estado_servidor = EstadoServidor::SinConexion(e);
                 self.proxima_biblioteca = Instant::now() + Duration::from_secs(30);
             }
+        }
+    }
+
+    /// Avisa si un episodio recién descargado ha resultado no tener castellano (según sus
+    /// pistas reales). Solo de lo que se analiza mientras aw está abierto y es reciente.
+    fn avisar_sin_castellano(&mut self) {
+        use aw_comun::nyaa::Subs;
+        let con_subs = self
+            .archivos
+            .iter()
+            .filter(|a| a.subs.is_some())
+            .map(|a| a.ruta.clone());
+        let Some(mut vistos) = self.subs_vistos.take() else {
+            // Primera carga: solo recordar lo que ya estaba analizado.
+            self.subs_vistos = Some(con_subs.collect());
+            return;
+        };
+        let hace_dos_dias = crate::lista::ahora() - 2 * 86400;
+        let mut sin: Vec<String> = Vec::new();
+        for a in &self.archivos {
+            let Some(c) = &a.subs else { continue };
+            if !vistos.insert(a.ruta.clone()) {
+                continue;
+            }
+            if matches!(c.subs, Subs::No | Subs::Latino) && a.modificado > hace_dos_dias {
+                let titulo = a
+                    .media_id
+                    .and_then(|id| self.entrada(id))
+                    .map(|e| e.media.titulo.preferido.clone())
+                    .or(a.titulo_anime.clone())
+                    .unwrap_or_else(|| a.analisis.titulo.clone());
+                let ep = a.episodio.map(|e| format!(" ep {e}")).unwrap_or_default();
+                let que = if c.subs == Subs::Latino {
+                    "solo latino"
+                } else {
+                    "sin español"
+                };
+                sin.push(format!("«{titulo}»{ep} ({que})"));
+            }
+        }
+        self.subs_vistos = Some(vistos);
+        match sin.as_slice() {
+            [] => {}
+            [uno] => self.avisar_error(format!("Ha llegado sin castellano: {uno}")),
+            varios => self.avisar_error(format!(
+                "Han llegado {} episodios sin castellano: {}…",
+                varios.len(),
+                varios[0]
+            )),
         }
     }
 

@@ -3,7 +3,7 @@
 use aw_comun::api::{Alcance, Origen};
 
 use super::*;
-use crate::tui::app::{PasoVinculo, VistaBiblioteca};
+use crate::tui::app::{PasoVinculo, VistaBiblioteca, etiqueta_subs};
 
 pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
     if !app.tiene_servidor() {
@@ -31,7 +31,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
     let [pestañas, tabla, detalle] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(5),
-        Constraint::Length(4),
+        Constraint::Length(5),
     ])
     .areas(area);
 
@@ -70,6 +70,11 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
         Some(Span::styled(
             format!("buscando {} serie(s) en AniList… ", app.emparejando),
             Style::new().fg(ACENTO),
+        ))
+    } else if app.ffprobe == Some(false) {
+        Some(Span::styled(
+            "instala ffmpeg en el servidor para ver los subtítulos ",
+            Style::new().fg(Color::Yellow),
         ))
     } else {
         None
@@ -134,12 +139,27 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
             } else {
                 Style::new()
             };
+            // Subtítulos reales del archivo (ffprobe), o el progreso si aún se descarga.
+            let subs = match (&a.descargando, &a.subs) {
+                (Some(p), _) => {
+                    Span::styled(format!("⬇ {:.0}%", p * 100.0), Style::new().fg(ACENTO))
+                }
+                (None, Some(c)) => {
+                    let (texto, color) = etiqueta_subs(c);
+                    Span::styled(texto, Style::new().fg(color))
+                }
+                (None, None) if app.ffprobe != Some(false) && !a.ignorado => {
+                    Span::styled("…", tenue)
+                }
+                _ => Span::raw(""),
+            };
             Row::new(vec![
                 Cell::from(Line::from(vec![
                     apertura,
                     Span::styled(icono, Style::new().fg(color)),
                     Span::styled(a.nombre().to_string(), estilo_nombre),
                 ])),
+                Cell::from(subs),
                 Cell::from(anime),
                 Cell::from(
                     Line::from(a.episodio.map(|e| e.to_string()).unwrap_or_default())
@@ -153,6 +173,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
 
     let cabecera = Row::new(vec![
         Cell::from("   Archivo"),
+        Cell::from("Subs"),
         Cell::from("Anime"),
         Cell::from(Line::from("Ep").alignment(Alignment::Right)),
         Cell::from(""),
@@ -177,6 +198,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
         filas,
         [
             Constraint::Fill(3),
+            Constraint::Length(7),
             Constraint::Fill(2),
             Constraint::Length(4),
             Constraint::Length(6),
@@ -234,10 +256,23 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
                 datos.push(r.clone());
             }
             datos.push(tamaño(a.tamaño));
-            vec![
+            let mut lineas = vec![
                 Line::from(Span::styled(a.ruta.clone(), Style::new().dark_gray())),
                 Line::from(datos.join(" · ")),
-            ]
+            ];
+            if let Some(c) = &a.subs {
+                let (texto, color) = etiqueta_subs(c);
+                let pistas = if c.detalle.is_empty() {
+                    "sin pistas de subtítulos".to_string()
+                } else {
+                    c.detalle.join(" · ")
+                };
+                lineas.push(Line::from(vec![
+                    Span::styled(format!("{texto}  "), Style::new().fg(color)),
+                    Span::styled(pistas, Style::new().fg(Color::Gray)),
+                ]));
+            }
+            lineas
         }
         None => vec![],
     };

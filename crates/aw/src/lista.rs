@@ -88,11 +88,11 @@ pub fn texto_proximo(e: &Entrada) -> String {
     let Some(p) = &e.media.proximo else {
         return String::new();
     };
-    let ahora = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    format!("Ep {} en {}", p.episodio, duracion_corta(p.emision - ahora))
+    format!(
+        "Ep {} en {}",
+        p.episodio,
+        duracion_corta(p.emision - ahora())
+    )
 }
 
 /// Situación de emisión del anime, para el indicador y para ordenar
@@ -115,6 +115,14 @@ pub fn emision(e: &Entrada) -> Emision {
         Some("CANCELLED") => Emision::Cancelado,
         _ => Emision::Desconocida,
     }
+}
+
+/// Marca de tiempo Unix actual.
+pub fn ahora() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 /// Cuántos episodios ya emitidos quedan por ver (si se sabe).

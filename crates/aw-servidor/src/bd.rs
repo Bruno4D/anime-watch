@@ -117,6 +117,12 @@ impl Bd {
                  json TEXT NOT NULL,
                  fecha INTEGER NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS pistas (
+                 ruta TEXT PRIMARY KEY,
+                 tamano INTEGER NOT NULL,
+                 modificado INTEGER NOT NULL,
+                 json TEXT NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS medios (
                  id INTEGER PRIMARY KEY,
                  episodios INTEGER,
@@ -378,6 +384,12 @@ impl Bd {
             .collect()
         };
         let medios = Self::medios(&con)?;
+        // Subtítulos analizados con ffprobe (válidos si el archivo no ha cambiado).
+        let pistas: HashMap<String, (u64, i64, String)> = {
+            let mut st = con.prepare("SELECT ruta, tamano, modificado, json FROM pistas")?;
+            st.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))?
+                .collect::<Result<_, _>>()?
+        };
         let busquedas: HashMap<String, (u64, Option<String>)> = {
             let mut st = con.prepare(
                 "SELECT clave, media_id, titulo FROM busquedas WHERE media_id IS NOT NULL",
@@ -414,6 +426,7 @@ impl Bd {
                 origen: None,
                 ignorado: false,
                 descargando: None,
+                subs: None,
             };
             if let Some(regla) = regla_para(&reglas, &archivo.ruta, &clave) {
                 archivo.origen = Some(Origen::Regla);
@@ -439,9 +452,42 @@ impl Bd {
                 archivo.episodio = archivo.analisis.episodio;
             }
             pasar_a_secuela(&mut archivo, &medios);
+            if let Some((t, m, json)) = pistas.get(&archivo.ruta)
+                && (*t, *m) == (archivo.tamaño, archivo.modificado)
+            {
+                archivo.subs = serde_json::from_str(json).ok();
+            }
             archivos.push(archivo);
         }
         Ok(archivos)
+    }
+
+    /// Archivos cuyos subtítulos no se han analizado (o que han cambiado desde entonces).
+    pub fn pendientes_de_pistas(&self) -> Result<Vec<EnDisco>> {
+        let con = self.con();
+        let mut st = con.prepare(
+            "SELECT a.ruta, a.tamano, a.modificado FROM archivos a
+             LEFT JOIN pistas p ON p.ruta = a.ruta
+             WHERE p.ruta IS NULL OR p.tamano != a.tamano OR p.modificado != a.modificado
+             ORDER BY a.modificado DESC",
+        )?;
+        let filas = st.query_map([], |r| {
+            Ok(EnDisco {
+                ruta: r.get(0)?,
+                tamaño: r.get(1)?,
+                modificado: r.get(2)?,
+            })
+        })?;
+        Ok(filas.collect::<Result<_, _>>()?)
+    }
+
+    pub fn guardar_pistas(&self, a: &EnDisco, c: &aw_comun::nyaa::Comprobacion) -> Result<()> {
+        self.con().execute(
+            "INSERT INTO pistas (ruta, tamano, modificado, json) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(ruta) DO UPDATE SET tamano = ?2, modificado = ?3, json = ?4",
+            params![a.ruta, a.tamaño, a.modificado, serde_json::to_string(c)?],
+        )?;
+        Ok(())
     }
 
     pub fn clave_de(&self, ruta: &str) -> Result<Option<String>> {

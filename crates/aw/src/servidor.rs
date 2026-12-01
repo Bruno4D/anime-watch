@@ -219,6 +219,7 @@ mod tests {
             origen: None,
             ignorado: false,
             descargando: None,
+            subs: None,
         }
     }
 

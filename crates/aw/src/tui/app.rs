@@ -241,6 +241,10 @@ pub struct App {
     /// Episodios en el servidor por anime.
     pub descargados: Descargados,
     pub emparejando: usize,
+    /// ¿Tiene ffprobe el servidor? (para comprobar los subtítulos de lo descargado)
+    pub ffprobe: Option<bool>,
+    /// Archivos cuyos subtítulos ya se conocían (para avisar solo de lo nuevo).
+    subs_vistos: Option<std::collections::HashSet<String>>,
     pub vista_biblioteca: VistaBiblioteca,
     pub tabla_biblioteca: TableState,
     cargando_biblioteca: bool,
@@ -309,6 +313,8 @@ impl App {
             archivos: Vec::new(),
             descargados: HashMap::new(),
             emparejando: 0,
+            ffprobe: None,
+            subs_vistos: None,
             vista_biblioteca: VistaBiblioteca::SinIdentificar,
             tabla_biblioteca: TableState::default(),
             cargando_biblioteca: false,
@@ -1224,6 +1230,7 @@ mod tests {
             origen: None,
             ignorado: false,
             descargando: None,
+            subs: None,
         }
     }
 
@@ -1254,6 +1261,36 @@ mod tests {
             archivo_de("Otra/01.mkv", 8, 1),
         ];
         app
+    }
+
+    #[test]
+    fn avisa_si_llega_un_episodio_sin_castellano() {
+        use aw_comun::nyaa::{Comprobacion, Subs};
+        let mut app = app_con_servidor();
+        let biblioteca = |subs: Option<Subs>| Biblioteca {
+            archivos: vec![Archivo {
+                modificado: crate::lista::ahora(),
+                subs: subs.map(|s| Comprobacion {
+                    subs: s,
+                    confirmado: true,
+                    detalle: vec![],
+                }),
+                ..archivo_de("Serie/04.mkv", 7, 4)
+            }],
+            emparejando: 0,
+            ffprobe: Some(true),
+        };
+        // Primera carga: aún sin analizar.
+        app.recibir(Mensaje::Biblioteca(Ok(biblioteca(None))));
+        assert!(app.aviso.is_none());
+        // El servidor termina de analizarlo: solo tiene latino → aviso.
+        app.recibir(Mensaje::Biblioteca(Ok(biblioteca(Some(Subs::Latino)))));
+        let aviso = app.aviso.as_ref().expect("debería avisar");
+        assert!(aviso.error && aviso.texto.contains("solo latino"), "{}", aviso.texto);
+        // No se repite en la siguiente recarga.
+        app.aviso = None;
+        app.recibir(Mensaje::Biblioteca(Ok(biblioteca(Some(Subs::Latino)))));
+        assert!(app.aviso.is_none());
     }
 
     #[test]
@@ -1321,6 +1358,7 @@ mod tests {
                 origen: None,
                 ignorado: false,
                 descargando: None,
+                subs: None,
             }
         };
         app.archivos = vec![

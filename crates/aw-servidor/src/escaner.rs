@@ -68,6 +68,8 @@ pub async fn escanear(estado: &Arc<Estado>) -> Result<()> {
     for (clave, texto) in nuevas {
         estado.emparejar(clave, texto);
     }
+    // Que se analicen los subtítulos de lo nuevo.
+    estado.aviso_pistas.notify_one();
     Ok(())
 }
 

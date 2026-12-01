@@ -162,6 +162,18 @@ resolucion = "1080p"
 El servidor necesita acceso a la web de qBittorrent: ver `[qbittorrent]` en
 `despliegue/config.ejemplo.toml`.
 
+### Comprobación de subtítulos tras descargar
+
+Cuando llega un episodio, el servidor lee sus pistas de subtítulos reales con `ffprobe` (y los
+`.ass`/`.srt` sueltos con el mismo nombre). En la Biblioteca, la columna **Subs** muestra el
+resultado con las mismas etiquetas que en Torrents y el detalle lista las pistas; si un episodio
+recién descargado llega sin castellano (o solo con latino), `aw` avisa. Una pista «Spanish»
+genérica junto a una «Spanish (Latin America)» cuenta como castellano, que es lo que usan
+Crunchyroll y Erai-raws.
+
+Necesita ffmpeg en el servidor: `sudo apt install ffmpeg` (sin él, todo lo demás funciona y la
+Biblioteca lo indica).
+
 ## Archivos
 
 - `~/.config/aw/config.toml`: configuración (permisos 600: contiene el token del servidor).

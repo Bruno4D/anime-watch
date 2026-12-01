@@ -7,6 +7,7 @@ mod buscador;
 mod config;
 mod emparejar;
 mod escaner;
+mod pistas;
 mod qbit;
 
 use std::path::PathBuf;
@@ -47,6 +48,10 @@ pub struct Estado {
     pub emparejando: AtomicUsize,
     pub qbit: qbit::Qbit,
     pub buscador: buscador::Buscador,
+    /// Avisa al analizador de subtítulos de que hay archivos nuevos.
+    pub aviso_pistas: tokio::sync::Notify,
+    /// ¿Está ffprobe instalado? (pistas::FFPROBE_*)
+    pub ffprobe: std::sync::atomic::AtomicU8,
 }
 
 impl Estado {
@@ -98,6 +103,8 @@ async fn main() -> Result<()> {
         emparejando: AtomicUsize::new(0),
         qbit,
         buscador: buscador::Buscador::new(),
+        aviso_pistas: tokio::sync::Notify::new(),
+        ffprobe: std::sync::atomic::AtomicU8::new(pistas::FFPROBE_DESCONOCIDO),
     });
 
     if let Some(Orden::Escanear) = cli.orden {
@@ -127,6 +134,7 @@ async fn main() -> Result<()> {
         estado.emparejar(clave, texto);
     }
     estado.completar_medios();
+    tokio::spawn(pistas::trabajar(estado.clone()));
     let vigilante = estado.clone();
     tokio::spawn(async move {
         if let Err(e) = escaner::vigilar(vigilante).await {

@@ -97,9 +97,15 @@ async fn biblioteca(State(estado): State<Arc<Estado>>) -> Result<Json<Biblioteca
                 .map(|(_, p)| *p);
         }
     }
+    let ffprobe = match estado.ffprobe.load(Ordering::Relaxed) {
+        crate::pistas::FFPROBE_SI => Some(true),
+        crate::pistas::FFPROBE_NO => Some(false),
+        _ => None,
+    };
     Ok(Json(Biblioteca {
         archivos,
         emparejando: estado.emparejando.load(Ordering::Relaxed),
+        ffprobe,
     }))
 }
 

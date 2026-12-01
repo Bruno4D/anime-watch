@@ -1013,6 +1013,7 @@ mod tests {
             origen: None,
             ignorado: false,
             descargando: None,
+            subs: None,
         };
         app.descargados = crate::servidor::agrupar(&[
             archivo(4, 4),
@@ -1122,6 +1123,7 @@ mod tests {
             origen: None,
             ignorado: false,
             descargando: None,
+            subs: None,
         }];
         app.seccion = Seccion::Biblioteca;
         app.tabla_biblioteca.select(Some(0));
