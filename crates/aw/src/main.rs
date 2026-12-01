@@ -1,0 +1,201 @@
+mod config;
+mod lista;
+mod tui;
+
+use std::io::{self, BufRead, Write};
+
+use anyhow::{Context, Result, bail};
+use aw_comun::anilist::{self, Cliente, Estado};
+use clap::{Parser, Subcommand};
+
+use config::{Config, Sesion};
+
+/// aw: sincroniza tu anime con AniList.
+#[derive(Parser)]
+#[command(version, about)]
+struct Cli {
+    #[command(subcommand)]
+    orden: Option<Orden>,
+}
+
+#[derive(Subcommand)]
+enum Orden {
+    /// Inicia sesión en AniList.
+    Login,
+    /// Cierra la sesión (borra el token guardado).
+    Logout,
+    /// Muestra tu lista por la terminal.
+    Lista {
+        /// viendo, pendiente, completado, en pausa, abandonado, reviendo
+        #[arg(short, long, default_value = "viendo")]
+        estado: String,
+    },
+    /// Cambia el progreso de un anime: `aw progreso frieren +1` o `aw progreso frieren 12`.
+    Progreso {
+        /// Parte del título o id de AniList.
+        anime: String,
+        /// Número de episodio, o +N / -N relativo.
+        #[arg(allow_hyphen_values = true)]
+        episodio: String,
+    },
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.orden {
+        None => {
+            let sesion = sesion_obligatoria()?;
+            tui::ejecutar(sesion).await
+        }
+        Some(Orden::Login) => login().await,
+        Some(Orden::Logout) => {
+            if Sesion::borrar()? {
+                println!("Sesión cerrada.");
+            } else {
+                println!("No había ninguna sesión iniciada.");
+            }
+            Ok(())
+        }
+        Some(Orden::Lista { estado }) => {
+            let estado = Estado::desde_texto(&estado)
+                .with_context(|| format!("estado desconocido: «{estado}»"))?;
+            mostrar_lista(sesion_obligatoria()?, estado).await
+        }
+        Some(Orden::Progreso { anime, episodio }) => {
+            progreso(sesion_obligatoria()?, &anime, &episodio).await
+        }
+    }
+}
+
+fn sesion_obligatoria() -> Result<Sesion> {
+    Sesion::cargar()?.context("no has iniciado sesión; ejecuta `aw login`")
+}
+
+fn preguntar(texto: &str) -> Result<String> {
+    print!("{texto}");
+    io::stdout().flush()?;
+    let mut linea = String::new();
+    io::stdin().lock().read_line(&mut linea)?;
+    Ok(linea.trim().to_string())
+}
+
+async fn login() -> Result<()> {
+    let mut config = Config::cargar()?;
+    let client_id = match config.anilist.client_id.clone() {
+        Some(id) => id,
+        None => {
+            println!("Necesitas un cliente de API de AniList (solo la primera vez):");
+            println!(
+                "  1. Abre https://anilist.co/settings/developer y pulsa «Create New Client»."
+            );
+            println!("  2. Nombre: el que quieras (p. ej. «aw»).");
+            println!("  3. Redirect URL: https://anilist.co/api/v2/oauth/pin");
+            println!("  4. Guarda y copia el «ID» del cliente.\n");
+            let id = preguntar("ID del cliente: ")?;
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+                bail!("el ID del cliente debe ser un número");
+            }
+            config.anilist.client_id = Some(id.clone());
+            config.guardar()?;
+            id
+        }
+    };
+
+    let url = anilist::url_autorizacion(&client_id);
+    println!("\nAbre este enlace, autoriza la aplicación y copia el token que aparece:\n  {url}\n");
+    // Intentar abrir el navegador; si falla, el usuario tiene el enlace.
+    let _ = std::process::Command::new("xdg-open")
+        .arg(&url)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+
+    let token = preguntar("Token: ")?;
+    if token.is_empty() {
+        bail!("no se ha introducido ningún token");
+    }
+    let usuario = Cliente::new(Some(token.clone()))
+        .yo()
+        .await
+        .context("no se pudo verificar el token")?;
+    Sesion {
+        token,
+        usuario_id: usuario.id,
+        usuario: usuario.nombre.clone(),
+    }
+    .guardar()?;
+    println!(
+        "¡Hola, {}! Sesión guardada. Ejecuta `aw` para abrir la interfaz.",
+        usuario.nombre
+    );
+    Ok(())
+}
+
+async fn mostrar_lista(sesion: Sesion, estado: Estado) -> Result<()> {
+    let cliente = Cliente::new(Some(sesion.token));
+    let mut entradas = cliente.lista(sesion.usuario_id).await?;
+    config::guardar_cache_lista(&entradas)?;
+    entradas.retain(|e| e.estado == estado);
+    entradas.sort_by_key(|e| e.media.titulo.preferido.to_lowercase());
+    if entradas.is_empty() {
+        println!("No hay nada en «{}».", estado.nombre());
+        return Ok(());
+    }
+    println!("{} ({})", estado.nombre(), entradas.len());
+    for e in &entradas {
+        let proximo = lista::texto_proximo(e);
+        println!(
+            "  {:>8}  {:>4}  {}{}",
+            lista::texto_progreso(e),
+            lista::texto_puntuacion(e),
+            e.media.titulo.preferido,
+            if proximo.is_empty() {
+                String::new()
+            } else {
+                format!("  ({proximo})")
+            }
+        );
+    }
+    Ok(())
+}
+
+async fn progreso(sesion: Sesion, anime: &str, episodio: &str) -> Result<()> {
+    let cliente = Cliente::new(Some(sesion.token));
+    let entradas = cliente.lista(sesion.usuario_id).await?;
+    let encontrados = lista::buscar(&entradas, anime);
+    let mut entrada = match encontrados.as_slice() {
+        [] => bail!("ningún anime de tu lista coincide con «{anime}»"),
+        [e] => (*e).clone(),
+        varios => {
+            eprintln!("«{anime}» coincide con varios anime; sé más específico o usa el id:");
+            for e in varios {
+                eprintln!("  {:>7}  {}", e.media.id, e.media.titulo.preferido);
+            }
+            bail!("búsqueda ambigua");
+        }
+    };
+    let actual = i64::from(entrada.progreso);
+    let nuevo = if let Some(n) = episodio.strip_prefix('+') {
+        actual + n.parse::<i64>().context("número no válido")?
+    } else if let Some(n) = episodio.strip_prefix('-') {
+        actual - n.parse::<i64>().context("número no válido")?
+    } else {
+        episodio.parse::<i64>().context("número no válido")?
+    };
+    let titulo = entrada.media.titulo.preferido.clone();
+    let Some(cambios) = lista::cambiar_progreso(&mut entrada, nuevo) else {
+        println!(
+            "{titulo}: sin cambios ({}).",
+            lista::texto_progreso(&entrada)
+        );
+        return Ok(());
+    };
+    let guardada = cliente.guardar(entrada.media.id, &cambios).await?;
+    println!(
+        "{titulo}: {} · {}",
+        lista::texto_progreso(&guardada),
+        guardada.estado.nombre()
+    );
+    Ok(())
+}

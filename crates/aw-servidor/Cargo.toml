@@ -1,0 +1,7 @@
+[package]
+name = "aw-servidor"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+aw-comun = { version = "0.1.0", path = "../aw-comun" }

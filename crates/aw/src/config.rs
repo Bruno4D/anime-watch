@@ -1,0 +1,152 @@
+//! Configuración (`~/.config/aw/config.toml`), sesión de AniList y caché local.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use aw_comun::anilist::{Cambios, Entrada};
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+
+fn dirs() -> Result<ProjectDirs> {
+    ProjectDirs::from("", "", "aw").context("no se pudo determinar el directorio personal")
+}
+
+pub fn ruta_config() -> Result<PathBuf> {
+    Ok(dirs()?.config_dir().join("config.toml"))
+}
+
+fn ruta_sesion() -> Result<PathBuf> {
+    Ok(dirs()?.config_dir().join("sesion.json"))
+}
+
+fn ruta_cache_lista() -> Result<PathBuf> {
+    Ok(dirs()?.cache_dir().join("lista.json"))
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Config {
+    #[serde(default)]
+    pub anilist: ConfigAnilist,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct ConfigAnilist {
+    /// Id del cliente creado en https://anilist.co/settings/developer
+    pub client_id: Option<String>,
+}
+
+impl Config {
+    pub fn cargar() -> Result<Config> {
+        let ruta = ruta_config()?;
+        match fs::read_to_string(&ruta) {
+            Ok(texto) => toml::from_str(&texto).with_context(|| {
+                format!("error en el archivo de configuración {}", ruta.display())
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+            Err(e) => Err(e).with_context(|| format!("no se pudo leer {}", ruta.display())),
+        }
+    }
+
+    pub fn guardar(&self) -> Result<()> {
+        let ruta = ruta_config()?;
+        escribir(&ruta, toml::to_string_pretty(self)?.as_bytes(), false)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Sesion {
+    pub token: String,
+    pub usuario_id: u64,
+    pub usuario: String,
+}
+
+impl Sesion {
+    pub fn cargar() -> Result<Option<Sesion>> {
+        let ruta = ruta_sesion()?;
+        match fs::read_to_string(&ruta) {
+            Ok(texto) => Ok(Some(
+                serde_json::from_str(&texto).context("sesión corrupta; ejecuta `aw login`")?,
+            )),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn guardar(&self) -> Result<()> {
+        escribir(
+            &ruta_sesion()?,
+            serde_json::to_string_pretty(self)?.as_bytes(),
+            true,
+        )
+    }
+
+    pub fn borrar() -> Result<bool> {
+        let ruta = ruta_sesion()?;
+        match fs::remove_file(ruta) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+/// Última lista descargada, para arrancar al instante y sin conexión.
+pub fn cargar_cache_lista() -> Option<Vec<Entrada>> {
+    let texto = fs::read_to_string(ruta_cache_lista().ok()?).ok()?;
+    serde_json::from_str(&texto).ok()
+}
+
+pub fn guardar_cache_lista(lista: &[Entrada]) -> Result<()> {
+    escribir(&ruta_cache_lista()?, &serde_json::to_vec(lista)?, false)
+}
+
+fn ruta_pendientes() -> Result<PathBuf> {
+    Ok(dirs()?.cache_dir().join("pendientes.json"))
+}
+
+/// Cambios que no se pudieron enviar a AniList (id del anime → cambios).
+pub fn cargar_pendientes() -> HashMap<u64, Cambios> {
+    ruta_pendientes()
+        .ok()
+        .and_then(|r| fs::read_to_string(r).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn guardar_pendientes(pendientes: &HashMap<u64, Cambios>) -> Result<()> {
+    let ruta = ruta_pendientes()?;
+    if pendientes.is_empty() {
+        match fs::remove_file(&ruta) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => return Ok(()),
+        }
+    }
+    escribir(&ruta, &serde_json::to_vec(pendientes)?, false)
+}
+
+/// Escritura atómica (archivo temporal + rename). `privado` = permisos 0600.
+fn escribir(ruta: &PathBuf, datos: &[u8], privado: bool) -> Result<()> {
+    if let Some(dir) = ruta.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = ruta.with_extension("tmp");
+    {
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        if privado {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts
+            .open(&tmp)
+            .with_context(|| format!("no se pudo escribir {}", tmp.display()))?;
+        f.write_all(datos)?;
+        f.sync_all()?;
+    }
+    fs::rename(&tmp, ruta)?;
+    Ok(())
+}
