@@ -1,7 +1,8 @@
 # aw
 
 Sincroniza tu anime con AniList desde la terminal, reproduce los episodios de tu servidor
-en mpv marcándolos como vistos y (en la fase 3) descarga de nyaa.si al servidor.
+en mpv marcándolos como vistos y descarga de nyaa.si al servidor (también automáticamente,
+solo con subtítulos en castellano).
 
 ## Estructura
 
@@ -75,7 +76,7 @@ token = "el token de /etc/aw-servidor/config.toml"
 
 ## Interfaz
 
-Barra superior con secciones: **Lista**, **Biblioteca** y **Torrents** (fase 3).
+Barra superior con secciones: **Lista**, **Biblioteca** y **Torrents**.
 `Tab` o `F1`/`F2`/`F3` para cambiar. A la derecha, el estado de la conexión con el servidor.
 
 ### Lista
@@ -177,10 +178,91 @@ Crunchyroll y Erai-raws.
 Necesita ffmpeg en el servidor: `sudo apt install ffmpeg` (sin él, todo lo demás funciona y la
 Biblioteca lo indica).
 
+### Descargas automáticas
+
+Para no tener que buscar cada episodio nuevo: busca el anime desde la Lista (`b`), elige un
+torrent del grupo que quieras (mejor uno con `✔ CAST`) y pulsa `s`. Desde entonces el servidor
+revisa nyaa cada 15 minutos y descarga cada episodio nuevo de **ese grupo y esa resolución**, pero
+**solo si la página del torrent confirma subtítulos en castellano**; si sale sin castellano (o solo
+latino), no lo descarga y lo indica. Funciona aunque tu PC esté apagado.
+
+- Empieza en el episodio del torrent elegido, y nunca antes del siguiente que te toca ver, así que
+  no vuelve a bajar lo que ya viste y borraste. Lo que ya está en el servidor o en qBittorrent no
+  se repite, y un episodio descargado automáticamente no se vuelve a descargar aunque lo borres.
+- Abajo, en Torrents, el panel «Descargas automáticas» muestra lo que se sigue, lo bajado y qué
+  pasó en la última revisión. En la Lista y en la ficha aparece «descarga automática: grupo».
+- `s` otra vez sobre el mismo anime: `Intro` cambia de grupo/resolución, `d` la desactiva.
+- Como máximo 6 episodios por anime en cada revisión.
+
 ## Escribir
 
 En los filtros y búsquedas, `←/→` mueven el cursor (`Ctrl+←/→` por palabras), `Inicio`/`Fin`,
 `Supr`, `Ctrl+W` borra la palabra anterior y `Ctrl+U`/`Ctrl+K` hasta el principio/final.
+
+## Acceso desde fuera de casa (WireGuard)
+
+Con WireGuard, el PC (o el portátil) se conecta a la red de casa como si estuviera en ella, y
+`aw` sigue usando el mismo servidor. Así no hay que abrir el puerto 8081 a Internet: solo el de
+WireGuard (UDP), y sin la clave privada nadie puede ni ver que hay un servidor.
+
+**1. En el servidor** (Ubuntu):
+
+```sh
+sudo apt install wireguard
+wg genkey | sudo tee /etc/wireguard/servidor.key | wg pubkey | sudo tee /etc/wireguard/servidor.pub
+sudo chmod 600 /etc/wireguard/servidor.key
+```
+
+`/etc/wireguard/wg0.conf` (pon la clave privada del servidor y la **pública** del PC, del paso 2):
+
+```ini
+[Interface]
+Address = 10.8.0.1/24
+ListenPort = 51820
+PrivateKey = <contenido de /etc/wireguard/servidor.key>
+
+[Peer]
+# PC
+PublicKey = <clave pública del PC>
+AllowedIPs = 10.8.0.2/32
+```
+
+```sh
+sudo chmod 600 /etc/wireguard/wg0.conf
+sudo systemctl enable --now wg-quick@wg0
+sudo ufw allow 51820/udp     # solo si usas ufw
+```
+
+**2. En el PC** (CachyOS: `sudo pacman -S wireguard-tools`):
+
+```sh
+wg genkey | tee pc.key | wg pubkey > pc.pub
+```
+
+`/etc/wireguard/casa.conf`:
+
+```ini
+[Interface]
+Address = 10.8.0.2/24
+PrivateKey = <contenido de pc.key>
+
+[Peer]
+PublicKey = <contenido de servidor.pub>
+Endpoint = <tu IP pública o dominio>:51820
+AllowedIPs = 10.8.0.0/24          # solo el tráfico hacia el servidor va por el túnel
+PersistentKeepalive = 25
+```
+
+**3. En el router**: redirige el puerto **UDP 51820** a `192.168.0.128`. Si tu IP pública cambia,
+usa un DNS dinámico (DuckDNS, el del propio router…) en `Endpoint`.
+
+**4. Conectarse**: `sudo wg-quick up casa` (y `down` para desconectar). Comprueba con
+`ping 10.8.0.1`. En `~/.config/aw/config.toml` usa `url = "http://10.8.0.1:8081"`; funciona
+también dentro de casa con el túnel activo, así que no hace falta cambiarla. El servidor ya escucha
+en todas las interfaces (`escuchar = "0.0.0.0:8081"`).
+
+Para el móvil, la app oficial de WireGuard puede leer la configuración de un QR
+(`qrencode -t ansiutf8 < movil.conf`), con otra IP (`10.8.0.3`) y otro `[Peer]` en el servidor.
 
 ## Archivos
 

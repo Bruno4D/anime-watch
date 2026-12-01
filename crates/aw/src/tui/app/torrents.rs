@@ -1,7 +1,7 @@
 //! Sección «Torrents»: búsqueda en nyaa con comprobación de subtítulos en español,
 //! descarga en qBittorrent (a una carpeta por serie) y descargas en curso.
 
-use aw_comun::api::{Descarga, PeticionDescarga};
+use aw_comun::api::{Descarga, PeticionDescarga, Seguimiento};
 use aw_comun::nyaa::{Comprobacion, Resultado, Subs};
 
 use super::*;
@@ -29,6 +29,20 @@ pub struct ConfirmarDescarga {
     pub comprobacion: Comprobacion,
     pub carpeta: String,
     pub objetivo: Option<Objetivo>,
+}
+
+/// Diálogo de la descarga automática del anime buscado.
+pub struct ConfirmarSeguir {
+    pub titulo_anime: String,
+    /// Configuración nueva sacada del torrent seleccionado (None si no sirve, ver `motivo`).
+    pub nuevo: Option<Seguimiento>,
+    /// Por qué el torrent seleccionado no sirve para seguir el anime.
+    pub motivo: Option<String>,
+    /// Torrent seleccionado (id de nyaa) y sus subtítulos.
+    pub torrent: Option<u64>,
+    pub comprobacion: Option<Comprobacion>,
+    /// Lo que hay ahora en el servidor.
+    pub actual: Option<Seguimiento>,
 }
 
 #[derive(Default)]
@@ -230,10 +244,12 @@ impl App {
             Err(e) => Carga::Error(e),
         };
         // Si el diálogo de descarga de ese torrent está abierto, actualizarlo.
-        if let (Modo::Descargar(c), Carga::Lista(Some(nueva))) = (&mut self.modo, &carga)
-            && c.resultado.id == id
-        {
-            c.comprobacion = nueva.clone();
+        if let Carga::Lista(Some(nueva)) = &carga {
+            match &mut self.modo {
+                Modo::Descargar(c) if c.resultado.id == id => c.comprobacion = nueva.clone(),
+                Modo::Seguir(c) if c.torrent == Some(id) => c.comprobacion = Some(nueva.clone()),
+                _ => {}
+            }
         }
         self.torrents.comprobaciones.insert(id, carga);
     }
@@ -307,6 +323,79 @@ impl App {
             carpeta,
             objetivo,
         }));
+    }
+
+    /// `s`: activar, cambiar o quitar la descarga automática del anime buscado, con el grupo
+    /// y la resolución del torrent seleccionado.
+    fn preparar_seguir(&mut self) {
+        let Some(o) = self.torrents.objetivo.clone() else {
+            return self.avisar_error(
+                "Para la descarga automática, busca el anime desde la Lista o la ficha (b)".into(),
+            );
+        };
+        let actual = self.seguimiento(o.media_id).cloned();
+        let r = self.torrents.seleccionado().cloned();
+        if let Some(r) = &r {
+            self.comprobar_torrent(r.id);
+        }
+        let comprobacion = r.as_ref().map(|r| self.torrents.comprobacion(r));
+        let (nuevo, motivo) = match &r {
+            None => (
+                None,
+                Some("No hay ningún torrent seleccionado.".to_string()),
+            ),
+            Some(r) => match nuevo_seguimiento(&o, r, self.torrents.consulta.trim()) {
+                Ok(s) => (Some(s), None),
+                Err(m) => (None, Some(m)),
+            },
+        };
+        self.modo = Modo::Seguir(Box::new(ConfirmarSeguir {
+            titulo_anime: o.titulo,
+            nuevo,
+            motivo,
+            torrent: r.map(|r| r.id),
+            comprobacion,
+            actual,
+        }));
+    }
+
+    pub(super) fn tecla_seguir(&mut self, t: KeyEvent, c: ConfirmarSeguir) {
+        let Some(servidor) = self.servidor.clone() else {
+            return;
+        };
+        let tx = self.tx.clone();
+        match (t.code, c.nuevo, c.actual) {
+            (KeyCode::Enter, Some(s), _) => {
+                let aviso = format!(
+                    "Descarga automática de «{}» ({}) desde el ep {}",
+                    s.titulo_anime, s.grupo, s.desde_episodio
+                );
+                // Se ve ya; el estado real llega con la siguiente recarga de la biblioteca.
+                self.seguimientos.retain(|x| x.media_id != s.media_id);
+                self.seguimientos.push(s.clone());
+                tokio::spawn(async move {
+                    let r = servidor.seguir(&s).await.map(|_| aviso);
+                    let _ = tx.send(Mensaje::Seguido(r.map_err(|e| format!("{e:#}"))));
+                });
+            }
+            (KeyCode::Char('d'), _, Some(s)) => {
+                self.seguimientos.retain(|x| x.media_id != s.media_id);
+                let aviso = format!("Descarga automática de «{}» desactivada", s.titulo_anime);
+                tokio::spawn(async move {
+                    let r = servidor.dejar_de_seguir(s.media_id).await.map(|_| aviso);
+                    let _ = tx.send(Mensaje::Seguido(r.map_err(|e| format!("{e:#}"))));
+                });
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn seguido_recibido(&mut self, r: Result<String, String>) {
+        match r {
+            Ok(aviso) => self.avisar(aviso),
+            Err(e) => self.avisar_error(format!("No se pudo cambiar la descarga automática: {e}")),
+        }
+        self.refrescar_biblioteca();
     }
 
     pub(super) fn tecla_descargar(&mut self, t: KeyEvent, c: ConfirmarDescarga) {
@@ -399,9 +488,43 @@ impl App {
                 }
             }
             KeyCode::Char('r') => self.buscar_torrents(),
+            KeyCode::Char('s') => self.preparar_seguir(),
             _ => {}
         }
     }
+}
+
+/// Descarga automática con el grupo y la resolución del torrent `r`, desde su episodio (o el
+/// siguiente al lote) y nunca antes del siguiente que te toca ver.
+fn nuevo_seguimiento(o: &Objetivo, r: &Resultado, consulta: &str) -> Result<Seguimiento, String> {
+    let a = &r.analisis;
+    let grupo = a
+        .grupo
+        .clone()
+        .ok_or("El torrent no indica el grupo que lo publica.")?;
+    let ep = a
+        .episodio
+        .ok_or("No se sabe qué episodio es este torrent: elige uno de un episodio.")?;
+    let desde = match a.episodio_fin {
+        Some(fin) if fin > ep => fin + 1,
+        _ => ep,
+    };
+    Ok(Seguimiento {
+        media_id: o.media_id,
+        titulo_anime: o.titulo.clone(),
+        consulta: if consulta.is_empty() {
+            a.titulo.clone()
+        } else {
+            consulta.to_string()
+        },
+        titulo_torrent: a.titulo.clone(),
+        grupo,
+        resolucion: a.resolucion.clone(),
+        desde_episodio: desde.max(o.episodio.unwrap_or(0)),
+        descargados: vec![],
+        revisado: None,
+        estado: None,
+    })
 }
 
 /// Etiqueta corta de subtítulos para la tabla y su color.
@@ -467,6 +590,140 @@ mod tests {
         assert_eq!(app.torrents.tabla.selected(), Some(1));
         let r = app.torrents.resultados.last().unwrap().clone();
         assert_eq!(app.torrents.comprobacion(&r).subs, Subs::Castellano);
+    }
+
+    #[test]
+    fn desde_que_episodio_se_sigue() {
+        let o = Objetivo {
+            media_id: 7,
+            titulo: "Sayonara Lara".into(),
+            episodio: Some(4),
+        };
+        let r = |t: &str| {
+            let mut v = aw_comun::nyaa::parsear_rss(include_str!(
+                "../../../../aw-comun/tests/datos/nyaa_rss.xml"
+            ));
+            let mut r = v.remove(0);
+            r.analisis = aw_comun::nombre::analizar(t);
+            r
+        };
+        // Del torrent seleccionado (si va por delante de lo que te toca ver).
+        let s = nuevo_seguimiento(
+            &o,
+            &r("[Erai-raws] Sayonara Lara - 06 [1080p][MultiSub]"),
+            "",
+        )
+        .unwrap();
+        assert_eq!(
+            (s.grupo.as_str(), s.resolucion.as_deref(), s.desde_episodio),
+            ("Erai-raws", Some("1080p"), 6)
+        );
+        assert_eq!(s.consulta, "Sayonara Lara");
+        // Nunca antes del siguiente que te toca: no volver a bajar lo ya visto y borrado.
+        let s =
+            nuevo_seguimiento(&o, &r("[Erai-raws] Sayonara Lara - 01 [1080p]"), "lara").unwrap();
+        assert_eq!((s.desde_episodio, s.consulta.as_str()), (4, "lara"));
+        // Un lote: desde el siguiente al último.
+        let s =
+            nuevo_seguimiento(&o, &r("[Erai-raws] Sayonara Lara - 01 ~ 08 [1080p]"), "").unwrap();
+        assert_eq!(s.desde_episodio, 9);
+        assert!(nuevo_seguimiento(&o, &r("Sayonara Lara - 05"), "").is_err());
+    }
+
+    #[test]
+    fn dialogo_de_descarga_automatica() {
+        let mut app = app();
+        let rs = aw_comun::nyaa::parsear_rss(include_str!(
+            "../../../../aw-comun/tests/datos/nyaa_rss.xml"
+        ));
+        app.nyaa_recibido(0, Ok(rs));
+        // Sin anime buscado desde la Lista no se sabe a qué anime aplicarlo.
+        pulsar(&mut app, KeyCode::Char('s'));
+        assert!(matches!(app.modo, Modo::Normal));
+        assert!(app.aviso.as_ref().is_some_and(|a| a.error));
+
+        app.torrents.objetivo = Some(Objetivo {
+            media_id: 7,
+            titulo: "Anime".into(),
+            episodio: Some(1),
+        });
+        pulsar(&mut app, KeyCode::Char('s'));
+        let Modo::Seguir(c) = &app.modo else {
+            panic!("no se abrió el diálogo");
+        };
+        assert!(c.actual.is_none());
+        assert_eq!(
+            c.nuevo.is_some(),
+            c.motivo.is_none(),
+            "{:?} {:?}",
+            c.nuevo,
+            c.motivo
+        );
+        // Sin servidor configurado, cualquier tecla lo cierra sin hacer nada.
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(matches!(app.modo, Modo::Normal));
+        assert!(app.seguimientos.is_empty());
+    }
+
+    #[tokio::test]
+    async fn se_ve_el_panel_y_el_dialogo() {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let sesion = Sesion {
+            token: "x".into(),
+            usuario_id: 1,
+            usuario: "prueba".into(),
+        };
+        let config = Config {
+            servidor: Some(crate::config::ConfigServidor {
+                url: "http://127.0.0.1:1".into(),
+                token: "x".into(),
+            }),
+            ..Default::default()
+        };
+        let mut app = App::new(sesion, config, tx, Picker::halfblocks());
+        app.seccion = Seccion::Torrents;
+        let rs = aw_comun::nyaa::parsear_rss(include_str!(
+            "../../../../aw-comun/tests/datos/nyaa_rss.xml"
+        ));
+        app.nyaa_recibido(0, Ok(rs));
+        // Un torrent con grupo y episodio.
+        let pos = app
+            .torrents
+            .resultados
+            .iter()
+            .position(|r| r.analisis.grupo.is_some() && r.analisis.episodio.is_some())
+            .unwrap();
+        app.torrents.tabla.select(Some(pos));
+        app.torrents.objetivo = Some(Objetivo {
+            media_id: 7,
+            titulo: "Sayonara Lara".into(),
+            episodio: Some(11),
+        });
+        app.seguimientos = vec![Seguimiento {
+            media_id: 7,
+            titulo_anime: "Sayonara Lara".into(),
+            consulta: "Sayonara Lara".into(),
+            titulo_torrent: "Sayonara Lara".into(),
+            grupo: "Erai-raws".into(),
+            resolucion: Some("1080p".into()),
+            desde_episodio: 11,
+            descargados: vec![11, 12],
+            revisado: Some(crate::lista::ahora() - 120),
+            estado: Some("al día".into()),
+        }];
+        pulsar(&mut app, KeyCode::Char('s'));
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(130, 40)).unwrap();
+        t.draw(|f| crate::tui::vista::dibujar(f, &mut app)).unwrap();
+        let pantalla = format!("{}", t.backend());
+        if std::env::var("AW_VER").is_ok() {
+            println!("{pantalla}");
+        }
+        assert!(pantalla.contains("Descargas automáticas"));
+        assert!(pantalla.contains("bajados: 11-12"));
+        assert!(pantalla.contains("auto: Erai-raws"));
+        assert!(pantalla.contains("Ahora:"));
+        assert!(pantalla.contains("Cambiar a:"));
+        assert!(pantalla.contains("Intro cambiar · d desactivar"));
     }
 
     #[test]

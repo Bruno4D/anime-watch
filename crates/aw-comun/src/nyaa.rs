@@ -347,9 +347,14 @@ pub fn subs_por_pagina(descripcion: &str, archivos: &[String]) -> Option<Comprob
     let latino = con(&P_LATINO);
     let espanol: Vec<String> = con(&P_ESPANOL);
 
+    let generico = espanol.iter().any(|l| !P_LATINO.is_match(l));
     let (subs, mut detalle) = if !castellano.is_empty() {
         (Subs::Castellano, castellano)
-    } else if !espanol.is_empty() && espanol.iter().any(|l| !P_LATINO.is_match(l)) {
+    } else if generico && !latino.is_empty() {
+        // «Spanish (Latin_America_CR)» + «Spanish (CR)»: si hay una latina aparte, la
+        // genérica es la de España (convención de Crunchyroll/Erai-raws).
+        (Subs::Castellano, espanol)
+    } else if generico {
         (Subs::Espanol, espanol)
     } else if !latino.is_empty() {
         (Subs::Latino, latino)
@@ -380,6 +385,23 @@ mod tests {
 
     const RSS: &str = include_str!("../tests/datos/nyaa_rss.xml");
     const VISTA_ERAI: &str = include_str!("../tests/datos/nyaa_vista_erai.html");
+
+    #[test]
+    fn generico_junto_a_latino_es_castellano() {
+        let d = "**Subtitles:**\n- Spanish (Latin_America_CR) | ASS\n- Spanish (CR) | ASS\n- English (CR) | ASS";
+        let c = subs_por_pagina(d, &[]).unwrap();
+        assert_eq!((c.subs, c.confirmado), (Subs::Castellano, true));
+        let solo_latino = "**Subtitles:**\n- Spanish (Latin_America_CR) | ASS\n- English | ASS";
+        assert_eq!(
+            subs_por_pagina(solo_latino, &[]).unwrap().subs,
+            Subs::Latino
+        );
+        let solo_generico = "**Subtitles:**\n- Spanish | ASS\n- English | ASS";
+        assert_eq!(
+            subs_por_pagina(solo_generico, &[]).unwrap().subs,
+            Subs::Espanol
+        );
+    }
 
     #[test]
     fn lee_el_rss() {

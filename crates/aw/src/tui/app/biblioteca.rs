@@ -172,6 +172,7 @@ impl App {
                 self.archivos = b.archivos;
                 self.emparejando = b.emparejando;
                 self.ffprobe = b.ffprobe;
+                self.seguimientos = b.seguimientos;
                 self.estado_servidor = EstadoServidor::Conectado;
                 self.avisar_sin_castellano();
                 // Mientras el servidor busca en AniList, recargar más a menudo.

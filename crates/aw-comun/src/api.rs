@@ -67,6 +67,36 @@ pub struct Biblioteca {
     /// ¿Está ffprobe instalado en el servidor? (None si aún no se sabe.)
     #[serde(default)]
     pub ffprobe: Option<bool>,
+    /// Anime con descarga automática de los episodios nuevos.
+    #[serde(default)]
+    pub seguimientos: Vec<Seguimiento>,
+}
+
+/// Descarga automática de los episodios nuevos de un anime, de un grupo concreto y solo si
+/// el torrent tiene subtítulos en castellano confirmados.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seguimiento {
+    pub media_id: u64,
+    pub titulo_anime: String,
+    /// Búsqueda en nyaa (normalmente el título en romaji).
+    pub consulta: String,
+    /// Título de la serie tal como lo escribe el grupo en sus torrents (para no confundirla
+    /// con otras que salgan en la búsqueda).
+    pub titulo_torrent: String,
+    /// Grupo (Erai-raws, SubsPlease…).
+    pub grupo: String,
+    pub resolucion: Option<String>,
+    /// Primer episodio que se descarga, en la numeración de los torrents.
+    pub desde_episodio: u32,
+    /// Lo rellena el servidor: episodios ya descargados automáticamente.
+    #[serde(default)]
+    pub descargados: Vec<u32>,
+    /// Lo rellena el servidor: cuándo se revisó por última vez (segundos Unix).
+    #[serde(default)]
+    pub revisado: Option<i64>,
+    /// Lo rellena el servidor: resultado de la última revisión.
+    #[serde(default)]
+    pub estado: Option<String>,
 }
 
 /// A qué archivos se aplica una vinculación.

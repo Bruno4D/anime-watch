@@ -3,14 +3,16 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use aw_comun::api::{Alcance, Biblioteca, Borrar, Estado as EstadoApi, ResultadoBorrar, Vincular};
+use aw_comun::api::{
+    Alcance, Biblioteca, Borrar, Estado as EstadoApi, ResultadoBorrar, Seguimiento, Vincular,
+};
 use axum::{
     Json, Router,
     extract::{Path, Query, Request, State},
     http::{StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
@@ -28,7 +30,9 @@ pub fn rutas(estado: Arc<Estado>) -> Router {
         .route("/nyaa/buscar", get(nyaa_buscar))
         .route("/nyaa/comprobar/{id}", get(nyaa_comprobar))
         .route("/descargas", get(descargas))
-        .route("/descargar", post(descargar));
+        .route("/descargar", post(descargar))
+        .route("/seguimientos", get(seguimientos).post(seguir))
+        .route("/seguimientos/{id}", delete(dejar_de_seguir));
     Router::new()
         .nest("/api", api)
         .nest_service("/ver", ServeDir::new(&estado.config.biblioteca))
@@ -106,6 +110,7 @@ async fn biblioteca(State(estado): State<Arc<Estado>>) -> Result<Json<Biblioteca
         archivos,
         emparejando: estado.emparejando.load(Ordering::Relaxed),
         ffprobe,
+        seguimientos: estado.bd.seguimientos()?,
     }))
 }
 
@@ -153,37 +158,44 @@ async fn descargar(
     if !(url.starts_with("https://nyaa.si/download/") || url.starts_with("magnet:")) {
         return Ok(StatusCode::BAD_REQUEST);
     }
-    let base = estado
-        .config
-        .qbittorrent
-        .carpeta
-        .clone()
-        .unwrap_or_else(|| estado.config.biblioteca.clone());
-    let sub = p
-        .carpeta
-        .as_deref()
-        .map(crate::qbit::nombre_carpeta)
-        .filter(|s| !s.is_empty());
-    let destino = match &sub {
-        Some(s) => base.join(s),
-        None => base,
-    };
-    estado.qbit.añadir(url, &destino).await?;
-    tracing::info!("descargando {url} en {}", destino.display());
-    // Vincular la carpeta al anime para que los episodios se reconozcan al llegar.
-    if let (Some(id), Some(_)) = (p.media_id, &sub)
-        && let Ok(rel) = destino.strip_prefix(&estado.config.biblioteca)
-    {
-        estado.bd.guardar_regla(&Regla {
-            alcance: Alcance::Carpeta,
-            valor: rel.to_string_lossy().replace('\\', "/"),
-            media_id: Some(id),
-            titulo: p.titulo_anime.clone(),
-            desfase: 0,
-        })?;
-        estado.completar_medios();
-    }
+    estado.descargar(&p).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn seguimientos(
+    State(estado): State<Arc<Estado>>,
+) -> Result<Json<Vec<Seguimiento>>, ErrorApi> {
+    Ok(Json(estado.bd.seguimientos()?))
+}
+
+async fn seguir(
+    State(estado): State<Arc<Estado>>,
+    Json(s): Json<Seguimiento>,
+) -> Result<StatusCode, ErrorApi> {
+    if s.grupo.trim().is_empty() || s.consulta.trim().is_empty() {
+        return Ok(StatusCode::BAD_REQUEST);
+    }
+    estado.bd.guardar_seguimiento(&s)?;
+    tracing::info!(
+        "descarga automática de «{}» ({}) desde el ep {}",
+        s.titulo_anime,
+        s.grupo,
+        s.desde_episodio
+    );
+    // Revisar ya, sin esperar al siguiente intervalo.
+    estado.aviso_auto.notify_one();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn dejar_de_seguir(
+    State(estado): State<Arc<Estado>>,
+    Path(id): Path<u64>,
+) -> Result<StatusCode, ErrorApi> {
+    Ok(if estado.bd.borrar_seguimiento(id)? {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    })
 }
 
 async fn vincular(

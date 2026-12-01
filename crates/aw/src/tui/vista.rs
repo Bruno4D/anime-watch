@@ -109,6 +109,10 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
         }
         Modo::Vincular(_) => biblioteca::dibujar_vincular(f, app),
         Modo::Confirmar(c) => dibujar_confirmacion(f, c),
+        Modo::Seguir(c) => {
+            let comprobando = c.torrent.is_some_and(|id| app.torrents.comprobando(id));
+            torrents::dibujar_confirmar_seguir(f, c, comprobando)
+        }
         Modo::Descargar(c) => {
             let comprobando = app.torrents.comprobando(c.resultado.id);
             torrents::dibujar_confirmar_descarga(f, c, comprobando)
@@ -400,6 +404,9 @@ fn dibujar_detalle(f: &mut Frame, app: &App, area: Rect) {
     if let Some(d) = app.texto_descargados(e.media.id) {
         info.push(format!("en el servidor: {d}"));
     }
+    if let Some(s) = app.seguimiento(e.media.id) {
+        info.push(format!("descarga automática: {}", s.grupo));
+    }
     let proximo = lista::texto_proximo(e);
     if !proximo.is_empty() {
         info.push(proximo);
@@ -667,6 +674,16 @@ fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> {
             Span::styled("   (p reproducir el siguiente)", Style::new().dark_gray()),
         ]));
     }
+    if let Some(s) = app.seguimiento(ficha.id) {
+        let mut spans = vec![
+            Span::styled("Descarga automática: ", Style::new().fg(ACENTO)),
+            Span::raw(torrents::texto_seguimiento(s)),
+        ];
+        if let Some(e) = &s.estado {
+            spans.push(Span::styled(format!(" · {e}"), Style::new().dark_gray()));
+        }
+        v.push(Line::from(spans));
+    }
 
     if !ficha.genres.is_empty() {
         let mut spans = vec![];
@@ -801,7 +818,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
                 " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · espacio marcar · d borrar · ? ayuda"
             }
             (Seccion::Torrents, _) => {
-                " Tab sección · / nueva búsqueda · e editar · ↑/↓ elegir · Intro descargar · c comprobar · a ver en nyaa · ? ayuda"
+                " Tab sección · / nueva búsqueda · e editar · Intro descargar · s descarga automática · c comprobar · a ver en nyaa · ? ayuda"
             }
         };
         Line::from(Span::styled(ayuda, Style::new().dark_gray()))
@@ -887,7 +904,7 @@ fn dibujar_ayuda(f: &mut Frame) {
         ("d  Supr", "biblioteca: borrar marcados"),
         ("+  /  -", "episodio siguiente / anterior"),
         ("e", "cambiar estado · Torrents: editar la búsqueda"),
-        ("s", "puntuar (0-10)"),
+        ("s", "puntuar (0-10) · Torrents: descarga automática"),
         ("/", "filtrar · Torrents: búsqueda nueva"),
         (
             "←/→  Inicio/Fin",

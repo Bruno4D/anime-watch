@@ -107,6 +107,32 @@ impl Servidor {
         Ok(())
     }
 
+    /// Activa (o cambia) la descarga automática de un anime.
+    pub async fn seguir(&self, s: &aw_comun::api::Seguimiento) -> Result<()> {
+        let resp = self
+            .http
+            .post(format!("{}/api/seguimientos", self.url))
+            .bearer_auth(&self.token)
+            .json(s)
+            .send()
+            .await
+            .context("no se pudo conectar con el servidor")?;
+        Self::comprobar(resp).await?;
+        Ok(())
+    }
+
+    pub async fn dejar_de_seguir(&self, media_id: u64) -> Result<()> {
+        let resp = self
+            .http
+            .delete(format!("{}/api/seguimientos/{media_id}", self.url))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .context("no se pudo conectar con el servidor")?;
+        Self::comprobar(resp).await?;
+        Ok(())
+    }
+
     pub async fn borrar(&self, rutas: Vec<String>) -> Result<ResultadoBorrar> {
         let resp = self
             .http

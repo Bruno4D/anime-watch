@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use aw_comun::anilist::{self, Cambios, Cliente, Entrada, Estado, Ficha, ResultadoBusqueda};
-use aw_comun::api::{Archivo, Biblioteca};
+use aw_comun::api::{Archivo, Biblioteca, Seguimiento};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use image::DynamicImage;
 use ratatui::layout::Size;
@@ -26,7 +26,7 @@ mod torrents;
 
 pub use biblioteca::{PasoVinculo, Vinculo, VistaBiblioteca};
 pub use borrado::Confirmacion;
-pub use torrents::{ConfirmarDescarga, VistaTorrents, etiqueta_subs};
+pub use torrents::{ConfirmarDescarga, ConfirmarSeguir, VistaTorrents, etiqueta_subs};
 
 /// Tiempo de espera antes de enviar un cambio, para agrupar pulsaciones seguidas de `+`.
 const ESPERA_ENVIO: Duration = Duration::from_millis(1200);
@@ -56,6 +56,8 @@ pub enum Mensaje {
     Comprobado(u64, Result<Option<aw_comun::nyaa::Comprobacion>, String>),
     Descargas(Result<Vec<aw_comun::api::Descarga>, String>),
     Descargado(Result<(), String>),
+    /// Respuesta al activar o desactivar una descarga automática (texto del aviso).
+    Seguido(Result<String, String>),
 }
 
 /// Estado de la conexión con aw-servidor.
@@ -136,6 +138,7 @@ pub enum Modo {
     Vincular(Box<Vinculo>),
     Confirmar(Box<Confirmacion>),
     Descargar(Box<ConfirmarDescarga>),
+    Seguir(Box<ConfirmarSeguir>),
     Ayuda,
 }
 
@@ -244,6 +247,8 @@ pub struct App {
     pub emparejando: usize,
     /// ¿Tiene ffprobe el servidor? (para comprobar los subtítulos de lo descargado)
     pub ffprobe: Option<bool>,
+    /// Anime con descarga automática (según el servidor).
+    pub seguimientos: Vec<Seguimiento>,
     /// Archivos cuyos subtítulos ya se conocían (para avisar solo de lo nuevo).
     subs_vistos: Option<std::collections::HashSet<String>>,
     pub vista_biblioteca: VistaBiblioteca,
@@ -315,6 +320,7 @@ impl App {
             descargados: HashMap::new(),
             emparejando: 0,
             ffprobe: None,
+            seguimientos: Vec::new(),
             subs_vistos: None,
             vista_biblioteca: VistaBiblioteca::SinIdentificar,
             tabla_biblioteca: TableState::default(),
@@ -386,6 +392,10 @@ impl App {
         self.descargados
             .get(&e.media.id)
             .is_some_and(|eps| eps.contains_key(&(e.progreso + 1)))
+    }
+
+    pub fn seguimiento(&self, media_id: u64) -> Option<&Seguimiento> {
+        self.seguimientos.iter().find(|s| s.media_id == media_id)
     }
 
     /// Episodios en el servidor de un anime, como texto («1-5, 7»).
@@ -583,6 +593,7 @@ impl App {
             Mensaje::Comprobado(id, r) => self.comprobado_recibido(id, r),
             Mensaje::Descargas(r) => self.descargas_recibidas(r),
             Mensaje::Descargado(r) => self.descargado_recibido(r),
+            Mensaje::Seguido(r) => self.seguido_recibido(r),
         }
     }
 
@@ -877,6 +888,7 @@ impl App {
             Modo::Vincular(v) => self.tecla_vincular(tecla, v),
             Modo::Confirmar(c) => self.tecla_confirmar(tecla, *c),
             Modo::Descargar(c) => self.tecla_descargar(tecla, *c),
+            Modo::Seguir(c) => self.tecla_seguir(tecla, *c),
         }
     }
 
@@ -1277,6 +1289,7 @@ mod tests {
             }],
             emparejando: 0,
             ffprobe: Some(true),
+            seguimientos: vec![],
         };
         // Primera carga: aún sin analizar.
         app.recibir(Mensaje::Biblioteca(Ok(biblioteca(None))));

@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use aw_comun::anilist::InfoMedio;
-use aw_comun::api::{Alcance, Archivo, Origen};
+use aw_comun::api::{Alcance, Archivo, Origen, Seguimiento};
 use aw_comun::nombre::{self, Analisis};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -129,6 +129,19 @@ impl Bd {
                  titulo TEXT NOT NULL,
                  secuela INTEGER,
                  fecha INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS seguimientos (
+                 media_id INTEGER PRIMARY KEY,
+                 json TEXT NOT NULL,
+                 revisado INTEGER,
+                 estado TEXT
+             );
+             CREATE TABLE IF NOT EXISTS auto_descargas (
+                 media_id INTEGER NOT NULL,
+                 episodio INTEGER NOT NULL,
+                 nyaa_id INTEGER NOT NULL,
+                 fecha INTEGER NOT NULL,
+                 PRIMARY KEY (media_id, episodio)
              );",
         )?;
         // Migración: título de la carpeta como alternativa al del archivo.
@@ -139,6 +152,22 @@ impl Bd {
             con.execute_batch(
                 "ALTER TABLE archivos ADD COLUMN clave_carpeta TEXT NOT NULL DEFAULT ''",
             )?;
+        }
+        // Si ha cambiado la detección de subtítulos en las páginas de nyaa, olvidar las
+        // comprobaciones guardadas para que se rehagan.
+        let version: Option<String> = con
+            .query_row(
+                "SELECT valor FROM meta WHERE clave = 'version_comprobaciones'",
+                [],
+                |f| f.get(0),
+            )
+            .optional()?;
+        if version.as_deref() != Some(VERSION_COMPROBACIONES) {
+            con.execute_batch(&format!(
+                "DELETE FROM comprobaciones;
+                 INSERT INTO meta (clave, valor) VALUES ('version_comprobaciones', '{VERSION_COMPROBACIONES}')
+                 ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor;"
+            ))?;
         }
         Ok(Bd(Mutex::new(con)))
     }
@@ -490,6 +519,78 @@ impl Bd {
         Ok(())
     }
 
+    /// Anime con descarga automática, con lo ya descargado y el estado de la última revisión.
+    pub fn seguimientos(&self) -> Result<Vec<Seguimiento>> {
+        let con = self.con();
+        let mut st = con.prepare(
+            "SELECT json, revisado, estado FROM seguimientos ORDER BY json ->> 'titulo_anime'",
+        )?;
+        let filas = st.query_map([], |f| {
+            Ok((
+                f.get::<_, String>(0)?,
+                f.get::<_, Option<i64>>(1)?,
+                f.get::<_, Option<String>>(2)?,
+            ))
+        })?;
+        let mut eps = con
+            .prepare("SELECT episodio FROM auto_descargas WHERE media_id = ?1 ORDER BY episodio")?;
+        let mut v = Vec::new();
+        for fila in filas {
+            let (json, revisado, estado) = fila?;
+            let mut s: Seguimiento = serde_json::from_str(&json)?;
+            s.revisado = revisado;
+            s.estado = estado;
+            s.descargados = eps
+                .query_map([s.media_id], |f| f.get(0))?
+                .collect::<Result<_, _>>()?;
+            v.push(s);
+        }
+        Ok(v)
+    }
+
+    /// Crea o cambia un seguimiento (solo la configuración: el estado lo pone el servidor).
+    pub fn guardar_seguimiento(&self, s: &Seguimiento) -> Result<()> {
+        let config = Seguimiento {
+            descargados: vec![],
+            revisado: None,
+            estado: None,
+            ..s.clone()
+        };
+        self.con().execute(
+            "INSERT INTO seguimientos (media_id, json) VALUES (?1, ?2)
+             ON CONFLICT(media_id) DO UPDATE SET json = excluded.json,
+                 revisado = NULL, estado = NULL",
+            params![s.media_id, serde_json::to_string(&config)?],
+        )?;
+        Ok(())
+    }
+
+    pub fn borrar_seguimiento(&self, media_id: u64) -> Result<bool> {
+        Ok(self
+            .con()
+            .execute("DELETE FROM seguimientos WHERE media_id = ?1", [media_id])?
+            > 0)
+    }
+
+    /// Anota el resultado de una revisión (si el seguimiento sigue existiendo).
+    pub fn estado_seguimiento(&self, media_id: u64, estado: &str) -> Result<()> {
+        self.con().execute(
+            "UPDATE seguimientos SET revisado = ?2, estado = ?3 WHERE media_id = ?1",
+            params![media_id, ahora(), estado],
+        )?;
+        Ok(())
+    }
+
+    /// Anota un episodio descargado automáticamente: no se vuelve a descargar aunque se borre.
+    pub fn anotar_auto_descarga(&self, media_id: u64, episodio: u32, nyaa_id: u64) -> Result<()> {
+        self.con().execute(
+            "INSERT OR REPLACE INTO auto_descargas (media_id, episodio, nyaa_id, fecha)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![media_id, episodio, nyaa_id, ahora()],
+        )?;
+        Ok(())
+    }
+
     pub fn clave_de(&self, ruta: &str) -> Result<Option<String>> {
         Ok(self
             .con()
@@ -527,6 +628,9 @@ fn pasar_a_secuela(archivo: &mut Archivo, medios: &HashMap<u64, InfoMedio>) {
 
 /// Cambiar al modificar el análisis de nombres: fuerza a reanalizar la biblioteca al arrancar.
 const VERSION_ANALISIS: &str = "3";
+
+/// Cambiar al modificar `nyaa::subs_por_pagina`: borra las comprobaciones guardadas.
+const VERSION_COMPROBACIONES: &str = "2";
 
 /// Resultado de analizar la ruta de un archivo.
 pub struct AnalisisRuta {
@@ -791,5 +895,48 @@ mod tests {
         // Borrar un archivo del disco lo quita de la base de datos.
         bd.sincronizar(&[disco("Otros/NCOP.mkv")]).unwrap();
         assert_eq!(bd.biblioteca().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn seguimientos() {
+        let bd = Bd::en_memoria().unwrap();
+        let s = Seguimiento {
+            media_id: 9,
+            titulo_anime: "Sayonara Lara".into(),
+            consulta: "Sayonara Lara".into(),
+            titulo_torrent: "Sayonara Lara".into(),
+            grupo: "Erai-raws".into(),
+            resolucion: None,
+            desde_episodio: 3,
+            descargados: vec![99],
+            revisado: Some(1),
+            estado: Some("lo pone el servidor".into()),
+        };
+        bd.guardar_seguimiento(&s).unwrap();
+        bd.anotar_auto_descarga(9, 4, 123).unwrap();
+        bd.anotar_auto_descarga(9, 3, 122).unwrap();
+        bd.estado_seguimiento(9, "al día").unwrap();
+        let v = bd.seguimientos().unwrap();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].descargados, [3, 4]);
+        assert_eq!(v[0].estado.as_deref(), Some("al día"));
+        assert_eq!(v[0].grupo, "Erai-raws");
+        // Cambiar la configuración reinicia el estado pero no lo descargado.
+        bd.guardar_seguimiento(&Seguimiento {
+            grupo: "SubsPlease".into(),
+            ..s.clone()
+        })
+        .unwrap();
+        let v = bd.seguimientos().unwrap();
+        assert_eq!(
+            (v[0].grupo.as_str(), v[0].estado.as_ref()),
+            ("SubsPlease", None)
+        );
+        assert_eq!(v[0].descargados, [3, 4]);
+        // Una revisión que acaba después de borrarlo no lo resucita.
+        assert!(bd.borrar_seguimiento(9).unwrap());
+        bd.estado_seguimiento(9, "al día").unwrap();
+        assert!(bd.seguimientos().unwrap().is_empty());
+        assert!(!bd.borrar_seguimiento(9).unwrap());
     }
 }

@@ -6,7 +6,20 @@ use aw_comun::nyaa::Subs;
 
 use super::*;
 use crate::servidor::texto_tamaño;
-use crate::tui::app::{ConfirmarDescarga, etiqueta_subs};
+use aw_comun::api::Seguimiento;
+
+use crate::tui::app::{ConfirmarDescarga, ConfirmarSeguir, etiqueta_subs};
+
+/// «Erai-raws 1080p · desde ep 5»
+pub(super) fn texto_seguimiento(s: &Seguimiento) -> String {
+    let mut t = s.grupo.clone();
+    if let Some(r) = &s.resolucion {
+        t.push(' ');
+        t.push_str(r);
+    }
+    t.push_str(&format!(" · desde ep {}", s.desde_episodio));
+    t
+}
 
 fn ahora() -> i64 {
     SystemTime::now()
@@ -57,11 +70,14 @@ pub(super) fn dibujar_torrents(f: &mut Frame, app: &mut App, area: Rect) {
     } else {
         num_descargas.max(1) + 2
     };
-    let [busqueda, tabla, detalle, descargas] = Layout::vertical([
+    let num_auto = app.seguimientos.len().min(4) as u16;
+    let alto_auto = if num_auto == 0 { 0 } else { num_auto + 2 };
+    let [busqueda, tabla, detalle, descargas, auto] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(5),
         Constraint::Length(5),
         Constraint::Length(alto_descargas),
+        Constraint::Length(alto_auto),
     ])
     .areas(area);
 
@@ -69,6 +85,157 @@ pub(super) fn dibujar_torrents(f: &mut Frame, app: &mut App, area: Rect) {
     dibujar_resultados(f, app, tabla);
     dibujar_detalle_torrent(f, app, detalle);
     dibujar_descargas(f, app, descargas);
+    if alto_auto > 0 {
+        dibujar_automaticas(f, app, auto);
+    }
+}
+
+/// Anime con descarga automática y qué pasó en la última revisión.
+fn dibujar_automaticas(f: &mut Frame, app: &App, area: Rect) {
+    let bloque = bloque(" Descargas automáticas (solo con castellano confirmado) ").title_bottom(
+        Line::from(" s: activar/cambiar/quitar para el anime buscado ").right_aligned(),
+    );
+    let interior = bloque.inner(area);
+    f.render_widget(bloque, area);
+    let filas: Vec<Row> = app
+        .seguimientos
+        .iter()
+        .take(interior.height as usize)
+        .map(|s| {
+            let descargados = if s.descargados.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "bajados: {}",
+                    crate::servidor::rangos(s.descargados.iter().copied()).replace(", ", ",")
+                )
+            };
+            let estado = match (&s.estado, s.revisado) {
+                (Some(e), Some(t)) => format!("{e} (hace {})", hace(t)),
+                (Some(e), None) => e.clone(),
+                _ => "pendiente de revisar".into(),
+            };
+            let color = if estado.starts_with("error") || estado.contains("no responde") {
+                Color::Red
+            } else if estado.contains("no se descarga") {
+                Color::Yellow
+            } else {
+                Color::Gray
+            };
+            Row::new(vec![
+                Cell::from(format!(" {}", s.titulo_anime)),
+                Cell::from(Span::styled(texto_seguimiento(s), Style::new().fg(ACENTO))),
+                Cell::from(descargados),
+                Cell::from(Span::styled(estado, Style::new().fg(color))),
+            ])
+        })
+        .collect();
+    let tabla = Table::new(
+        filas,
+        [
+            Constraint::Fill(2),
+            Constraint::Length(30),
+            Constraint::Length(16),
+            Constraint::Fill(3),
+        ],
+    )
+    .column_spacing(1);
+    f.render_widget(tabla, interior);
+}
+
+pub(super) fn dibujar_confirmar_seguir(f: &mut Frame, c: &ConfirmarSeguir, comprobando: bool) {
+    let mut lineas = vec![
+        Line::from(Span::styled(c.titulo_anime.clone(), Style::new().bold())),
+        Line::default(),
+    ];
+    if let Some(a) = &c.actual {
+        lineas.push(Line::from(vec![
+            Span::styled("Ahora: ", Style::new().fg(ACENTO)),
+            Span::raw(texto_seguimiento(a)),
+        ]));
+        if let Some(e) = &a.estado {
+            lineas.push(Line::from(Span::styled(
+                format!("       {e}"),
+                Style::new().fg(Color::Gray),
+            )));
+        }
+        lineas.push(Line::default());
+    }
+    match (&c.nuevo, &c.motivo) {
+        (Some(n), _) => {
+            let verbo = if c.actual.is_some() {
+                "Cambiar a: "
+            } else {
+                "Seguir con: "
+            };
+            lineas.push(Line::from(vec![
+                Span::styled(verbo, Style::new().fg(ACENTO)),
+                Span::styled(texto_seguimiento(n), Style::new().bold()),
+            ]));
+            lineas.push(Line::from(vec![
+                Span::styled("Búsqueda en nyaa: ", Style::new().fg(ACENTO)),
+                Span::raw(format!("«{} {}»", n.grupo, n.consulta)),
+            ]));
+            lineas.push(Line::from(Span::styled(
+                "El servidor revisa nyaa cada 15 min y descarga cada episodio nuevo de ese grupo \
+                 solo si la página del torrent confirma subtítulos en castellano. Lo que ya tengas \
+                 no se vuelve a descargar.",
+                Style::new().fg(Color::Gray),
+            )));
+            if comprobando {
+                lineas.push(Line::from(Span::styled(
+                    "Comprobando los subtítulos del torrent seleccionado…",
+                    Style::new().fg(Color::Gray),
+                )));
+            } else if let Some(cmp) = &c.comprobacion
+                && !(cmp.subs == Subs::Castellano && cmp.confirmado)
+            {
+                let (texto, color) = etiqueta_subs(cmp);
+                lineas.push(Line::from(vec![
+                    Span::styled(
+                        "⚠ El torrent seleccionado es ",
+                        Style::new().fg(Color::Yellow),
+                    ),
+                    Span::styled(texto, Style::new().fg(color).bold()),
+                    Span::styled(
+                        ": si el grupo no publica castellano, no se descargará nada.",
+                        Style::new().fg(Color::Yellow),
+                    ),
+                ]));
+            }
+        }
+        (None, Some(m)) => lineas.push(Line::from(Span::styled(
+            m.clone(),
+            Style::new().fg(Color::Red),
+        ))),
+        (None, None) => {}
+    }
+    let mut teclas = Vec::new();
+    if c.nuevo.is_some() {
+        teclas.push(if c.actual.is_some() {
+            "Intro cambiar"
+        } else {
+            "Intro activar"
+        });
+    }
+    if c.actual.is_some() {
+        teclas.push("d desactivar");
+    }
+    teclas.push("otra tecla: cancelar");
+    let ancho = f.area().width.saturating_sub(4).min(100);
+    let alto = lineas.len() as u16 + 7;
+    let area = centrado(f.area(), ancho, alto);
+    f.render_widget(Clear, area);
+    f.render_widget(
+        Paragraph::new(lineas)
+            .block(
+                bloque(" Descarga automática ")
+                    .title_bottom(Line::from(format!(" {} ", teclas.join(" · "))).right_aligned())
+                    .padding(Padding::new(2, 2, 1, 0)),
+            )
+            .wrap(Wrap { trim: true }),
+        area,
+    );
 }
 
 fn dibujar_busqueda(f: &mut Frame, app: &App, area: Rect) {
@@ -103,6 +270,9 @@ fn dibujar_busqueda(f: &mut Frame, app: &App, area: Rect) {
         let mut texto = format!("para «{}»", o.titulo);
         if let Some(ep) = o.episodio {
             texto.push_str(&format!(" · ep {ep}"));
+        }
+        if let Some(s) = app.seguimiento(o.media_id) {
+            texto.push_str(&format!(" · auto: {}", s.grupo));
         }
         f.render_widget(
             Paragraph::new(Line::from(vec![

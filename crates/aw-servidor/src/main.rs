@@ -1,6 +1,7 @@
 //! aw-servidor: biblioteca de anime, emparejamiento con AniList y streaming para `aw`.
 
 mod api;
+mod auto;
 mod bd;
 mod borrado;
 mod buscador;
@@ -52,6 +53,8 @@ pub struct Estado {
     pub aviso_pistas: tokio::sync::Notify,
     /// ¿Está ffprobe instalado? (pistas::FFPROBE_*)
     pub ffprobe: std::sync::atomic::AtomicU8,
+    /// Pide una revisión de las descargas automáticas ya.
+    pub aviso_auto: tokio::sync::Notify,
 }
 
 impl Estado {
@@ -64,6 +67,41 @@ impl Estado {
 
     pub fn emparejar(&self, clave: String, texto: String) {
         self.encolar(emparejar::Tarea::Buscar(clave, texto));
+    }
+
+    /// Añade un torrent a qBittorrent, en `biblioteca/<carpeta>`, y vincula esa carpeta al
+    /// anime para que los episodios se reconozcan al llegar.
+    pub async fn descargar(&self, p: &aw_comun::api::PeticionDescarga) -> Result<()> {
+        let base = self
+            .config
+            .qbittorrent
+            .carpeta
+            .clone()
+            .unwrap_or_else(|| self.config.biblioteca.clone());
+        let sub = p
+            .carpeta
+            .as_deref()
+            .map(qbit::nombre_carpeta)
+            .filter(|s| !s.is_empty());
+        let destino = match &sub {
+            Some(s) => base.join(s),
+            None => base,
+        };
+        self.qbit.añadir(p.url_torrent.trim(), &destino).await?;
+        info!("descargando {} en {}", p.url_torrent, destino.display());
+        if let (Some(id), Some(_)) = (p.media_id, &sub)
+            && let Ok(rel) = destino.strip_prefix(&self.config.biblioteca)
+        {
+            self.bd.guardar_regla(&bd::Regla {
+                alcance: aw_comun::api::Alcance::Carpeta,
+                valor: rel.to_string_lossy().replace('\\', "/"),
+                media_id: Some(id),
+                titulo: p.titulo_anime.clone(),
+                desfase: 0,
+            })?;
+            self.completar_medios();
+        }
+        Ok(())
     }
 
     /// Encola los anime vinculados de los que falta saber episodios y secuela.
@@ -105,6 +143,7 @@ async fn main() -> Result<()> {
         buscador: buscador::Buscador::new(),
         aviso_pistas: tokio::sync::Notify::new(),
         ffprobe: std::sync::atomic::AtomicU8::new(pistas::FFPROBE_DESCONOCIDO),
+        aviso_auto: tokio::sync::Notify::new(),
     });
 
     if let Some(Orden::Escanear) = cli.orden {
@@ -135,6 +174,7 @@ async fn main() -> Result<()> {
     }
     estado.completar_medios();
     tokio::spawn(pistas::trabajar(estado.clone()));
+    tokio::spawn(auto::trabajar(estado.clone()));
     let vigilante = estado.clone();
     tokio::spawn(async move {
         if let Err(e) = escaner::vigilar(vigilante).await {
