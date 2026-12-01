@@ -8,6 +8,7 @@ use std::time::Duration;
 use anyhow::Result;
 use crossterm::event::EventStream;
 use futures::StreamExt;
+use ratatui_image::picker::Picker;
 use tokio::sync::mpsc;
 
 use crate::config::Sesion;
@@ -15,10 +16,13 @@ use app::App;
 
 pub async fn ejecutar(sesion: Sesion) -> Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let mut app = App::new(sesion, tx);
-    app.refrescar();
 
     let mut terminal = ratatui::init();
+    // Detectar el protocolo de imágenes del terminal (kitty, sixel…) antes de leer eventos.
+    // Si no hay ninguno (p. ej. Alacritty) se dibuja con medios bloques de colores.
+    let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
+    let mut app = App::new(sesion, tx, picker);
+    app.refrescar();
     let mut eventos = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
 

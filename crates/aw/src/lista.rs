@@ -83,30 +83,6 @@ pub fn texto_puntuacion(e: &Entrada) -> String {
     }
 }
 
-pub fn texto_formato(e: &Entrada) -> &'static str {
-    match e.media.formato.as_deref() {
-        Some("TV") => "TV",
-        Some("TV_SHORT") => "TV corto",
-        Some("MOVIE") => "Película",
-        Some("SPECIAL") => "Especial",
-        Some("OVA") => "OVA",
-        Some("ONA") => "ONA",
-        Some("MUSIC") => "Música",
-        _ => "-",
-    }
-}
-
-pub fn texto_emision(e: &Entrada) -> &'static str {
-    match e.media.emision.as_deref() {
-        Some("FINISHED") => "Finalizado",
-        Some("RELEASING") => "En emisión",
-        Some("NOT_YET_RELEASED") => "Sin estrenar",
-        Some("CANCELLED") => "Cancelado",
-        Some("HIATUS") => "En pausa",
-        _ => "-",
-    }
-}
-
 /// "Ep 5 en 2d 3h", o vacío si no hay próximo episodio.
 pub fn texto_proximo(e: &Entrada) -> String {
     let Some(p) = &e.media.proximo else {
@@ -117,6 +93,28 @@ pub fn texto_proximo(e: &Entrada) -> String {
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     format!("Ep {} en {}", p.episodio, duracion_corta(p.emision - ahora))
+}
+
+/// Situación de emisión del anime, para el indicador y para ordenar
+/// (el orden de las variantes es el orden al ordenar por emisión).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Emision {
+    Emitiendo,
+    PorEstrenar,
+    Finalizado,
+    Cancelado,
+    Desconocida,
+}
+
+pub fn emision(e: &Entrada) -> Emision {
+    match e.media.emision.as_deref() {
+        // Un anime en pausa (hiatus) sigue sin terminar: se trata como en emisión.
+        Some("RELEASING" | "HIATUS") => Emision::Emitiendo,
+        Some("NOT_YET_RELEASED") => Emision::PorEstrenar,
+        Some("FINISHED") => Emision::Finalizado,
+        Some("CANCELLED") => Emision::Cancelado,
+        _ => Emision::Desconocida,
+    }
 }
 
 /// Cuántos episodios ya emitidos quedan por ver (si se sabe).

@@ -1,11 +1,15 @@
 //! Estado de la interfaz y manejo de teclas.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use aw_comun::anilist::{self, Cambios, Cliente, Entrada, Estado};
+use aw_comun::anilist::{self, Cambios, Cliente, Entrada, Estado, Ficha};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use image::DynamicImage;
+use ratatui::layout::Size;
 use ratatui::widgets::{ListState, TableState};
+use ratatui_image::picker::Picker;
+use ratatui_image::protocol::Protocol;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::{self, Sesion};
@@ -21,12 +25,74 @@ const ESPERA_SALIDA: Duration = Duration::from_secs(8);
 pub enum Mensaje {
     Lista(Result<Vec<Entrada>, anilist::Error>),
     Guardado(u64, Cambios, Box<Result<Entrada, anilist::Error>>),
+    Ficha(u64, Box<Result<Ficha, anilist::Error>>),
+    Portada(u64, Result<DynamicImage, String>),
+}
+
+/// Secciones de la barra de navegación superior.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Seccion {
+    Lista,
+    Torrents,
+}
+
+impl Seccion {
+    pub const TODAS: [Seccion; 2] = [Seccion::Lista, Seccion::Torrents];
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Seccion::Lista => "Lista",
+            Seccion::Torrents => "Torrents",
+        }
+    }
+}
+
+/// Pestañas dentro de «Lista». «Viendo» incluye lo que se está reviendo.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Grupo {
+    Viendo,
+    Pendiente,
+    EnPausa,
+    Completado,
+    Abandonado,
+}
+
+impl Grupo {
+    pub const TODOS: [Grupo; 5] = [
+        Grupo::Viendo,
+        Grupo::Pendiente,
+        Grupo::EnPausa,
+        Grupo::Completado,
+        Grupo::Abandonado,
+    ];
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Grupo::Viendo => "Viendo",
+            Grupo::Pendiente => "Pendiente",
+            Grupo::EnPausa => "En pausa",
+            Grupo::Completado => "Completado",
+            Grupo::Abandonado => "Abandonado",
+        }
+    }
+
+    pub fn contiene(self, e: Estado) -> bool {
+        matches!(
+            (self, e),
+            (Grupo::Viendo, Estado::Current | Estado::Repeating)
+                | (Grupo::Pendiente, Estado::Planning)
+                | (Grupo::EnPausa, Estado::Paused)
+                | (Grupo::Completado, Estado::Completed)
+                | (Grupo::Abandonado, Estado::Dropped)
+        )
+    }
 }
 
 pub enum Modo {
     Normal,
     Filtro,
     Estado(ListState),
+    Orden(ListState),
     Puntuacion(String),
     Ayuda,
 }
@@ -34,18 +100,61 @@ pub enum Modo {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Orden {
     Titulo,
+    Emision,
+    Proximo,
     Actualizado,
     Puntuacion,
 }
 
 impl Orden {
+    pub const TODOS: [Orden; 5] = [
+        Orden::Titulo,
+        Orden::Emision,
+        Orden::Proximo,
+        Orden::Actualizado,
+        Orden::Puntuacion,
+    ];
+
     pub fn nombre(self) -> &'static str {
         match self {
             Orden::Titulo => "título",
+            Orden::Emision => "emisión",
+            Orden::Proximo => "próximo episodio",
             Orden::Actualizado => "actualizado",
             Orden::Puntuacion => "nota",
         }
     }
+
+    /// Explicación corta para el menú.
+    pub fn descripcion(self) -> &'static str {
+        match self {
+            Orden::Titulo => "A → Z",
+            Orden::Emision => "en emisión → por estrenar → finalizado",
+            Orden::Proximo => "el que se emite antes, primero",
+            Orden::Actualizado => "cambiado más recientemente",
+            Orden::Puntuacion => "tu nota, de mayor a menor",
+        }
+    }
+}
+
+pub enum Carga<T> {
+    Cargando,
+    Lista(T),
+    Error(String),
+}
+
+/// Portada decodificada y su versión ya codificada para el terminal en el último tamaño usado.
+pub struct Portada {
+    pub imagen: DynamicImage,
+    pub protocolo: Option<(Size, Protocol)>,
+}
+
+/// Ficha abierta. `historial` permite volver atrás al navegar por relaciones.
+pub struct VistaFicha {
+    pub media_id: u64,
+    pub scroll: u16,
+    pub relacion: usize,
+    historial: Vec<u64>,
 }
 
 struct Pendiente {
@@ -64,12 +173,21 @@ pub struct App {
     cliente: Cliente,
     tx: UnboundedSender<Mensaje>,
 
+    pub seccion: Seccion,
     pub entradas: Vec<Entrada>,
-    pub pestaña: usize,
+    pub grupo: Grupo,
     pub tabla: TableState,
     pub filtro: String,
     pub orden: Orden,
     pub modo: Modo,
+
+    pub ficha: Option<VistaFicha>,
+    pub fichas: HashMap<u64, Carga<Ficha>>,
+    pub portadas: HashMap<u64, Carga<Portada>>,
+    pub picker: Picker,
+
+    /// Episodios descargados en el servidor por anime. Se rellenará en la fase 2.
+    pub descargados: HashMap<u64, HashSet<u32>>,
 
     pendientes: HashMap<u64, Pendiente>,
     pub enviando: usize,
@@ -81,32 +199,33 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(sesion: Sesion, tx: UnboundedSender<Mensaje>) -> Self {
+    pub fn new(sesion: Sesion, tx: UnboundedSender<Mensaje>, picker: Picker) -> Self {
         let cliente = Cliente::new(Some(sesion.token.clone()));
         let entradas = config::cargar_cache_lista().unwrap_or_default();
         // Cambios que quedaron sin enviar en la sesión anterior: se envían enseguida.
         let pendientes = config::cargar_pendientes()
             .into_iter()
             .map(|(id, cambios)| {
-                (
-                    id,
-                    Pendiente {
-                        cambios,
-                        enviar_en: Instant::now(),
-                    },
-                )
+                let enviar_en = Instant::now();
+                (id, Pendiente { cambios, enviar_en })
             })
             .collect();
         let mut app = Self {
             sesion,
             cliente,
             tx,
+            seccion: Seccion::Lista,
             entradas,
-            pestaña: 0,
+            grupo: Grupo::Viendo,
             tabla: TableState::default(),
             filtro: String::new(),
             orden: Orden::Titulo,
             modo: Modo::Normal,
+            ficha: None,
+            fichas: HashMap::new(),
+            portadas: HashMap::new(),
+            picker,
+            descargados: HashMap::new(),
             pendientes,
             enviando: 0,
             cargando: false,
@@ -121,38 +240,37 @@ impl App {
 
     // ---------- consultas para la vista ----------
 
-    pub fn estado_actual(&self) -> Estado {
-        Estado::TODOS[self.pestaña]
-    }
-
-    pub fn cuenta(&self, estado: Estado) -> usize {
-        self.entradas.iter().filter(|e| e.estado == estado).count()
+    pub fn cuenta(&self, grupo: Grupo) -> usize {
+        self.entradas
+            .iter()
+            .filter(|e| grupo.contiene(e.estado))
+            .count()
     }
 
     /// Índices (en `entradas`) de lo que se ve en la pestaña actual, filtrado y ordenado.
     pub fn visibles(&self) -> Vec<usize> {
-        let estado = self.estado_actual();
         let filtro = self.filtro.to_lowercase();
         let mut v: Vec<usize> = self
             .entradas
             .iter()
             .enumerate()
-            .filter(|(_, e)| e.estado == estado)
+            .filter(|(_, e)| self.grupo.contiene(e.estado))
             .filter(|(_, e)| filtro.is_empty() || lista::coincide(e, &filtro))
             .map(|(i, _)| i)
             .collect();
         let e = &self.entradas;
+        // Siempre se ordena primero por título, y el criterio elegido se aplica encima
+        // con un orden estable: así los empates quedan alfabéticos.
+        v.sort_by_cached_key(|&i| e[i].media.titulo.preferido.to_lowercase());
         match self.orden {
-            Orden::Titulo => v.sort_by_cached_key(|&i| e[i].media.titulo.preferido.to_lowercase()),
-            Orden::Actualizado => v.sort_by_key(|&i| std::cmp::Reverse(e[i].actualizado)),
-            Orden::Puntuacion => v.sort_by(|&a, &b| {
-                e[b].puntuacion.total_cmp(&e[a].puntuacion).then_with(|| {
-                    e[a].media
-                        .titulo
-                        .preferido
-                        .cmp(&e[b].media.titulo.preferido)
-                })
+            Orden::Titulo => {}
+            Orden::Emision => v.sort_by_key(|&i| lista::emision(&e[i])),
+            Orden::Proximo => v.sort_by_key(|&i| {
+                // Sin fecha de próximo episodio: al final.
+                e[i].media.proximo.as_ref().map_or(i64::MAX, |p| p.emision)
             }),
+            Orden::Actualizado => v.sort_by_key(|&i| std::cmp::Reverse(e[i].actualizado)),
+            Orden::Puntuacion => v.sort_by(|&a, &b| e[b].puntuacion.total_cmp(&e[a].puntuacion)),
         }
         v
     }
@@ -160,6 +278,17 @@ impl App {
     pub fn seleccionada(&self) -> Option<&Entrada> {
         let i = *self.visibles().get(self.tabla.selected()?)?;
         self.entradas.get(i)
+    }
+
+    pub fn entrada(&self, media_id: u64) -> Option<&Entrada> {
+        self.entradas.iter().find(|e| e.media.id == media_id)
+    }
+
+    /// ¿Está ya en el servidor el siguiente episodio por ver?
+    pub fn siguiente_descargado(&self, e: &Entrada) -> bool {
+        self.descargados
+            .get(&e.media.id)
+            .is_some_and(|eps| eps.contains(&(e.progreso + 1)))
     }
 
     pub fn sin_guardar(&self, media_id: u64) -> bool {
@@ -224,6 +353,50 @@ impl App {
         });
     }
 
+    fn pedir_ficha(&mut self, media_id: u64) {
+        if matches!(
+            self.fichas.get(&media_id),
+            Some(Carga::Lista(_) | Carga::Cargando)
+        ) {
+            return;
+        }
+        self.fichas.insert(media_id, Carga::Cargando);
+        let cliente = self.cliente.clone();
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let r = cliente.ficha(media_id).await;
+            let _ = tx.send(Mensaje::Ficha(media_id, Box::new(r)));
+        });
+    }
+
+    fn pedir_portada(&mut self, media_id: u64, url: String) {
+        if self.portadas.contains_key(&media_id) {
+            return;
+        }
+        self.portadas.insert(media_id, Carga::Cargando);
+        let cliente = self.cliente.clone();
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let r = async {
+                let bytes = match config::cargar_portada(media_id) {
+                    Some(b) => b,
+                    None => {
+                        let b = cliente.descargar(&url).await.map_err(|e| e.to_string())?;
+                        let _ = config::guardar_portada(media_id, &b);
+                        b
+                    }
+                };
+                tokio::task::spawn_blocking(move || {
+                    image::load_from_memory(&bytes).map_err(|e| e.to_string())
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            }
+            .await;
+            let _ = tx.send(Mensaje::Portada(media_id, r));
+        });
+    }
+
     pub fn tick(&mut self) {
         let ahora = Instant::now();
         let listos: Vec<u64> = self
@@ -256,51 +429,78 @@ impl App {
                 self.cargando = false;
                 self.avisar_error(format!("No se pudo cargar la lista: {e}"));
             }
-            Mensaje::Guardado(id, cambios, r) => match *r {
-                Ok(entrada) => {
-                    self.enviando -= 1;
-                    // Si mientras tanto hubo más cambios locales, conservar la versión local.
-                    if !self.pendientes.contains_key(&id) {
-                        let id_sel = self.seleccionada().map(|e| e.media.id);
-                        if let Some(e) = self.entradas.iter_mut().find(|e| e.media.id == id) {
-                            *e = entrada;
-                        }
-                        self.reseleccionar(id_sel);
+            Mensaje::Guardado(id, cambios, r) => {
+                self.enviando -= 1;
+                match *r {
+                    Ok(entrada) => self.guardado_ok(id, entrada),
+                    Err(e) => self.guardado_error(id, cambios, e),
+                }
+            }
+            Mensaje::Ficha(id, r) => match *r {
+                Ok(ficha) => {
+                    let url = ficha
+                        .portada
+                        .muy_grande
+                        .clone()
+                        .or(ficha.portada.grande.clone());
+                    self.fichas.insert(id, Carga::Lista(ficha));
+                    if let Some(url) = url {
+                        self.pedir_portada(id, url);
                     }
                 }
                 Err(e) => {
-                    self.enviando -= 1;
-                    let reintentable =
-                        !matches!(e, anilist::Error::NoAutorizado | anilist::Error::Api(_));
-                    if reintentable {
-                        let espera = match e {
-                            anilist::Error::Limite(s) => Duration::from_secs(s),
-                            _ => ESPERA_REINTENTO,
-                        };
-                        let previos = self
-                            .pendientes
-                            .remove(&id)
-                            .map(|p| p.cambios)
-                            .unwrap_or_default();
-                        self.pendientes.insert(
-                            id,
-                            Pendiente {
-                                cambios: lista::combinar(cambios, previos),
-                                enviar_en: Instant::now() + espera,
-                            },
-                        );
-                        if self.saliendo.is_some() {
-                            // No esperar al reintento: se guardará en disco.
-                            self.forzar_salida = self.enviando == 0;
-                        }
-                        self.avisar_error(format!("No se pudo guardar ({e}); se reintentará"));
-                    } else {
-                        self.avisar_error(format!("AniList rechazó el cambio: {e}"));
-                        self.refrescar();
-                    }
+                    self.fichas.insert(id, Carga::Error(e.to_string()));
                 }
             },
+            Mensaje::Portada(id, r) => {
+                let carga = match r {
+                    Ok(imagen) => Carga::Lista(Portada {
+                        imagen,
+                        protocolo: None,
+                    }),
+                    Err(e) => Carga::Error(e),
+                };
+                self.portadas.insert(id, carga);
+            }
         }
+    }
+
+    fn guardado_ok(&mut self, id: u64, entrada: Entrada) {
+        // Si mientras tanto hubo más cambios locales, conservar la versión local.
+        if self.pendientes.contains_key(&id) {
+            return;
+        }
+        let id_sel = self.seleccionada().map(|e| e.media.id);
+        if let Some(e) = self.entradas.iter_mut().find(|e| e.media.id == id) {
+            *e = entrada;
+        }
+        self.reseleccionar(id_sel);
+    }
+
+    fn guardado_error(&mut self, id: u64, cambios: Cambios, e: anilist::Error) {
+        let reintentable = !matches!(e, anilist::Error::NoAutorizado | anilist::Error::Api(_));
+        if !reintentable {
+            self.avisar_error(format!("AniList rechazó el cambio: {e}"));
+            self.refrescar();
+            return;
+        }
+        let espera = match e {
+            anilist::Error::Limite(s) => Duration::from_secs(s),
+            _ => ESPERA_REINTENTO,
+        };
+        let previos = self
+            .pendientes
+            .remove(&id)
+            .map(|p| p.cambios)
+            .unwrap_or_default();
+        let cambios = lista::combinar(cambios, previos);
+        let enviar_en = Instant::now() + espera;
+        self.pendientes.insert(id, Pendiente { cambios, enviar_en });
+        if self.saliendo.is_some() {
+            // No esperar al reintento: se guardará en disco.
+            self.forzar_salida = self.enviando == 0;
+        }
+        self.avisar_error(format!("No se pudo guardar ({e}); se reintentará"));
     }
 
     // ---------- cambios ----------
@@ -328,34 +528,33 @@ impl App {
             .remove(&media_id)
             .map(|p| p.cambios)
             .unwrap_or_default();
-        self.pendientes.insert(
-            media_id,
-            Pendiente {
-                cambios: lista::combinar(previos, cambios),
-                enviar_en: Instant::now() + ESPERA_ENVIO,
-            },
-        );
+        let cambios = lista::combinar(previos, cambios);
+        let enviar_en = Instant::now() + ESPERA_ENVIO;
+        self.pendientes
+            .insert(media_id, Pendiente { cambios, enviar_en });
     }
 
-    fn indice_seleccionado(&self) -> Option<usize> {
-        self.visibles().get(self.tabla.selected()?).copied()
+    /// Anime sobre el que actúan las teclas: el de la ficha abierta o el seleccionado.
+    fn objetivo(&self) -> Option<usize> {
+        let id = match &self.ficha {
+            Some(f) => f.media_id,
+            None => self.seleccionada()?.media.id,
+        };
+        self.entradas.iter().position(|e| e.media.id == id)
     }
 
     fn sumar_progreso(&mut self, delta: i64) {
-        let Some(i) = self.indice_seleccionado() else {
-            return;
+        let Some(i) = self.objetivo() else {
+            return self.avisar_error("Este anime no está en tu lista".into());
         };
-        let estado_antes = self.entradas[i].estado;
         let entrada = &mut self.entradas[i];
+        let estado_antes = entrada.estado;
         let nuevo = i64::from(entrada.progreso) + delta;
         let Some(cambios) = lista::cambiar_progreso(entrada, nuevo) else {
             return;
         };
-        let (id, titulo, estado) = (
-            entrada.media.id,
-            entrada.media.titulo.preferido.clone(),
-            entrada.estado,
-        );
+        let (id, estado) = (entrada.media.id, entrada.estado);
+        let titulo = entrada.media.titulo.preferido.clone();
         self.encolar(id, cambios);
         if estado != estado_antes {
             self.avisar(format!("«{titulo}» pasa a {}", estado.nombre()));
@@ -364,9 +563,7 @@ impl App {
     }
 
     fn cambiar_estado(&mut self, estado: Estado) {
-        let Some(i) = self.indice_seleccionado() else {
-            return;
-        };
+        let Some(i) = self.objetivo() else { return };
         let entrada = &mut self.entradas[i];
         if entrada.estado == estado {
             return;
@@ -393,24 +590,64 @@ impl App {
         let texto = texto.trim().replace(',', ".");
         let valor = match texto.parse::<f64>() {
             Ok(v) if (0.0..=10.0).contains(&v) => (v * 10.0).round() as u32,
-            _ => {
-                self.avisar_error("La nota debe ser un número entre 0 y 10".into());
-                return;
-            }
+            _ => return self.avisar_error("La nota debe ser un número entre 0 y 10".into()),
         };
-        let Some(i) = self.indice_seleccionado() else {
-            return;
-        };
+        let Some(i) = self.objetivo() else { return };
         let entrada = &mut self.entradas[i];
         entrada.puntuacion = f64::from(valor);
         let id = entrada.media.id;
-        self.encolar(
-            id,
-            Cambios {
-                puntuacion: Some(valor),
-                ..Default::default()
-            },
-        );
+        let cambios = Cambios {
+            puntuacion: Some(valor),
+            ..Default::default()
+        };
+        self.encolar(id, cambios);
+    }
+
+    // ---------- ficha ----------
+
+    fn abrir_ficha(&mut self, media_id: u64) {
+        let historial = match self.ficha.take() {
+            Some(mut f) => {
+                f.historial.push(f.media_id);
+                f.historial
+            }
+            None => Vec::new(),
+        };
+        self.ficha = Some(VistaFicha {
+            media_id,
+            scroll: 0,
+            relacion: 0,
+            historial,
+        });
+        self.pedir_ficha(media_id);
+    }
+
+    fn cerrar_ficha(&mut self) {
+        let Some(mut f) = self.ficha.take() else {
+            return;
+        };
+        if let Some(anterior) = f.historial.pop() {
+            self.ficha = Some(VistaFicha {
+                media_id: anterior,
+                scroll: 0,
+                relacion: 0,
+                historial: f.historial,
+            });
+        }
+    }
+
+    /// Relaciones de anime (no manga) de la ficha abierta.
+    pub fn relaciones_ficha(&self) -> Vec<&anilist::Relacion> {
+        let Some(f) = &self.ficha else { return vec![] };
+        match self.fichas.get(&f.media_id) {
+            Some(Carga::Lista(ficha)) => ficha
+                .relations
+                .edges
+                .iter()
+                .filter(|r| r.node.tipo == "ANIME")
+                .collect(),
+            _ => vec![],
+        }
     }
 
     // ---------- selección ----------
@@ -427,8 +664,8 @@ impl App {
 
     fn reseleccionar(&mut self, media_id: Option<u64>) {
         if let Some(id) = media_id {
-            let pos = self
-                .visibles()
+            let visibles = self.visibles();
+            let pos = visibles
                 .iter()
                 .position(|&i| self.entradas[i].media.id == id);
             if pos.is_some() {
@@ -445,32 +682,50 @@ impl App {
             return;
         }
         let actual = self.tabla.selected().unwrap_or(0) as isize;
-        self.tabla
-            .select(Some((actual + delta).clamp(0, n as isize - 1) as usize));
+        let nuevo = (actual + delta).clamp(0, n as isize - 1) as usize;
+        self.tabla.select(Some(nuevo));
     }
 
-    fn cambiar_pestaña(&mut self, p: usize) {
-        self.pestaña = p % Estado::TODOS.len();
+    fn cambiar_grupo(&mut self, i: usize) {
+        self.grupo = Grupo::TODOS[i % Grupo::TODOS.len()];
         *self.tabla.offset_mut() = 0;
         self.tabla.select(None);
         self.ajustar_seleccion();
     }
 
+    fn indice_grupo(&self) -> usize {
+        Grupo::TODOS
+            .iter()
+            .position(|&g| g == self.grupo)
+            .unwrap_or(0)
+    }
+
+    fn cambiar_seccion(&mut self, delta: isize) {
+        let n = Seccion::TODAS.len() as isize;
+        let actual = Seccion::TODAS
+            .iter()
+            .position(|&s| s == self.seccion)
+            .unwrap_or(0) as isize;
+        self.seccion = Seccion::TODAS[(actual + delta).rem_euclid(n) as usize];
+    }
+
     // ---------- avisos ----------
 
     fn avisar(&mut self, texto: String) {
+        let hasta = Instant::now() + Duration::from_secs(4);
         self.aviso = Some(Aviso {
             texto,
             error: false,
-            hasta: Instant::now() + Duration::from_secs(4),
+            hasta,
         });
     }
 
     fn avisar_error(&mut self, texto: String) {
+        let hasta = Instant::now() + Duration::from_secs(8);
         self.aviso = Some(Aviso {
             texto,
             error: true,
-            hasta: Instant::now() + Duration::from_secs(8),
+            hasta,
         });
     }
 
@@ -482,13 +737,13 @@ impl App {
             return;
         }
         if tecla.code == KeyCode::Char('c') && tecla.modifiers.contains(KeyModifiers::CONTROL) {
-            self.salir();
             if self
                 .saliendo
                 .is_some_and(|d| d.elapsed() > Duration::from_millis(300))
             {
                 self.forzar_salida = true;
             }
+            self.salir();
             return;
         }
         match std::mem::replace(&mut self.modo, Modo::Normal) {
@@ -496,6 +751,7 @@ impl App {
             Modo::Ayuda => {} // cualquier tecla cierra la ayuda
             Modo::Filtro => self.tecla_filtro(tecla),
             Modo::Estado(estado) => self.tecla_estado(tecla, estado),
+            Modo::Orden(lista) => self.tecla_orden(tecla, lista),
             Modo::Puntuacion(texto) => self.tecla_puntuacion(tecla, texto),
         }
     }
@@ -510,6 +766,67 @@ impl App {
     }
 
     fn tecla_normal(&mut self, t: KeyEvent) {
+        // Teclas globales
+        match t.code {
+            KeyCode::Tab => return self.cambiar_seccion(1),
+            KeyCode::BackTab => return self.cambiar_seccion(-1),
+            KeyCode::F(n @ 1..=2) => return self.seccion = Seccion::TODAS[n as usize - 1],
+            KeyCode::Char('?') => return self.modo = Modo::Ayuda,
+            _ => {}
+        }
+        match self.seccion {
+            Seccion::Lista if self.ficha.is_some() => self.tecla_ficha(t),
+            Seccion::Lista => self.tecla_lista(t),
+            Seccion::Torrents => {
+                if matches!(t.code, KeyCode::Char('q') | KeyCode::Esc) {
+                    self.salir();
+                }
+            }
+        }
+    }
+
+    /// Teclas que funcionan igual en la lista y en la ficha.
+    fn tecla_entrada(&mut self, t: KeyEvent) -> bool {
+        match t.code {
+            KeyCode::Char('+') | KeyCode::Char('=') => self.sumar_progreso(1),
+            KeyCode::Char('-') => self.sumar_progreso(-1),
+            KeyCode::Char('e') => {
+                if let Some(i) = self.objetivo() {
+                    let estado = self.entradas[i].estado;
+                    let pos = Estado::TODOS.iter().position(|&s| s == estado);
+                    self.modo = Modo::Estado(ListState::default().with_selected(pos));
+                }
+            }
+            KeyCode::Char('s') => {
+                if let Some(i) = self.objetivo() {
+                    let actual = lista::texto_puntuacion(&self.entradas[i]);
+                    let texto = if actual == "-" { String::new() } else { actual };
+                    self.modo = Modo::Puntuacion(texto);
+                }
+            }
+            KeyCode::Char('a') => {
+                let url = match &self.ficha {
+                    Some(f) => Some(format!("https://anilist.co/anime/{}", f.media_id)),
+                    None => self.seleccionada().map(|e| e.media.url.clone()),
+                };
+                if let Some(url) = url {
+                    let _ = std::process::Command::new("xdg-open")
+                        .arg(url)
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn();
+                }
+            }
+            KeyCode::Char('r') => self.refrescar(),
+            _ => return false,
+        }
+        true
+    }
+
+    fn tecla_lista(&mut self, t: KeyEvent) {
+        if self.tecla_entrada(t) {
+            return;
+        }
         match t.code {
             KeyCode::Char('q') => self.salir(),
             KeyCode::Esc if !self.filtro.is_empty() => {
@@ -517,54 +834,57 @@ impl App {
                 self.ajustar_seleccion();
             }
             KeyCode::Esc => self.salir(),
-            KeyCode::Right | KeyCode::Char('l') | KeyCode::Tab => {
-                self.cambiar_pestaña(self.pestaña + 1)
+            KeyCode::Right | KeyCode::Char('l') => self.cambiar_grupo(self.indice_grupo() + 1),
+            KeyCode::Left | KeyCode::Char('h') => {
+                self.cambiar_grupo(self.indice_grupo() + Grupo::TODOS.len() - 1)
             }
-            KeyCode::Left | KeyCode::Char('h') | KeyCode::BackTab => {
-                self.cambiar_pestaña(self.pestaña + Estado::TODOS.len() - 1)
-            }
-            KeyCode::Char(c @ '1'..='6') => self.cambiar_pestaña(c as usize - '1' as usize),
+            KeyCode::Char(c @ '1'..='5') => self.cambiar_grupo(c as usize - '1' as usize),
             KeyCode::Down | KeyCode::Char('j') => self.mover(1),
             KeyCode::Up | KeyCode::Char('k') => self.mover(-1),
             KeyCode::PageDown => self.mover(10),
             KeyCode::PageUp => self.mover(-10),
             KeyCode::Home | KeyCode::Char('g') => self.mover(isize::MIN / 2),
             KeyCode::End | KeyCode::Char('G') => self.mover(isize::MAX / 2),
-            KeyCode::Char('+') | KeyCode::Char('=') => self.sumar_progreso(1),
-            KeyCode::Char('-') => self.sumar_progreso(-1),
-            KeyCode::Char('e') => {
-                if let Some(e) = self.seleccionada() {
-                    let pos = Estado::TODOS.iter().position(|&s| s == e.estado);
-                    self.modo = Modo::Estado(ListState::default().with_selected(pos));
-                }
-            }
-            KeyCode::Char('s') => {
-                if let Some(e) = self.seleccionada() {
-                    let actual = lista::texto_puntuacion(e);
-                    self.modo =
-                        Modo::Puntuacion(if actual == "-" { String::new() } else { actual });
+            KeyCode::Enter | KeyCode::Char('i') => {
+                if let Some(id) = self.seleccionada().map(|e| e.media.id) {
+                    self.abrir_ficha(id);
                 }
             }
             KeyCode::Char('/') => self.modo = Modo::Filtro,
             KeyCode::Char('o') => {
-                self.orden = match self.orden {
-                    Orden::Titulo => Orden::Actualizado,
-                    Orden::Actualizado => Orden::Puntuacion,
-                    Orden::Puntuacion => Orden::Titulo,
-                };
-                self.avisar(format!("Ordenado por {}", self.orden.nombre()));
+                let pos = Orden::TODOS.iter().position(|&o| o == self.orden);
+                self.modo = Modo::Orden(ListState::default().with_selected(pos));
             }
-            KeyCode::Char('r') => self.refrescar(),
-            KeyCode::Char('a') => {
-                if let Some(e) = self.seleccionada() {
-                    let _ = std::process::Command::new("xdg-open")
-                        .arg(&e.media.url)
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .spawn();
+            _ => {}
+        }
+    }
+
+    fn tecla_ficha(&mut self, t: KeyEvent) {
+        if self.tecla_entrada(t) {
+            return;
+        }
+        let num_relaciones = self.relaciones_ficha().len();
+        let Some(f) = self.ficha.as_mut() else { return };
+        match t.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace => self.cerrar_ficha(),
+            KeyCode::Down | KeyCode::Char('j') => f.scroll = f.scroll.saturating_add(1),
+            KeyCode::Up | KeyCode::Char('k') => f.scroll = f.scroll.saturating_sub(1),
+            KeyCode::PageDown => f.scroll = f.scroll.saturating_add(10),
+            KeyCode::PageUp => f.scroll = f.scroll.saturating_sub(10),
+            KeyCode::Home | KeyCode::Char('g') => f.scroll = 0,
+            KeyCode::Right | KeyCode::Char('l') if num_relaciones > 0 => {
+                f.relacion = (f.relacion + 1) % num_relaciones
+            }
+            KeyCode::Left | KeyCode::Char('h') if num_relaciones > 0 => {
+                f.relacion = (f.relacion + num_relaciones - 1) % num_relaciones
+            }
+            KeyCode::Enter => {
+                let sel = f.relacion;
+                let id = self.relaciones_ficha().get(sel).map(|r| r.node.id);
+                if let Some(id) = id {
+                    self.abrir_ficha(id);
                 }
             }
-            KeyCode::Char('?') => self.modo = Modo::Ayuda,
             _ => {}
         }
     }
@@ -588,24 +908,22 @@ impl App {
     }
 
     fn tecla_estado(&mut self, t: KeyEvent, mut lista: ListState) {
-        match t.code {
-            KeyCode::Esc | KeyCode::Char('q') => {}
-            KeyCode::Enter => {
-                if let Some(i) = lista.selected() {
-                    self.cambiar_estado(Estado::TODOS[i]);
-                }
+        match tecla_menu(t, &mut lista, Estado::TODOS.len()) {
+            Menu::Abierto => self.modo = Modo::Estado(lista),
+            Menu::Elegido(i) => self.cambiar_estado(Estado::TODOS[i]),
+            Menu::Cancelado => {}
+        }
+    }
+
+    fn tecla_orden(&mut self, t: KeyEvent, mut lista: ListState) {
+        match tecla_menu(t, &mut lista, Orden::TODOS.len()) {
+            Menu::Abierto => self.modo = Modo::Orden(lista),
+            Menu::Elegido(i) => {
+                let id_sel = self.seleccionada().map(|e| e.media.id);
+                self.orden = Orden::TODOS[i];
+                self.reseleccionar(id_sel);
             }
-            KeyCode::Down | KeyCode::Char('j') => {
-                lista.select(Some(
-                    (lista.selected().unwrap_or(0) + 1).min(Estado::TODOS.len() - 1),
-                ));
-                self.modo = Modo::Estado(lista);
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                lista.select(Some(lista.selected().unwrap_or(0).saturating_sub(1)));
-                self.modo = Modo::Estado(lista);
-            }
-            _ => self.modo = Modo::Estado(lista),
+            Menu::Cancelado => {}
         }
     }
 
@@ -623,5 +941,126 @@ impl App {
             }
             _ => self.modo = Modo::Puntuacion(texto),
         }
+    }
+}
+
+enum Menu {
+    Abierto,
+    Elegido(usize),
+    Cancelado,
+}
+
+/// Navegación común de los menús emergentes (↑/↓, j/k, número, Intro, Esc).
+fn tecla_menu(t: KeyEvent, lista: &mut ListState, n: usize) -> Menu {
+    let actual = lista.selected().unwrap_or(0);
+    match t.code {
+        KeyCode::Esc | KeyCode::Char('q') => Menu::Cancelado,
+        KeyCode::Enter => Menu::Elegido(actual),
+        KeyCode::Char(c @ '1'..='9') if (c as usize - '1' as usize) < n => {
+            Menu::Elegido(c as usize - '1' as usize)
+        }
+        KeyCode::Down | KeyCode::Char('j') => {
+            lista.select(Some((actual + 1).min(n - 1)));
+            Menu::Abierto
+        }
+        KeyCode::Up | KeyCode::Char('k') => {
+            lista.select(Some(actual.saturating_sub(1)));
+            Menu::Abierto
+        }
+        _ => Menu::Abierto,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aw_comun::anilist::{Media, ProximoEpisodio, Titulo};
+    use crossterm::event::KeyCode;
+
+    fn entrada(id: u64, titulo: &str, emision: &str, proximo: Option<i64>) -> Entrada {
+        Entrada {
+            id,
+            estado: Estado::Current,
+            progreso: 0,
+            puntuacion: 0.0,
+            actualizado: 0,
+            media: Media {
+                id,
+                titulo: Titulo {
+                    preferido: titulo.into(),
+                    romaji: None,
+                    english: None,
+                    native: None,
+                },
+                episodios: None,
+                formato: None,
+                emision: Some(emision.into()),
+                proximo: proximo.map(|t| ProximoEpisodio {
+                    episodio: 1,
+                    emision: t,
+                }),
+                url: String::new(),
+                synonyms: vec![],
+            },
+        }
+    }
+
+    fn app() -> App {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let sesion = Sesion {
+            token: "x".into(),
+            usuario_id: 1,
+            usuario: "prueba".into(),
+        };
+        let mut app = App::new(sesion, tx, Picker::halfblocks());
+        app.entradas = vec![
+            entrada(1, "Zeta", "FINISHED", None),
+            entrada(2, "Beta", "RELEASING", Some(500)),
+            entrada(3, "Alfa", "NOT_YET_RELEASED", Some(100)),
+            entrada(4, "Gamma", "RELEASING", Some(50)),
+        ];
+        app
+    }
+
+    fn titulos(app: &App) -> Vec<&str> {
+        app.visibles()
+            .iter()
+            .map(|&i| app.entradas[i].media.titulo.preferido.as_str())
+            .collect()
+    }
+
+    fn pulsar(app: &mut App, codigo: KeyCode) {
+        app.evento(Event::Key(codigo.into()));
+    }
+
+    #[test]
+    fn ordenes() {
+        let mut app = app();
+        assert_eq!(titulos(&app), ["Alfa", "Beta", "Gamma", "Zeta"]);
+        app.orden = Orden::Emision;
+        // En emisión (empate → alfabético), por estrenar, finalizado.
+        assert_eq!(titulos(&app), ["Beta", "Gamma", "Alfa", "Zeta"]);
+        app.orden = Orden::Proximo;
+        assert_eq!(titulos(&app), ["Gamma", "Alfa", "Beta", "Zeta"]);
+    }
+
+    #[test]
+    fn menu_de_orden() {
+        let mut app = app();
+        pulsar(&mut app, KeyCode::Char('o'));
+        assert!(matches!(app.modo, Modo::Orden(_)));
+        // Bajar una opción (Emisión) y elegir.
+        pulsar(&mut app, KeyCode::Down);
+        pulsar(&mut app, KeyCode::Enter);
+        assert!(matches!(app.modo, Modo::Normal));
+        assert!(app.orden == Orden::Emision);
+        // Elegir por número; Esc cancela sin cambiar.
+        pulsar(&mut app, KeyCode::Char('o'));
+        pulsar(&mut app, KeyCode::Char('3'));
+        assert!(app.orden == Orden::Proximo);
+        pulsar(&mut app, KeyCode::Char('o'));
+        pulsar(&mut app, KeyCode::Down);
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(app.orden == Orden::Proximo);
     }
 }

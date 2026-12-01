@@ -1,33 +1,59 @@
 //! Dibujo de la interfaz.
 
-use aw_comun::anilist::Estado;
+use aw_comun::anilist::{Entrada, Estado, Ficha};
 use ratatui::{
     Frame,
-    layout::{Alignment, Constraint, Layout, Rect},
+    layout::{Alignment, Constraint, Layout, Rect, Size},
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span},
     widgets::{
         Block, BorderType, Cell, Clear, List, ListItem, Padding, Paragraph, Row, Table, Tabs, Wrap,
     },
 };
+use ratatui_image::{FilterType, Image, Resize};
 
-use super::app::{App, Modo};
-use crate::lista;
+use super::app::{App, Carga, Grupo, Modo, Orden, Seccion};
+use crate::lista::{self, Emision};
+use crate::textos;
 
 const ACENTO: Color = Color::Cyan;
+/// Título: el siguiente episodio ya está descargado.
+const COLOR_DESCARGADO: Color = Color::Green;
+/// Título: hay episodios emitidos sin ver.
+const COLOR_DISPONIBLE: Color = Color::Yellow;
+/// Título: se está reviendo.
+const COLOR_REVIENDO: Color = Color::Magenta;
+
+/// Fondo de la fila seleccionada: lo bastante claro para distinguirla y lo bastante
+/// oscuro para que se lean todos los colores encima.
+const FONDO_SELECCION: Color = Color::Rgb(50, 58, 82);
+
+/// Indicador a la izquierda del título según la emisión del anime.
+fn indicador(emision: Emision) -> Span<'static> {
+    let color = match emision {
+        Emision::Emitiendo => Color::Rgb(90, 210, 110), // verde
+        Emision::PorEstrenar => Color::Rgb(250, 165, 60), // naranja
+        Emision::Finalizado => Color::Rgb(80, 150, 250), // azul
+        Emision::Cancelado => Color::Rgb(235, 80, 80),  // rojo
+        Emision::Desconocida => return Span::raw("  "),
+    };
+    Span::styled("● ", Style::new().fg(color))
+}
 
 pub fn dibujar(f: &mut Frame, app: &mut App) {
-    let [cabecera, tabla, detalle, barra] = Layout::vertical([
+    let [nav, cuerpo, barra] = Layout::vertical([
         Constraint::Length(2),
         Constraint::Min(5),
-        Constraint::Length(5),
         Constraint::Length(1),
     ])
     .areas(f.area());
 
-    dibujar_pestañas(f, app, cabecera);
-    dibujar_tabla(f, app, tabla);
-    dibujar_detalle(f, app, detalle);
+    dibujar_nav(f, app, nav);
+    match app.seccion {
+        Seccion::Lista if app.ficha.is_some() => dibujar_ficha(f, app, cuerpo),
+        Seccion::Lista => dibujar_lista(f, app, cuerpo),
+        Seccion::Torrents => dibujar_torrents(f, cuerpo),
+    }
     dibujar_barra(f, app, barra);
 
     match &mut app.modo {
@@ -40,6 +66,25 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
             let lista = List::new(items)
                 .block(bloque(" Cambiar estado "))
                 .highlight_style(Style::new().bg(ACENTO).fg(Color::Black))
+                .highlight_symbol("› ");
+            f.render_widget(Clear, area);
+            f.render_stateful_widget(lista, area, estado);
+        }
+        Modo::Orden(estado) => {
+            let area = centrado(f.area(), 66, Orden::TODOS.len() as u16 + 2);
+            let items: Vec<ListItem> = Orden::TODOS
+                .iter()
+                .enumerate()
+                .map(|(i, o)| {
+                    ListItem::new(Line::from(vec![
+                        Span::raw(format!("{} {:<18}", i + 1, primera_mayuscula(o.nombre()))),
+                        Span::styled(o.descripcion(), Style::new().dark_gray()),
+                    ]))
+                })
+                .collect();
+            let lista = List::new(items)
+                .block(bloque(" Ordenar por "))
+                .highlight_style(Style::new().fg(ACENTO).bold().reversed())
                 .highlight_symbol("› ");
             f.render_widget(Clear, area);
             f.render_stateful_widget(lista, area, estado);
@@ -57,6 +102,14 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
         }
         Modo::Ayuda => dibujar_ayuda(f),
         Modo::Normal | Modo::Filtro => {}
+    }
+}
+
+fn primera_mayuscula(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(p) => p.to_uppercase().chain(c).collect(),
+        None => String::new(),
     }
 }
 
@@ -78,79 +131,159 @@ fn centrado(area: Rect, ancho: u16, alto: u16) -> Rect {
     }
 }
 
-fn dibujar_pestañas(f: &mut Frame, app: &App, area: Rect) {
-    let [arriba, _] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
-    let [izq, der] = Layout::horizontal([Constraint::Min(0), Constraint::Length(24)]).areas(arriba);
-    let titulos: Vec<Line> = Estado::TODOS
-        .iter()
-        .map(|&e| Line::from(format!("{} {}", e.nombre(), app.cuenta(e))))
-        .collect();
-    let tabs = Tabs::new(titulos)
-        .select(app.pestaña)
-        .highlight_style(Style::new().fg(ACENTO).bold().underlined())
-        .divider(Span::styled(" │ ", Style::new().dark_gray()));
-    f.render_widget(tabs, izq);
-    let usuario = Paragraph::new(Line::from(vec![
-        Span::styled("aw", Style::new().fg(ACENTO).bold()),
-        Span::styled(
-            format!(" · {}", app.sesion.usuario),
-            Style::new().dark_gray(),
-        ),
-    ]))
+// ---------- barra de navegación ----------
+
+fn dibujar_nav(f: &mut Frame, app: &App, area: Rect) {
+    let [fila, linea] =
+        Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
+    let [izq, der] = Layout::horizontal([Constraint::Min(0), Constraint::Length(30)]).areas(fila);
+
+    let mut spans = vec![Span::styled(
+        " aw ",
+        Style::new().fg(Color::Black).bg(ACENTO).bold(),
+    )];
+    spans.push(Span::raw("  "));
+    for s in Seccion::TODAS {
+        let estilo = if s == app.seccion {
+            Style::new().fg(ACENTO).bold().underlined()
+        } else {
+            Style::new().dark_gray()
+        };
+        spans.push(Span::styled(format!(" {} ", s.nombre()), estilo));
+        spans.push(Span::raw(" "));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), izq);
+
+    let usuario = Paragraph::new(Span::styled(
+        format!("{} ", app.sesion.usuario),
+        Style::new().dark_gray(),
+    ))
     .alignment(Alignment::Right);
     f.render_widget(usuario, der);
+
+    let separador = "─".repeat(linea.width as usize);
+    f.render_widget(Paragraph::new(separador).dark_gray(), linea);
+}
+
+// ---------- lista ----------
+
+fn dibujar_lista(f: &mut Frame, app: &mut App, area: Rect) {
+    let [pestañas, tabla, detalle] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(5),
+        Constraint::Length(5),
+    ])
+    .areas(area);
+
+    let titulos: Vec<Line> = Grupo::TODOS
+        .iter()
+        .map(|&g| Line::from(format!("{} {}", g.nombre(), app.cuenta(g))))
+        .collect();
+    let indice = Grupo::TODOS.iter().position(|&g| g == app.grupo);
+    let tabs = Tabs::new(titulos)
+        .select(indice)
+        .highlight_style(Style::new().fg(ACENTO).bold())
+        .divider(Span::styled("·", Style::new().dark_gray()));
+    f.render_widget(tabs, pestañas);
+
+    dibujar_tabla(f, app, tabla);
+    dibujar_detalle(f, app, detalle);
+}
+
+/// Estilo del título según el estado de sus episodios.
+fn estilo_titulo(app: &App, grupo: Grupo, e: &Entrada) -> Style {
+    let estilo = Style::new();
+    if grupo != Grupo::Completado && app.siguiente_descargado(e) {
+        estilo.fg(COLOR_DESCARGADO)
+    } else if grupo == Grupo::Viendo && lista::episodios_disponibles(e).is_some_and(|n| n > 0) {
+        estilo.fg(COLOR_DISPONIBLE)
+    } else if e.estado == Estado::Repeating {
+        estilo.fg(COLOR_REVIENDO)
+    } else {
+        estilo
+    }
 }
 
 fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
     let visibles = app.visibles();
-    let estado = app.estado_actual();
+    let grupo = app.grupo;
+    let seleccion = app.tabla.selected();
     let filas: Vec<Row> = visibles
         .iter()
-        .map(|&i| {
+        .enumerate()
+        .map(|(pos, &i)| {
             let e = &app.entradas[i];
-            let mut progreso = Span::raw(lista::texto_progreso(e));
-            // En «Viendo», resaltar si hay episodios emitidos sin ver.
-            if matches!(estado, Estado::Current | Estado::Repeating)
-                && lista::episodios_disponibles(e).is_some_and(|n| n > 0)
-            {
-                progreso = progreso.style(Style::new().fg(Color::Yellow).bold());
-            }
-            let marca = if app.sin_guardar(e.media.id) {
-                Span::styled("●", Style::new().fg(Color::Yellow))
+            // En la fila seleccionada, el texto atenuado se aclara para que se lea sobre el fondo.
+            let tenue = if seleccion == Some(pos) {
+                Style::new().fg(Color::Gray)
+            } else {
+                Style::new().dark_gray()
+            };
+            // Solo la fila seleccionada se abre con «›» (y se cierra con «‹» al final);
+            // el resto queda pegado a la izquierda.
+            let apertura = if seleccion == Some(pos) {
+                Span::styled(" › ", Style::new().fg(ACENTO))
             } else {
                 Span::raw(" ")
             };
+            let mut titulo = vec![apertura, indicador(lista::emision(e))];
+            if e.estado == Estado::Repeating {
+                titulo.push(Span::styled("↻ ", Style::new().fg(COLOR_REVIENDO)));
+            }
+            titulo.push(Span::styled(
+                e.media.titulo.preferido.clone(),
+                estilo_titulo(app, grupo, e),
+            ));
+            // Cambio aún no enviado a AniList.
+            if app.sin_guardar(e.media.id) {
+                titulo.push(Span::styled(" *", Style::new().fg(Color::Yellow).bold()));
+            }
+            let formato = textos::formato(e.media.formato.as_deref().unwrap_or(""));
             Row::new(vec![
-                Cell::from(Line::from(vec![
-                    marca,
-                    Span::raw(" "),
-                    Span::raw(e.media.titulo.preferido.clone()),
-                ])),
-                Cell::from(Line::from(progreso).alignment(Alignment::Right)),
+                Cell::from(Line::from(titulo)),
+                Cell::from(Line::from(lista::texto_progreso(e)).alignment(Alignment::Right)),
                 Cell::from(Line::from(lista::texto_puntuacion(e)).alignment(Alignment::Right)),
-                Cell::from(lista::texto_formato(e)),
-                Cell::from(Span::styled(
-                    lista::texto_proximo(e),
-                    Style::new().dark_gray(),
-                )),
+                Cell::from(formato.to_string()),
+                Cell::from(Span::styled(lista::texto_proximo(e), tenue)),
+                // Cierre de la selección: › … ‹
+                Cell::from(if seleccion == Some(pos) { "‹ " } else { "" })
+                    .style(Style::new().fg(ACENTO)),
             ])
         })
         .collect();
 
     let cabecera = Row::new(vec![
-        Cell::from("  Título"),
+        Cell::from("   Título"),
         Cell::from(Line::from("Progreso").alignment(Alignment::Right)),
         Cell::from(Line::from("Nota").alignment(Alignment::Right)),
         Cell::from("Tipo"),
         Cell::from("Próximo"),
+        Cell::from(""),
     ])
     .style(Style::new().fg(ACENTO).bold());
 
-    let mut titulo = format!(" {} ", estado.nombre());
+    let mut titulo = format!(" {} ", grupo.nombre());
     if !app.filtro.is_empty() {
         titulo.push_str(&format!("· filtro «{}» ", app.filtro));
     }
-    let pie = format!(" orden: {} ", app.orden.nombre());
+    let leyenda = Line::from(vec![
+        Span::raw(" "),
+        Span::styled("■", Style::new().fg(COLOR_DESCARGADO)),
+        Span::styled(" descargado  ", Style::new().dark_gray()),
+        Span::styled("■", Style::new().fg(COLOR_DISPONIBLE)),
+        Span::styled(" disponible  ", Style::new().dark_gray()),
+        Span::styled("■", Style::new().fg(COLOR_REVIENDO)),
+        Span::styled(" reviendo   ", Style::new().dark_gray()),
+        indicador(Emision::Emitiendo),
+        Span::styled("en emisión  ", Style::new().dark_gray()),
+        indicador(Emision::Finalizado),
+        Span::styled("finalizado  ", Style::new().dark_gray()),
+        indicador(Emision::PorEstrenar),
+        Span::styled("por estrenar  ", Style::new().dark_gray()),
+        indicador(Emision::Cancelado),
+        Span::styled("cancelado ", Style::new().dark_gray()),
+    ]);
+    let orden = Line::from(format!(" orden: {} ", app.orden.nombre())).right_aligned();
 
     let vacio = filas.is_empty();
     let tabla = Table::new(
@@ -161,17 +294,17 @@ fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
             Constraint::Length(5),
             Constraint::Length(9),
             Constraint::Length(16),
+            Constraint::Length(2),
         ],
     )
     .header(cabecera)
     .column_spacing(2)
-    .block(bloque(&titulo).title_bottom(Line::from(pie).right_aligned()))
+    .block(bloque(&titulo).title_bottom(leyenda).title_bottom(orden))
     .row_highlight_style(
         Style::new()
-            .bg(Color::DarkGray)
+            .bg(FONDO_SELECCION)
             .add_modifier(Modifier::BOLD),
-    )
-    .highlight_symbol("›");
+    );
 
     f.render_stateful_widget(tabla, area, &mut app.tabla);
 
@@ -209,15 +342,10 @@ fn dibujar_detalle(f: &mut Frame, app: &App, area: Rect) {
     .collect();
     alternativos.dedup();
 
-    let episodios = match e.media.episodios {
-        Some(1) => "1 episodio".to_string(),
-        Some(n) => format!("{n} episodios"),
-        None => "episodios: ?".to_string(),
-    };
     let mut info = vec![
-        lista::texto_formato(e).to_string(),
-        episodios,
-        lista::texto_emision(e).to_string(),
+        textos::formato(e.media.formato.as_deref().unwrap_or("")).to_string(),
+        texto_episodios(e.media.episodios),
+        textos::emision(e.media.emision.as_deref().unwrap_or("")).to_string(),
     ];
     if let Some(n) = lista::episodios_disponibles(e).filter(|&n| n > 0) {
         info.push(format!("{n} sin ver"));
@@ -228,7 +356,10 @@ fn dibujar_detalle(f: &mut Frame, app: &App, area: Rect) {
     }
 
     let lineas = vec![
-        Line::from(Span::styled(t.preferido.clone(), Style::new().bold())),
+        Line::from(vec![
+            Span::styled(t.preferido.clone(), Style::new().bold()),
+            Span::styled("   Intro: ver ficha", Style::new().dark_gray()),
+        ]),
         Line::from(Span::styled(
             alternativos.join(" · "),
             Style::new().dark_gray(),
@@ -242,6 +373,356 @@ fn dibujar_detalle(f: &mut Frame, app: &App, area: Rect) {
         area,
     );
 }
+
+fn texto_episodios(n: Option<u32>) -> String {
+    match n {
+        Some(1) => "1 episodio".into(),
+        Some(n) => format!("{n} episodios"),
+        None => "episodios: ?".into(),
+    }
+}
+
+// ---------- ficha ----------
+
+fn dibujar_ficha(f: &mut Frame, app: &mut App, area: Rect) {
+    let Some(vista) = &app.ficha else { return };
+    let id = vista.media_id;
+    let ficha = match app.fichas.get(&id) {
+        Some(Carga::Lista(ficha)) => ficha.clone(),
+        otro => {
+            let texto = match otro {
+                Some(Carga::Error(e)) => format!("No se pudo cargar la ficha: {e}"),
+                _ => "Cargando ficha…".to_string(),
+            };
+            f.render_widget(bloque(" Ficha "), area);
+            let area = centrado(area, texto.chars().count() as u16, 1);
+            f.render_widget(Paragraph::new(texto).dark_gray(), area);
+            return;
+        }
+    };
+
+    let titulo = format!(" {} ", ficha.titulo.preferido);
+    let exterior = bloque(&titulo)
+        .title_bottom(
+            Line::from(" Esc: volver · ↑/↓: desplazar · ←/→ + Intro: relacionados · a: AniList ")
+                .right_aligned(),
+        )
+        .padding(Padding::new(2, 2, 1, 0));
+    let interior = exterior.inner(area);
+    f.render_widget(exterior, area);
+
+    let ancho_portada = (interior.width / 4).clamp(16, 36);
+    let [izq, _, der] = Layout::horizontal([
+        Constraint::Length(ancho_portada),
+        Constraint::Length(3),
+        Constraint::Fill(1),
+    ])
+    .areas(interior);
+
+    // Columna izquierda: portada + datos.
+    let alto_portada = dibujar_portada(f, app, id, izq);
+    let datos = Rect {
+        y: izq.y + alto_portada + 1,
+        height: izq.height.saturating_sub(alto_portada + 1),
+        ..izq
+    };
+    f.render_widget(
+        Paragraph::new(lineas_datos(&ficha)).wrap(Wrap { trim: true }),
+        datos,
+    );
+
+    // Columna derecha: texto desplazable.
+    let lineas = lineas_ficha(app, &ficha);
+    let parrafo = Paragraph::new(lineas).wrap(Wrap { trim: false });
+    let total = parrafo.line_count(der.width) as u16;
+    let maximo = total.saturating_sub(der.height);
+    let scroll = app
+        .ficha
+        .as_ref()
+        .map(|v| v.scroll.min(maximo))
+        .unwrap_or(0);
+    f.render_widget(parrafo.scroll((scroll, 0)), der);
+    if let Some(v) = app.ficha.as_mut() {
+        v.scroll = scroll;
+    }
+}
+
+/// Dibuja la portada arriba del área y devuelve cuántas filas ocupa.
+fn dibujar_portada(f: &mut Frame, app: &mut App, id: u64, area: Rect) -> u16 {
+    let fuente = app.picker.font_size();
+    let Some(Carga::Lista(portada)) = app.portadas.get_mut(&id) else {
+        let texto = match app.portadas.get(&id) {
+            Some(Carga::Cargando) => "cargando portada…",
+            _ => "sin portada",
+        };
+        let alto = (area.width * 3 / 4).min(area.height);
+        let hueco = Rect {
+            height: alto,
+            ..area
+        };
+        f.render_widget(
+            Paragraph::new(texto)
+                .dark_gray()
+                .alignment(Alignment::Center)
+                .block(Block::bordered().border_style(Style::new().dark_gray())),
+            hueco,
+        );
+        return alto;
+    };
+
+    // Alto necesario para que la portada ocupe todo el ancho, sin pasarse del área.
+    let (w, h) = (
+        portada.imagen.width().max(1),
+        portada.imagen.height().max(1),
+    );
+    let filas = (u32::from(area.width) * u32::from(fuente.width) * h)
+        / (w * u32::from(fuente.height.max(1)));
+    let tamaño = Size::new(area.width, (filas as u16).clamp(1, area.height.max(1)));
+
+    let reutilizable = matches!(&portada.protocolo, Some((s, _)) if *s == tamaño);
+    if !reutilizable {
+        let nuevo = app.picker.new_protocol(
+            portada.imagen.clone(),
+            tamaño,
+            Resize::Fit(Some(FilterType::Triangle)),
+        );
+        portada.protocolo = nuevo.ok().map(|p| (tamaño, p));
+    }
+    let Some((_, protocolo)) = &portada.protocolo else {
+        return 0;
+    };
+    let real = protocolo.size();
+    let destino = Rect {
+        x: area.x + (area.width.saturating_sub(real.width)) / 2,
+        y: area.y,
+        width: real.width.min(area.width),
+        height: real.height.min(area.height),
+    };
+    f.render_widget(Image::new(protocolo), destino);
+    destino.height
+}
+
+fn dato(clave: &str, valor: String) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(format!("{clave}: "), Style::new().fg(ACENTO)),
+        Span::raw(valor),
+    ])
+}
+
+fn lineas_datos(ficha: &Ficha) -> Vec<Line<'static>> {
+    let mut v = vec![];
+    v.push(dato(
+        "Formato",
+        textos::formato(ficha.format.as_deref().unwrap_or("")).into(),
+    ));
+    let episodios = match ficha.episodes {
+        Some(n) => n.to_string(),
+        None => "?".into(),
+    };
+    v.push(dato("Episodios", episodios));
+    if let Some(d) = ficha.duration {
+        v.push(dato("Duración", format!("{d} min")));
+    }
+    v.push(dato(
+        "Estado",
+        textos::emision(ficha.status.as_deref().unwrap_or("")).into(),
+    ));
+    if let (Some(t), Some(a)) = (&ficha.season, ficha.season_year) {
+        v.push(dato("Temporada", format!("{} {a}", textos::temporada(t))));
+    }
+    if let Some(i) = textos::fecha(&ficha.inicio) {
+        v.push(dato("Inicio", i));
+    }
+    if let Some(fi) = textos::fecha(&ficha.fin) {
+        v.push(dato("Fin", fi));
+    }
+    if let Some(s) = &ficha.source {
+        v.push(dato("Fuente", textos::fuente(s).into()));
+    }
+    if !ficha.studios.nodes.is_empty() {
+        let estudios: Vec<&str> = ficha
+            .studios
+            .nodes
+            .iter()
+            .map(|n| n.name.as_str())
+            .collect();
+        v.push(dato("Estudio", estudios.join(", ")));
+    }
+    if let Some(n) = ficha.nota_media {
+        v.push(dato("Nota media", format!("{:.1}", f64::from(n) / 10.0)));
+    }
+    if let Some(p) = ficha.popularity {
+        v.push(dato("Popularidad", p.to_string()));
+    }
+    if let Some(p) = &ficha.proximo {
+        v.push(dato("Próximo", format!("ep {}", p.episodio)));
+    }
+    v
+}
+
+fn encabezado(texto: &str) -> Line<'_> {
+    Line::from(Span::styled(texto, Style::new().fg(ACENTO).bold()))
+}
+
+fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> {
+    let mut v: Vec<Line> = vec![];
+    let t = &ficha.titulo;
+    v.push(Line::from(Span::styled(
+        t.preferido.as_str(),
+        Style::new().bold(),
+    )));
+    for alt in [&t.english, &t.native].into_iter().flatten() {
+        if *alt != t.preferido {
+            v.push(Line::from(Span::styled(
+                alt.as_str(),
+                Style::new().dark_gray(),
+            )));
+        }
+    }
+    v.push(Line::default());
+
+    // Mi lista
+    let mi_lista = match app.entrada(ficha.id) {
+        Some(e) => {
+            let mut spans = vec![
+                Span::styled("En tu lista: ", Style::new().fg(ACENTO)),
+                Span::styled(e.estado.nombre(), Style::new().bold()),
+                Span::raw(format!(" · {}", lista::texto_progreso(e))),
+            ];
+            if e.puntuacion > 0.0 {
+                spans.push(Span::raw(format!(" · nota {}", lista::texto_puntuacion(e))));
+            }
+            spans.push(Span::styled(
+                "   (+/- episodio · e estado · s nota)",
+                Style::new().dark_gray(),
+            ));
+            Line::from(spans)
+        }
+        None => Line::from(Span::styled(
+            "No está en tu lista",
+            Style::new().dark_gray(),
+        )),
+    };
+    v.push(mi_lista);
+
+    if !ficha.genres.is_empty() {
+        let mut spans = vec![];
+        for (i, g) in ficha.genres.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::raw(" "));
+            }
+            spans.push(Span::styled(
+                format!(" {} ", textos::genero(g)),
+                Style::new().fg(Color::Black).bg(Color::Gray),
+            ));
+        }
+        v.push(Line::default());
+        v.push(Line::from(spans));
+    }
+
+    v.push(Line::default());
+    v.push(encabezado("Sinopsis"));
+    match ficha.description.as_deref() {
+        Some(d) if !d.trim().is_empty() => {
+            for linea in textos::limpiar_descripcion(d).lines() {
+                v.push(Line::from(linea.to_string()));
+            }
+        }
+        _ => v.push(Line::from(Span::styled(
+            "Sin sinopsis.",
+            Style::new().dark_gray(),
+        ))),
+    }
+
+    let mut alternativos: Vec<&str> = t
+        .romaji
+        .iter()
+        .map(String::as_str)
+        .filter(|r| *r != t.preferido)
+        .collect();
+    alternativos.extend(ficha.synonyms.iter().map(String::as_str));
+    if !alternativos.is_empty() {
+        v.push(Line::default());
+        v.push(encabezado("Títulos alternativos"));
+        for a in alternativos {
+            v.push(Line::from(format!("• {a}")));
+        }
+    }
+
+    let etiquetas: Vec<String> = ficha
+        .tags
+        .iter()
+        .filter(|t| !t.spoiler)
+        .take(12)
+        .map(|t| match t.rank {
+            Some(r) => format!("{} {r}%", t.name),
+            None => t.name.clone(),
+        })
+        .collect();
+    if !etiquetas.is_empty() {
+        v.push(Line::default());
+        v.push(encabezado("Etiquetas"));
+        v.push(Line::from(Span::styled(
+            etiquetas.join(" · "),
+            Style::new().dark_gray(),
+        )));
+    }
+
+    let relaciones = app.relaciones_ficha();
+    if !relaciones.is_empty() {
+        let sel = app.ficha.as_ref().map(|f| f.relacion).unwrap_or(0);
+        v.push(Line::default());
+        v.push(encabezado("Relacionados"));
+        for (i, r) in relaciones.iter().enumerate() {
+            let elegida = i == sel;
+            let estilo = if elegida {
+                Style::new().fg(ACENTO).bold()
+            } else {
+                Style::new()
+            };
+            let formato = textos::formato(r.node.format.as_deref().unwrap_or(""));
+            let mut spans = vec![
+                Span::styled(if elegida { "› " } else { "  " }, Style::new().fg(ACENTO)),
+                Span::styled(
+                    format!("{}: ", textos::relacion(&r.tipo)),
+                    Style::new().dark_gray(),
+                ),
+                Span::styled(r.node.title.preferido.clone(), estilo),
+                Span::styled(format!(" ({formato})"), Style::new().dark_gray()),
+            ];
+            if let Some(e) = app.entrada(r.node.id) {
+                spans.push(Span::styled(
+                    format!("  [{}]", e.estado.nombre()),
+                    Style::new().fg(Color::Green),
+                ));
+            }
+            v.push(Line::from(spans));
+        }
+    }
+    v
+}
+
+// ---------- torrents ----------
+
+fn dibujar_torrents(f: &mut Frame, area: Rect) {
+    f.render_widget(bloque(" Torrents "), area);
+    let lineas = vec![
+        Line::from(Span::styled("Próximamente", Style::new().bold())),
+        Line::default(),
+        Line::from(Span::styled(
+            "Búsqueda en nyaa.si con comprobación de subtítulos en castellano",
+            Style::new().dark_gray(),
+        )),
+        Line::from(Span::styled(
+            "y descargas en el servidor (fase 3).",
+            Style::new().dark_gray(),
+        )),
+    ];
+    let area = centrado(area, 66, 4);
+    f.render_widget(Paragraph::new(lineas).alignment(Alignment::Center), area);
+}
+
+// ---------- barra inferior ----------
 
 fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
     let [izq, der] = Layout::horizontal([Constraint::Min(0), Constraint::Length(28)]).areas(area);
@@ -264,10 +745,14 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
             Style::new().fg(color),
         ))
     } else {
-        Line::from(Span::styled(
-            " +/- episodio · e estado · s nota · / filtrar · r recargar · ? ayuda · q salir",
-            Style::new().dark_gray(),
-        ))
+        let ayuda = match (app.seccion, app.ficha.is_some()) {
+            (Seccion::Lista, false) => {
+                " Tab sección · ←/→ lista · Intro ficha · +/- episodio · e estado · s nota · ? ayuda"
+            }
+            (Seccion::Lista, true) => " Esc volver · +/- episodio · e estado · s nota · ? ayuda",
+            (Seccion::Torrents, _) => " Tab sección · ? ayuda · q salir",
+        };
+        Line::from(Span::styled(ayuda, Style::new().dark_gray()))
     };
     f.render_widget(Paragraph::new(izquierda), izq);
 
@@ -277,7 +762,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
         Span::styled("⟳ sincronizando ", Style::new().fg(ACENTO))
     } else if app.num_pendientes() > 0 {
         Span::styled(
-            format!("● {} sin guardar ", app.num_pendientes()),
+            format!("* {} sin guardar ", app.num_pendientes()),
             Style::new().fg(Color::Yellow),
         )
     } else {
@@ -291,20 +776,21 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
 
 fn dibujar_ayuda(f: &mut Frame) {
     let teclas = [
-        ("←/→  h/l  Tab", "cambiar de lista"),
-        ("1-6", "ir a una lista"),
+        ("Tab  F1/F2", "cambiar de sección"),
+        ("←/→  h/l  1-5", "cambiar de lista"),
         ("↑/↓  j/k", "moverse"),
         ("g / G", "inicio / final"),
+        ("Intro  i", "ver ficha del anime"),
         ("+  /  -", "episodio siguiente / anterior"),
         ("e", "cambiar estado"),
         ("s", "puntuar (0-10)"),
         ("/", "filtrar por título"),
-        ("o", "cambiar orden"),
+        ("o", "elegir orden"),
         ("a", "abrir en AniList"),
         ("r", "recargar desde AniList"),
-        ("q  Esc", "salir"),
+        ("q  Esc", "volver / salir"),
     ];
-    let lineas: Vec<Line> = teclas
+    let mut lineas: Vec<Line> = teclas
         .iter()
         .map(|(k, d)| {
             Line::from(vec![
@@ -313,7 +799,42 @@ fn dibujar_ayuda(f: &mut Frame) {
             ])
         })
         .collect();
-    let area = centrado(f.area(), 52, teclas.len() as u16 + 2);
+    lineas.push(Line::default());
+    lineas.push(Line::from(vec![
+        Span::raw(" Títulos: "),
+        Span::styled("verde", Style::new().fg(COLOR_DESCARGADO)),
+        Span::raw(" siguiente episodio descargado"),
+    ]));
+    lineas.push(Line::from(vec![
+        Span::raw("          "),
+        Span::styled("amarillo", Style::new().fg(COLOR_DISPONIBLE)),
+        Span::raw(" episodios emitidos sin ver"),
+    ]));
+    lineas.push(Line::from(vec![
+        Span::raw("          "),
+        Span::styled("magenta", Style::new().fg(COLOR_REVIENDO)),
+        Span::raw(" reviendo"),
+    ]));
+    lineas.push(Line::default());
+    lineas.push(Line::from(vec![
+        Span::raw(" Emisión: "),
+        indicador(Emision::Emitiendo),
+        Span::raw("en emisión  "),
+        indicador(Emision::Finalizado),
+        Span::raw("finalizado"),
+    ]));
+    lineas.push(Line::from(vec![
+        Span::raw("          "),
+        indicador(Emision::PorEstrenar),
+        Span::raw("por estrenar  "),
+        indicador(Emision::Cancelado),
+        Span::raw("cancelado"),
+    ]));
+    lineas.push(Line::from(Span::styled(
+        " * cambio pendiente de enviar a AniList",
+        Style::new().fg(Color::Yellow),
+    )));
+    let area = centrado(f.area(), 58, lineas.len() as u16 + 2);
     f.render_widget(Clear, area);
     f.render_widget(
         Paragraph::new(lineas).block(
@@ -326,10 +847,13 @@ fn dibujar_ayuda(f: &mut Frame) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::app::Portada;
     use super::*;
     use crate::config::Sesion;
-    use aw_comun::anilist::{Entrada, Media, ProximoEpisodio, Titulo};
+    use aw_comun::anilist::{Media, ProximoEpisodio, Titulo};
+    use crossterm::event::{Event, KeyCode};
     use ratatui::{Terminal, backend::TestBackend};
+    use ratatui_image::picker::Picker;
 
     fn entrada(id: u64, titulo: &str, estado: Estado, progreso: u32) -> Entrada {
         Entrada {
@@ -359,34 +883,114 @@ mod tests {
         }
     }
 
-    #[test]
-    fn dibuja_sin_paniquear() {
+    fn app() -> App {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let sesion = Sesion {
             token: "x".into(),
             usuario_id: 1,
             usuario: "prueba".into(),
         };
-        let mut app = App::new(sesion, tx);
+        let mut app = App::new(sesion, tx, Picker::halfblocks());
         app.entradas = vec![
             entrada(1, "Sousou no Frieren", Estado::Current, 5),
             entrada(2, "Dandadan", Estado::Current, 7),
             entrada(3, "Kusuriya no Hitorigoto", Estado::Planning, 0),
+            entrada(4, "Cowboy Bebop", Estado::Repeating, 3),
         ];
         app.tabla.select(Some(0));
+        app
+    }
+
+    fn texto(t: &Terminal<TestBackend>) -> String {
+        t.backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect()
+    }
+
+    #[test]
+    fn dibuja_lista_sin_paniquear() {
+        let mut app = app();
         for (ancho, alto) in [(120, 30), (60, 15), (20, 6)] {
             let mut t = Terminal::new(TestBackend::new(ancho, alto)).unwrap();
             t.draw(|f| dibujar(f, &mut app)).unwrap();
             if ancho == 120 {
-                let texto: String = t
-                    .backend()
-                    .buffer()
-                    .content
-                    .iter()
-                    .map(|c| c.symbol())
-                    .collect();
-                assert!(texto.contains("Viendo 2"));
-                assert!(texto.contains("Sousou no Frieren"));
+                let s = texto(&t);
+                // «Viendo» incluye lo que se está reviendo.
+                assert!(s.contains("Viendo 3"));
+                assert!(s.contains("Cowboy Bebop"));
+                println!("{}", t.backend());
+            }
+        }
+    }
+
+    #[test]
+    fn fila_seleccionada_legible() {
+        let mut app = app();
+        let mut t = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        t.draw(|f| dibujar(f, &mut app)).unwrap();
+        let buf = t.backend().buffer();
+        let fila: Vec<_> = (0..120u16)
+            .map(|x| &buf[(x, 5)])
+            .filter(|c| c.bg == FONDO_SELECCION)
+            .collect();
+        assert!(!fila.is_empty(), "la fila 5 debería ser la seleccionada");
+        let texto: String = fila.iter().map(|c| c.symbol()).collect();
+        assert!(texto.contains("Ep 8"), "falta el próximo episodio: {texto}");
+        assert!(
+            texto.contains('●'),
+            "falta el indicador de emisión: {texto}"
+        );
+        for c in fila.iter().filter(|c| c.symbol().trim() != "") {
+            assert_ne!(
+                c.fg,
+                Color::DarkGray,
+                "«{}» ilegible sobre la selección",
+                c.symbol()
+            );
+        }
+    }
+
+    #[test]
+    fn dibuja_menu_de_orden() {
+        let mut app = app();
+        app.evento(Event::Key(KeyCode::Char('o').into()));
+        let mut t = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        t.draw(|f| dibujar(f, &mut app)).unwrap();
+        let s = texto(&t);
+        assert!(s.contains("Ordenar por"));
+        assert!(s.contains("Emisión"));
+        println!("{}", t.backend());
+    }
+
+    #[tokio::test]
+    async fn dibuja_ficha_sin_paniquear() {
+        let mut app = app();
+        let ficha: Ficha =
+            serde_json::from_str(include_str!("../../tests/ficha_frieren.json")).unwrap();
+        let id = ficha.id;
+        app.fichas.insert(id, Carga::Lista(ficha));
+        let imagen = image::DynamicImage::new_rgb8(460, 650);
+        app.portadas.insert(
+            id,
+            Carga::Lista(Portada {
+                imagen,
+                protocolo: None,
+            }),
+        );
+        // La primera fila (por título) es Cowboy Bebop: hacer que sea Frieren.
+        app.entradas[3].media.id = id;
+        app.evento(Event::Key(KeyCode::Enter.into()));
+        assert!(app.ficha.is_some());
+        for (ancho, alto) in [(120, 35), (50, 12), (10, 4)] {
+            let mut t = Terminal::new(TestBackend::new(ancho, alto)).unwrap();
+            t.draw(|f| dibujar(f, &mut app)).unwrap();
+            if ancho == 120 {
+                let s = texto(&t);
+                assert!(s.contains("Sinopsis"));
+                assert!(s.contains("En tu lista"));
                 println!("{}", t.backend());
             }
         }

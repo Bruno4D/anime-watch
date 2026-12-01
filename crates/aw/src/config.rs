@@ -127,6 +127,21 @@ pub fn guardar_pendientes(pendientes: &HashMap<u64, Cambios>) -> Result<()> {
     escribir(&ruta, &serde_json::to_vec(pendientes)?, false)
 }
 
+fn ruta_portada(media_id: u64) -> Result<PathBuf> {
+    Ok(dirs()?
+        .cache_dir()
+        .join("portadas")
+        .join(format!("{media_id}.img")))
+}
+
+pub fn cargar_portada(media_id: u64) -> Option<Vec<u8>> {
+    fs::read(ruta_portada(media_id).ok()?).ok()
+}
+
+pub fn guardar_portada(media_id: u64, datos: &[u8]) -> Result<()> {
+    escribir(&ruta_portada(media_id)?, datos, false)
+}
+
 /// Escritura atómica (archivo temporal + rename). `privado` = permisos 0600.
 fn escribir(ruta: &PathBuf, datos: &[u8], privado: bool) -> Result<()> {
     if let Some(dir) = ruta.parent() {

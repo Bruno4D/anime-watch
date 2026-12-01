@@ -124,6 +124,111 @@ pub struct Entrada {
     pub media: Media,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Fecha {
+    pub year: Option<i32>,
+    pub month: Option<u32>,
+    pub day: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Portada {
+    #[serde(rename = "extraLarge")]
+    pub muy_grande: Option<String>,
+    #[serde(rename = "large")]
+    pub grande: Option<String>,
+    /// Color dominante en hexadecimal (`#e4a15d`).
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Etiqueta {
+    pub name: String,
+    pub rank: Option<u32>,
+    #[serde(rename = "isMediaSpoiler")]
+    pub spoiler: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Relacion {
+    /// PREQUEL, SEQUEL, SIDE_STORY, …
+    #[serde(rename = "relationType")]
+    pub tipo: String,
+    pub node: NodoRelacion,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NodoRelacion {
+    pub id: u64,
+    /// ANIME o MANGA
+    #[serde(rename = "type")]
+    pub tipo: String,
+    pub format: Option<String>,
+    pub status: Option<String>,
+    pub title: TituloCorto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TituloCorto {
+    #[serde(rename = "userPreferred")]
+    pub preferido: String,
+}
+
+/// Información completa de un anime para la ficha.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Ficha {
+    pub id: u64,
+    #[serde(rename = "title")]
+    pub titulo: Titulo,
+    #[serde(default)]
+    pub synonyms: Vec<String>,
+    /// Sinopsis (en inglés, con algo de HTML).
+    pub description: Option<String>,
+    pub format: Option<String>,
+    pub status: Option<String>,
+    pub episodes: Option<u32>,
+    /// Minutos por episodio.
+    pub duration: Option<u32>,
+    pub season: Option<String>,
+    #[serde(rename = "seasonYear")]
+    pub season_year: Option<i32>,
+    #[serde(rename = "startDate")]
+    pub inicio: Fecha,
+    #[serde(rename = "endDate")]
+    pub fin: Fecha,
+    pub source: Option<String>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<Etiqueta>,
+    #[serde(rename = "averageScore")]
+    pub nota_media: Option<u32>,
+    pub popularity: Option<u32>,
+    pub studios: Estudios,
+    #[serde(rename = "coverImage")]
+    pub portada: Portada,
+    #[serde(rename = "nextAiringEpisode")]
+    pub proximo: Option<ProximoEpisodio>,
+    pub relations: Relaciones,
+    #[serde(rename = "siteUrl")]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Estudios {
+    pub nodes: Vec<Nombre>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Nombre {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Relaciones {
+    pub edges: Vec<Relacion>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Usuario {
     pub id: u64,
@@ -243,6 +348,34 @@ impl Cliente {
             .flat_map(|l| l.entries)
             .filter(|e| vistas.insert(e.id))
             .collect())
+    }
+
+    /// Ficha completa de un anime.
+    pub async fn ficha(&self, media_id: u64) -> Resultado<Ficha> {
+        #[derive(Deserialize)]
+        struct R {
+            #[serde(rename = "Media")]
+            media: Ficha,
+        }
+        const QUERY: &str = r#"query($id: Int) { Media(id: $id, type: ANIME) {
+            id synonyms description(asHtml: false) format status episodes duration
+            season seasonYear source genres averageScore popularity siteUrl
+            title { userPreferred romaji english native }
+            startDate { year month day } endDate { year month day }
+            tags { name rank isMediaSpoiler }
+            studios(isMain: true) { nodes { name } }
+            coverImage { extraLarge large color }
+            nextAiringEpisode { episode airingAt }
+            relations { edges { relationType(version: 2) node { id type format status title { userPreferred } } } }
+        } }"#;
+        let r: R = self.consulta(QUERY, json!({ "id": media_id })).await?;
+        Ok(r.media)
+    }
+
+    /// Descarga un archivo (p. ej. una portada).
+    pub async fn descargar(&self, url: &str) -> Resultado<Vec<u8>> {
+        let resp = self.http.get(url).send().await?.error_for_status()?;
+        Ok(resp.bytes().await?.to_vec())
     }
 
     /// Guarda cambios en la entrada del anime `media_id` y devuelve la entrada actualizada.

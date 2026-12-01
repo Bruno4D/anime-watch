@@ -1,5 +1,6 @@
 mod config;
 mod lista;
+mod textos;
 mod tui;
 
 use std::io::{self, BufRead, Write};
