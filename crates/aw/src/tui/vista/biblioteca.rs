@@ -141,7 +141,10 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
         Span::styled("·", Style::new().dark_gray()),
         Span::styled(" ignorado ", Style::new().dark_gray()),
     ]);
-    let titulo_tabla = format!(" {} ", app.vista_biblioteca.nombre());
+    let mut titulo_tabla = format!(" {} ", app.vista_biblioteca.nombre());
+    if !app.filtro_biblioteca.is_empty() {
+        titulo_tabla.push_str(&format!("· filtro «{}» ", app.filtro_biblioteca));
+    }
     let tabla_w = Table::new(
         filas,
         [
@@ -166,6 +169,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
         let texto = match (&app.estado_servidor, app.vista_biblioteca) {
             (EstadoServidor::SinConexion(e), _) => format!("Sin conexión con el servidor: {e}"),
             (EstadoServidor::Conectando, _) => "Conectando con el servidor…".into(),
+            _ if !app.filtro_biblioteca.is_empty() => "Nada coincide con el filtro.".into(),
             (_, VistaBiblioteca::SinIdentificar) => "Todo está identificado. ✓".into(),
             _ => "La biblioteca está vacía.".into(),
         };

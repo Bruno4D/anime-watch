@@ -83,6 +83,8 @@ impl App {
 
     /// Índices (en `archivos`) de la vista actual de la biblioteca.
     pub fn archivos_visibles(&self) -> Vec<usize> {
+        let filtro = self.filtro_biblioteca.trim().to_lowercase();
+        let filtro_norm = aw_comun::nombre::normalizar(&filtro);
         self.archivos
             .iter()
             .enumerate()
@@ -90,8 +92,30 @@ impl App {
                 VistaBiblioteca::SinIdentificar => a.sin_identificar(),
                 VistaBiblioteca::Todos => true,
             })
+            .filter(|(_, a)| filtro.is_empty() || self.archivo_coincide(a, &filtro, &filtro_norm))
             .map(|(i, _)| i)
             .collect()
+    }
+
+    /// ¿Coincide el archivo con el filtro? Busca en la ruta, el título detectado, el anime
+    /// vinculado y sus otros títulos (si está en tu lista). Tolera la puntuación
+    /// («re zero» encuentra «ReːZero»).
+    fn archivo_coincide(&self, a: &Archivo, filtro: &str, filtro_norm: &str) -> bool {
+        let textos = [
+            Some(a.ruta.as_str()),
+            Some(a.analisis.titulo.as_str()),
+            a.titulo_anime.as_deref(),
+        ];
+        let directo = textos.into_iter().flatten().any(|t| {
+            let t = t.to_lowercase();
+            t.contains(filtro)
+                || (!filtro_norm.is_empty()
+                    && aw_comun::nombre::normalizar(&t).contains(filtro_norm))
+        });
+        directo
+            || a.media_id
+                .and_then(|id| self.entrada(id))
+                .is_some_and(|e| lista::coincide(e, filtro))
     }
 
     pub fn cuenta_biblioteca(&self, v: VistaBiblioteca) -> usize {
@@ -110,7 +134,7 @@ impl App {
         self.archivos.get(i)
     }
 
-    fn ajustar_seleccion_biblioteca(&mut self) {
+    pub(super) fn ajustar_seleccion_biblioteca(&mut self) {
         let n = self.archivos_visibles().len();
         match (n, self.tabla_biblioteca.selected()) {
             (0, _) => self.tabla_biblioteca.select(None),
@@ -402,7 +426,12 @@ impl App {
             }
         };
         match t.code {
+            KeyCode::Esc if !self.filtro_biblioteca.is_empty() => {
+                self.filtro_biblioteca.clear();
+                self.ajustar_seleccion_biblioteca();
+            }
             KeyCode::Char('q') | KeyCode::Esc => self.salir(),
+            KeyCode::Char('/') => self.modo = Modo::Filtro,
             KeyCode::Right | KeyCode::Left | KeyCode::Char('l') | KeyCode::Char('h') => {
                 self.vista_biblioteca = match self.vista_biblioteca {
                     VistaBiblioteca::SinIdentificar => VistaBiblioteca::Todos,

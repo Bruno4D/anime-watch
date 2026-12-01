@@ -787,7 +787,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
     let izquierda = if let Modo::Filtro = app.modo {
         Line::from(vec![
             Span::styled(" / ", Style::new().fg(ACENTO).bold()),
-            Span::raw(app.filtro.clone()),
+            Span::raw(app.filtro_actual().to_string()),
             Span::styled("▏", Style::new().fg(ACENTO)),
             Span::styled("   Intro: aceptar · Esc: borrar", Style::new().dark_gray()),
         ])
@@ -808,7 +808,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
             }
             (Seccion::Lista, true) => " Esc volver · +/- episodio · e estado · s nota · ? ayuda",
             (Seccion::Biblioteca, _) => {
-                " Tab sección · ←/→ vista · Intro vincular · p reproducir · r recargar · ? ayuda"
+                " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · r recargar · ? ayuda"
             }
             (Seccion::Torrents, _) => " Tab sección · ? ayuda · q salir",
         };

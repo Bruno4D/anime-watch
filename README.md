@@ -124,7 +124,8 @@ Los archivos del servidor, con dos vistas: **Sin identificar** y **Todos** (`←
    desde la temporada anterior (p. ej. `S2 - 25`), escribe el episodio real (1) y se aplicará
    el desfase a todos.
 
-`p` reproduce el archivo seleccionado; `r` recarga.
+`/` filtra por nombre (ruta, carpeta, título detectado o anime vinculado; ignora la
+puntuación, así que «re zero» encuentra «ReːZero»). `p` reproduce el archivo seleccionado; `r` recarga.
 
 ## Archivos
 

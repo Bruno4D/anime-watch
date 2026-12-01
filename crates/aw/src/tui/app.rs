@@ -206,6 +206,7 @@ pub struct App {
     pub grupo: Grupo,
     pub tabla: TableState,
     pub filtro: String,
+    pub filtro_biblioteca: String,
     pub orden: Orden,
     pub modo: Modo,
 
@@ -270,6 +271,7 @@ impl App {
             grupo: Grupo::Viendo,
             tabla: TableState::default(),
             filtro: String::new(),
+            filtro_biblioteca: String::new(),
             orden: Orden::Titulo,
             modo: Modo::Normal,
             ficha: None,
@@ -979,22 +981,46 @@ impl App {
         }
     }
 
+    /// Texto del filtro de la sección actual (la lista y la biblioteca tienen el suyo).
+    pub fn filtro_actual(&self) -> &str {
+        match self.seccion {
+            Seccion::Biblioteca => &self.filtro_biblioteca,
+            _ => &self.filtro,
+        }
+    }
+
+    fn filtro_actual_mut(&mut self) -> &mut String {
+        match self.seccion {
+            Seccion::Biblioteca => &mut self.filtro_biblioteca,
+            _ => &mut self.filtro,
+        }
+    }
+
     fn tecla_filtro(&mut self, t: KeyEvent) {
         match t.code {
             KeyCode::Enter => {}
-            KeyCode::Esc => self.filtro.clear(),
+            KeyCode::Esc => self.filtro_actual_mut().clear(),
             KeyCode::Backspace => {
-                self.filtro.pop();
+                self.filtro_actual_mut().pop();
                 self.modo = Modo::Filtro;
             }
             KeyCode::Char(c) => {
-                self.filtro.push(c);
+                self.filtro_actual_mut().push(c);
                 self.modo = Modo::Filtro;
             }
             _ => self.modo = Modo::Filtro,
         }
-        self.tabla.select(None);
-        self.ajustar_seleccion();
+        match self.seccion {
+            Seccion::Biblioteca => {
+                self.tabla_biblioteca.select(None);
+                *self.tabla_biblioteca.offset_mut() = 0;
+                self.ajustar_seleccion_biblioteca();
+            }
+            _ => {
+                self.tabla.select(None);
+                self.ajustar_seleccion();
+            }
+        }
     }
 
     fn tecla_estado(&mut self, t: KeyEvent, mut lista: ListState) {
@@ -1152,5 +1178,58 @@ mod tests {
         pulsar(&mut app, KeyCode::Down);
         pulsar(&mut app, KeyCode::Esc);
         assert!(app.orden == Orden::Proximo);
+    }
+
+    #[test]
+    fn filtro_de_la_biblioteca() {
+        let mut app = app();
+        let archivo = |ruta: &str, media_id: Option<u64>| {
+            let analisis = aw_comun::nombre::analizar(ruta.rsplit('/').next().unwrap());
+            Archivo {
+                ruta: ruta.into(),
+                tamaño: 1,
+                modificado: 0,
+                episodio: analisis.episodio,
+                analisis,
+                media_id,
+                titulo_anime: media_id.map(|_| "Beta (anime)".into()),
+                origen: None,
+                ignorado: false,
+            }
+        };
+        app.archivos = vec![
+            archivo(
+                "Re/[A] ReːZero kara Hajimeru Isekai Seikatsu - 01.mkv",
+                None,
+            ),
+            archivo("Otra/[A] Algo Distinto - 01.mkv", None),
+            archivo("[B] Nombre Raro - 03.mkv", Some(2)),
+        ];
+        app.seccion = Seccion::Biblioteca;
+        app.vista_biblioteca = VistaBiblioteca::Todos;
+        assert_eq!(app.archivos_visibles().len(), 3);
+
+        // «/» y escribir: filtra solo la biblioteca, no la lista.
+        pulsar(&mut app, KeyCode::Char('/'));
+        for c in "re zero".chars() {
+            pulsar(&mut app, KeyCode::Char(c));
+        }
+        assert_eq!(app.filtro_biblioteca, "re zero");
+        assert!(app.filtro.is_empty());
+        // Tolera la puntuación: «re zero» encuentra «ReːZero».
+        assert_eq!(app.archivos_visibles(), [0]);
+        pulsar(&mut app, KeyCode::Enter);
+
+        // Por el título del anime vinculado (no aparece en el nombre del archivo).
+        app.filtro_biblioteca = "beta".into();
+        assert_eq!(app.archivos_visibles(), [2]);
+        // Por la carpeta.
+        app.filtro_biblioteca = "otra/".into();
+        assert_eq!(app.archivos_visibles(), [1]);
+
+        // Esc borra el filtro antes de salir.
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(app.filtro_biblioteca.is_empty());
+        assert!(!app.saliendo());
     }
 }
