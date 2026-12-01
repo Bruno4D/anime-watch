@@ -30,6 +30,50 @@ fn ruta_cache_lista() -> Result<PathBuf> {
 pub struct Config {
     #[serde(default)]
     pub anilist: ConfigAnilist,
+    /// Conexión con aw-servidor (opcional: sin ella solo funciona la lista).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub servidor: Option<ConfigServidor>,
+    #[serde(default)]
+    pub reproductor: ConfigReproductor,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfigServidor {
+    /// Por ejemplo `http://192.168.1.10:8081` (o la IP de WireGuard).
+    pub url: String,
+    /// El mismo token que en la configuración del servidor.
+    pub token: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfigReproductor {
+    /// Ejecutable de mpv.
+    #[serde(default = "por_defecto_mpv")]
+    pub mpv: String,
+    /// Argumentos extra para mpv (p. ej. `["--fullscreen"]`).
+    #[serde(default)]
+    pub argumentos: Vec<String>,
+    /// Fracción vista a partir de la cual el episodio cuenta como visto (0.85 = 85 %).
+    #[serde(default = "por_defecto_umbral")]
+    pub umbral_visto: f64,
+}
+
+impl Default for ConfigReproductor {
+    fn default() -> Self {
+        Self {
+            mpv: por_defecto_mpv(),
+            argumentos: Vec::new(),
+            umbral_visto: por_defecto_umbral(),
+        }
+    }
+}
+
+fn por_defecto_mpv() -> String {
+    "mpv".into()
+}
+
+fn por_defecto_umbral() -> f64 {
+    0.85
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -52,7 +96,8 @@ impl Config {
 
     pub fn guardar(&self) -> Result<()> {
         let ruta = ruta_config()?;
-        escribir(&ruta, toml::to_string_pretty(self)?.as_bytes(), false)
+        // Privado: puede contener el token del servidor.
+        escribir(&ruta, toml::to_string_pretty(self)?.as_bytes(), true)
     }
 }
 

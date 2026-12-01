@@ -1,0 +1,28 @@
+[Unit]
+Description=aw-servidor: biblioteca de anime para aw
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Usuario con permiso de lectura sobre la carpeta de anime (el script lo sustituye).
+User=@USUARIO@
+ExecStart=/usr/local/bin/aw-servidor --config /etc/aw-servidor/config.toml
+Restart=on-failure
+RestartSec=5
+
+# Base de datos en /var/lib/aw-servidor (systemd crea la carpeta con el dueño correcto).
+StateDirectory=aw-servidor
+
+# Endurecimiento: solo necesita leer la biblioteca y escribir su base de datos.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

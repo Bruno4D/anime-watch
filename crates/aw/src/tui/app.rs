@@ -1,9 +1,10 @@
 //! Estado de la interfaz y manejo de teclas.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use aw_comun::anilist::{self, Cambios, Cliente, Entrada, Estado, Ficha};
+use aw_comun::anilist::{self, Cambios, Cliente, Entrada, Estado, Ficha, ResultadoBusqueda};
+use aw_comun::api::{Archivo, Biblioteca};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use image::DynamicImage;
 use ratatui::layout::Size;
@@ -12,8 +13,15 @@ use ratatui_image::picker::Picker;
 use ratatui_image::protocol::Protocol;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::config::{self, Sesion};
+use crate::config::{self, Config, ConfigReproductor, Sesion};
 use crate::lista;
+use crate::reproductor;
+use crate::servidor::{self, Descargados, Servidor};
+
+mod biblioteca;
+mod reproduccion;
+
+pub use biblioteca::{PasoVinculo, Vinculo, VistaBiblioteca};
 
 /// Tiempo de espera antes de enviar un cambio, para agrupar pulsaciones seguidas de `+`.
 const ESPERA_ENVIO: Duration = Duration::from_millis(1200);
@@ -27,21 +35,40 @@ pub enum Mensaje {
     Guardado(u64, Cambios, Box<Result<Entrada, anilist::Error>>),
     Ficha(u64, Box<Result<Ficha, anilist::Error>>),
     Portada(u64, Result<DynamicImage, String>),
+    Biblioteca(Result<Biblioteca, String>),
+    Vinculado(Result<(), String>),
+    /// Resultados de búsqueda en AniList para el diálogo de vincular (con su número de petición).
+    Resultados(u64, Result<Vec<ResultadoBusqueda>, String>),
+    Reproductor {
+        media_id: u64,
+        episodio: u32,
+        evento: reproductor::Evento,
+    },
+}
+
+/// Estado de la conexión con aw-servidor.
+pub enum EstadoServidor {
+    NoConfigurado,
+    Conectando,
+    Conectado,
+    SinConexion(String),
 }
 
 /// Secciones de la barra de navegación superior.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Seccion {
     Lista,
+    Biblioteca,
     Torrents,
 }
 
 impl Seccion {
-    pub const TODAS: [Seccion; 2] = [Seccion::Lista, Seccion::Torrents];
+    pub const TODAS: [Seccion; 3] = [Seccion::Lista, Seccion::Biblioteca, Seccion::Torrents];
 
     pub fn nombre(self) -> &'static str {
         match self {
             Seccion::Lista => "Lista",
+            Seccion::Biblioteca => "Biblioteca",
             Seccion::Torrents => "Torrents",
         }
     }
@@ -94,6 +121,7 @@ pub enum Modo {
     Estado(ListState),
     Orden(ListState),
     Puntuacion(String),
+    Vincular(Box<Vinculo>),
     Ayuda,
 }
 
@@ -186,8 +214,22 @@ pub struct App {
     pub portadas: HashMap<u64, Carga<Portada>>,
     pub picker: Picker,
 
-    /// Episodios descargados en el servidor por anime. Se rellenará en la fase 2.
-    pub descargados: HashMap<u64, HashSet<u32>>,
+    // Servidor y biblioteca
+    servidor: Option<Servidor>,
+    pub estado_servidor: EstadoServidor,
+    pub archivos: Vec<Archivo>,
+    /// Episodios en el servidor por anime.
+    pub descargados: Descargados,
+    pub emparejando: usize,
+    pub vista_biblioteca: VistaBiblioteca,
+    pub tabla_biblioteca: TableState,
+    cargando_biblioteca: bool,
+    proxima_biblioteca: Instant,
+    busquedas: u64,
+
+    // Reproducción
+    config_reproductor: ConfigReproductor,
+    pub reproduciendo: Option<(u64, u32)>,
 
     pendientes: HashMap<u64, Pendiente>,
     pub enviando: usize,
@@ -199,7 +241,16 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(sesion: Sesion, tx: UnboundedSender<Mensaje>, picker: Picker) -> Self {
+    pub fn new(
+        sesion: Sesion,
+        config: Config,
+        tx: UnboundedSender<Mensaje>,
+        picker: Picker,
+    ) -> Self {
+        let servidor = config
+            .servidor
+            .as_ref()
+            .map(|s| Servidor::new(&s.url, &s.token));
         let cliente = Cliente::new(Some(sesion.token.clone()));
         let entradas = config::cargar_cache_lista().unwrap_or_default();
         // Cambios que quedaron sin enviar en la sesión anterior: se envían enseguida.
@@ -225,7 +276,22 @@ impl App {
             fichas: HashMap::new(),
             portadas: HashMap::new(),
             picker,
+            estado_servidor: if servidor.is_some() {
+                EstadoServidor::Conectando
+            } else {
+                EstadoServidor::NoConfigurado
+            },
+            servidor,
+            archivos: Vec::new(),
             descargados: HashMap::new(),
+            emparejando: 0,
+            vista_biblioteca: VistaBiblioteca::SinIdentificar,
+            tabla_biblioteca: TableState::default(),
+            cargando_biblioteca: false,
+            proxima_biblioteca: Instant::now(),
+            busquedas: 0,
+            config_reproductor: config.reproductor,
+            reproduciendo: None,
             pendientes,
             enviando: 0,
             cargando: false,
@@ -288,7 +354,13 @@ impl App {
     pub fn siguiente_descargado(&self, e: &Entrada) -> bool {
         self.descargados
             .get(&e.media.id)
-            .is_some_and(|eps| eps.contains(&(e.progreso + 1)))
+            .is_some_and(|eps| eps.contains_key(&(e.progreso + 1)))
+    }
+
+    /// Episodios en el servidor de un anime, como texto («1-5, 7»).
+    pub fn texto_descargados(&self, media_id: u64) -> Option<String> {
+        let eps = self.descargados.get(&media_id)?;
+        (!eps.is_empty()).then(|| servidor::rangos(eps.keys().copied()))
     }
 
     pub fn sin_guardar(&self, media_id: u64) -> bool {
@@ -413,6 +485,10 @@ impl App {
         if self.aviso.as_ref().is_some_and(|a| a.hasta <= ahora) {
             self.aviso = None;
         }
+        if ahora >= self.proxima_biblioteca {
+            self.refrescar_biblioteca();
+        }
+        self.tick_vincular(ahora);
     }
 
     pub fn recibir(&mut self, msg: Mensaje) {
@@ -462,6 +538,14 @@ impl App {
                 };
                 self.portadas.insert(id, carga);
             }
+            Mensaje::Biblioteca(r) => self.biblioteca_recibida(r),
+            Mensaje::Vinculado(r) => self.vinculado(r),
+            Mensaje::Resultados(n, r) => self.resultados_recibidos(n, r),
+            Mensaje::Reproductor {
+                media_id,
+                episodio,
+                evento,
+            } => self.evento_reproductor(media_id, episodio, evento),
         }
     }
 
@@ -753,6 +837,7 @@ impl App {
             Modo::Estado(estado) => self.tecla_estado(tecla, estado),
             Modo::Orden(lista) => self.tecla_orden(tecla, lista),
             Modo::Puntuacion(texto) => self.tecla_puntuacion(tecla, texto),
+            Modo::Vincular(v) => self.tecla_vincular(tecla, v),
         }
     }
 
@@ -770,13 +855,14 @@ impl App {
         match t.code {
             KeyCode::Tab => return self.cambiar_seccion(1),
             KeyCode::BackTab => return self.cambiar_seccion(-1),
-            KeyCode::F(n @ 1..=2) => return self.seccion = Seccion::TODAS[n as usize - 1],
+            KeyCode::F(n @ 1..=3) => return self.seccion = Seccion::TODAS[n as usize - 1],
             KeyCode::Char('?') => return self.modo = Modo::Ayuda,
             _ => {}
         }
         match self.seccion {
             Seccion::Lista if self.ficha.is_some() => self.tecla_ficha(t),
             Seccion::Lista => self.tecla_lista(t),
+            Seccion::Biblioteca => self.tecla_biblioteca(t),
             Seccion::Torrents => {
                 if matches!(t.code, KeyCode::Char('q') | KeyCode::Esc) {
                     self.salir();
@@ -817,7 +903,11 @@ impl App {
                         .spawn();
                 }
             }
-            KeyCode::Char('r') => self.refrescar(),
+            KeyCode::Char('r') => {
+                self.refrescar();
+                self.refrescar_biblioteca();
+            }
+            KeyCode::Char('p') => self.reproducir_siguiente(),
             _ => return false,
         }
         true
@@ -1012,7 +1102,7 @@ mod tests {
             usuario_id: 1,
             usuario: "prueba".into(),
         };
-        let mut app = App::new(sesion, tx, Picker::halfblocks());
+        let mut app = App::new(sesion, Config::default(), tx, Picker::halfblocks());
         app.entradas = vec![
             entrada(1, "Zeta", "FINISHED", None),
             entrada(2, "Beta", "RELEASING", Some(500)),

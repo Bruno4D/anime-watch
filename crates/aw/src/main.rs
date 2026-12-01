@@ -1,5 +1,7 @@
 mod config;
 mod lista;
+mod reproductor;
+mod servidor;
 mod textos;
 mod tui;
 
@@ -47,7 +49,7 @@ async fn main() -> Result<()> {
     match cli.orden {
         None => {
             let sesion = sesion_obligatoria()?;
-            tui::ejecutar(sesion).await
+            tui::ejecutar(sesion, Config::cargar()?).await
         }
         Some(Orden::Login) => login().await,
         Some(Orden::Logout) => {

@@ -12,7 +12,9 @@ use ratatui::{
 };
 use ratatui_image::{FilterType, Image, Resize};
 
-use super::app::{App, Carga, Grupo, Modo, Orden, Seccion};
+use super::app::{App, Carga, EstadoServidor, Grupo, Modo, Orden, Seccion};
+
+mod biblioteca;
 use crate::lista::{self, Emision};
 use crate::textos;
 
@@ -52,6 +54,7 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
     match app.seccion {
         Seccion::Lista if app.ficha.is_some() => dibujar_ficha(f, app, cuerpo),
         Seccion::Lista => dibujar_lista(f, app, cuerpo),
+        Seccion::Biblioteca => biblioteca::dibujar_biblioteca(f, app, cuerpo),
         Seccion::Torrents => dibujar_torrents(f, cuerpo),
     }
     dibujar_barra(f, app, barra);
@@ -100,6 +103,7 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
             f.render_widget(Clear, area);
             f.render_widget(p, area);
         }
+        Modo::Vincular(v) => biblioteca::dibujar_vincular(f, v),
         Modo::Ayuda => dibujar_ayuda(f),
         Modo::Normal | Modo::Filtro => {}
     }
@@ -136,7 +140,7 @@ fn centrado(area: Rect, ancho: u16, alto: u16) -> Rect {
 fn dibujar_nav(f: &mut Frame, app: &App, area: Rect) {
     let [fila, linea] =
         Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
-    let [izq, der] = Layout::horizontal([Constraint::Min(0), Constraint::Length(30)]).areas(fila);
+    let [izq, der] = Layout::horizontal([Constraint::Min(0), Constraint::Length(44)]).areas(fila);
 
     let mut spans = vec![Span::styled(
         " aw ",
@@ -154,10 +158,21 @@ fn dibujar_nav(f: &mut Frame, app: &App, area: Rect) {
     }
     f.render_widget(Paragraph::new(Line::from(spans)), izq);
 
-    let usuario = Paragraph::new(Span::styled(
-        format!("{} ", app.sesion.usuario),
-        Style::new().dark_gray(),
-    ))
+    let servidor = match &app.estado_servidor {
+        EstadoServidor::NoConfigurado => Span::styled("sin servidor", Style::new().dark_gray()),
+        EstadoServidor::Conectando => Span::styled("● servidor", Style::new().fg(Color::Yellow)),
+        EstadoServidor::Conectado => Span::styled("● servidor", Style::new().fg(Color::Green)),
+        EstadoServidor::SinConexion(_) => {
+            Span::styled("● servidor sin conexión", Style::new().fg(Color::Red))
+        }
+    };
+    let usuario = Paragraph::new(Line::from(vec![
+        servidor,
+        Span::styled(
+            format!("   {} ", app.sesion.usuario),
+            Style::new().dark_gray(),
+        ),
+    ]))
     .alignment(Alignment::Right);
     f.render_widget(usuario, der);
 
@@ -349,6 +364,9 @@ fn dibujar_detalle(f: &mut Frame, app: &App, area: Rect) {
     ];
     if let Some(n) = lista::episodios_disponibles(e).filter(|&n| n > 0) {
         info.push(format!("{n} sin ver"));
+    }
+    if let Some(d) = app.texto_descargados(e.media.id) {
+        info.push(format!("en el servidor: {d}"));
     }
     let proximo = lista::texto_proximo(e);
     if !proximo.is_empty() {
@@ -604,6 +622,13 @@ fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> {
         )),
     };
     v.push(mi_lista);
+    if let Some(d) = app.texto_descargados(ficha.id) {
+        v.push(Line::from(vec![
+            Span::styled("En el servidor: ", Style::new().fg(ACENTO)),
+            Span::raw(format!("episodios {d}")),
+            Span::styled("   (p reproducir el siguiente)", Style::new().dark_gray()),
+        ]));
+    }
 
     if !ficha.genres.is_empty() {
         let mut spans = vec![];
@@ -750,6 +775,9 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
                 " Tab sección · ←/→ lista · Intro ficha · +/- episodio · e estado · s nota · ? ayuda"
             }
             (Seccion::Lista, true) => " Esc volver · +/- episodio · e estado · s nota · ? ayuda",
+            (Seccion::Biblioteca, _) => {
+                " Tab sección · ←/→ vista · Intro vincular · p reproducir · r recargar · ? ayuda"
+            }
             (Seccion::Torrents, _) => " Tab sección · ? ayuda · q salir",
         };
         Line::from(Span::styled(ayuda, Style::new().dark_gray()))
@@ -758,6 +786,8 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
 
     let derecha = if app.saliendo() {
         Span::styled("guardando… ", Style::new().fg(Color::Yellow))
+    } else if let Some((_, ep)) = app.reproduciendo {
+        Span::styled(format!("▶ reproduciendo ep {ep} "), Style::new().fg(ACENTO))
     } else if app.cargando || app.enviando > 0 {
         Span::styled("⟳ sincronizando ", Style::new().fg(ACENTO))
     } else if app.num_pendientes() > 0 {
@@ -776,11 +806,12 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
 
 fn dibujar_ayuda(f: &mut Frame) {
     let teclas = [
-        ("Tab  F1/F2", "cambiar de sección"),
+        ("Tab  F1/F2/F3", "cambiar de sección"),
         ("←/→  h/l  1-5", "cambiar de lista"),
         ("↑/↓  j/k", "moverse"),
         ("g / G", "inicio / final"),
-        ("Intro  i", "ver ficha del anime"),
+        ("Intro  i", "ver ficha / vincular archivo"),
+        ("p", "reproducir el siguiente episodio"),
         ("+  /  -", "episodio siguiente / anterior"),
         ("e", "cambiar estado"),
         ("s", "puntuar (0-10)"),
@@ -890,7 +921,12 @@ mod tests {
             usuario_id: 1,
             usuario: "prueba".into(),
         };
-        let mut app = App::new(sesion, tx, Picker::halfblocks());
+        let mut app = App::new(
+            sesion,
+            crate::config::Config::default(),
+            tx,
+            Picker::halfblocks(),
+        );
         app.entradas = vec![
             entrada(1, "Sousou no Frieren", Estado::Current, 5),
             entrada(2, "Dandadan", Estado::Current, 7),

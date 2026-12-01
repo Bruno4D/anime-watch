@@ -229,6 +229,33 @@ pub struct Relaciones {
     pub edges: Vec<Relacion>,
 }
 
+/// Resultado de una búsqueda de anime.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResultadoBusqueda {
+    pub id: u64,
+    #[serde(rename = "title")]
+    pub titulo: Titulo,
+    #[serde(default)]
+    pub synonyms: Vec<String>,
+    pub format: Option<String>,
+    pub episodes: Option<u32>,
+    #[serde(rename = "seasonYear")]
+    pub season_year: Option<i32>,
+    pub status: Option<String>,
+}
+
+impl ResultadoBusqueda {
+    /// Todos los títulos conocidos (preferido, romaji, inglés, nativo y sinónimos).
+    pub fn titulos(&self) -> impl Iterator<Item = &str> {
+        let t = &self.titulo;
+        std::iter::once(t.preferido.as_str())
+            .chain(t.romaji.as_deref())
+            .chain(t.english.as_deref())
+            .chain(t.native.as_deref())
+            .chain(self.synonyms.iter().map(String::as_str))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Usuario {
     pub id: u64,
@@ -370,6 +397,29 @@ impl Cliente {
         } }"#;
         let r: R = self.consulta(QUERY, json!({ "id": media_id })).await?;
         Ok(r.media)
+    }
+
+    /// Busca anime por texto (hasta `cuantos` resultados, por relevancia).
+    pub async fn buscar(&self, texto: &str, cuantos: u32) -> Resultado<Vec<ResultadoBusqueda>> {
+        #[derive(Deserialize)]
+        struct R {
+            #[serde(rename = "Page")]
+            pagina: Pagina,
+        }
+        #[derive(Deserialize)]
+        struct Pagina {
+            media: Vec<ResultadoBusqueda>,
+        }
+        const QUERY: &str = r#"query($q: String, $n: Int) { Page(perPage: $n) {
+            media(search: $q, type: ANIME, sort: SEARCH_MATCH) {
+                id synonyms format episodes seasonYear status
+                title { userPreferred romaji english native }
+            }
+        } }"#;
+        let r: R = self
+            .consulta(QUERY, json!({ "q": texto, "n": cuantos }))
+            .await?;
+        Ok(r.pagina.media)
     }
 
     /// Descarga un archivo (p. ej. una portada).

@@ -1,12 +1,14 @@
 # aw
 
-Sincroniza tu anime con AniList desde la terminal (y, en próximas fases, descarga de nyaa.si al servidor).
+Sincroniza tu anime con AniList desde la terminal, reproduce los episodios de tu servidor
+en mpv marcándolos como vistos y (en la fase 3) descarga de nyaa.si al servidor.
 
 ## Estructura
 
-- `crates/aw`: interfaz de terminal (Ratatui) y órdenes de línea de comandos.
-- `crates/aw-comun`: código compartido (cliente de AniList, …).
-- `crates/aw-servidor`: servicio para el servidor (fase 2).
+- `crates/aw`: interfaz de terminal (Ratatui) y órdenes de línea de comandos (tu PC).
+- `crates/aw-servidor`: servicio para el servidor: biblioteca, emparejamiento con AniList y streaming.
+- `crates/aw-comun`: código compartido (cliente de AniList, análisis de nombres, tipos de la API).
+- `despliegue/`: unidad de systemd, configuración de ejemplo y script de instalación.
 
 ## Primeros pasos
 
@@ -19,6 +21,49 @@ aw                               # abre la interfaz
 Para `aw login`, crea un cliente en <https://anilist.co/settings/developer> con
 **Redirect URL** `https://anilist.co/api/v2/oauth/pin`.
 
+## Servidor
+
+`aw-servidor` vigila la carpeta de anime (inotify), identifica cada serie buscándola en AniList
+(solo acepta coincidencias exactas; lo dudoso queda «sin identificar» para que lo vincules tú)
+y sirve los vídeos por HTTP con token para que mpv los reproduzca, también desde fuera de casa.
+
+### Instalación en Ubuntu
+
+En este PC hace falta [`cargo-zigbuild`](https://github.com/rust-cross/cargo-zigbuild)
+(usa `zig` para compilar contra la glibc de Ubuntu 22.04+):
+
+```sh
+cargo install cargo-zigbuild
+despliegue/instalar.sh tu-usuario@ip-del-servidor
+```
+
+La primera vez crea `/etc/aw-servidor/config.toml` con un token nuevo y lo muestra. Revisa la
+ruta de `biblioteca` y activa el servicio:
+
+```sh
+sudo nano /etc/aw-servidor/config.toml
+sudo systemctl enable --now aw-servidor
+journalctl -u aw-servidor -f            # ver qué va identificando
+```
+
+Las siguientes veces, el mismo script actualiza el binario y reinicia el servicio.
+`aw-servidor -c /etc/aw-servidor/config.toml escanear` muestra cómo ha identificado cada archivo.
+
+### Configuración del cliente
+
+En `~/.config/aw/config.toml` de tu PC:
+
+```toml
+[servidor]
+url = "http://IP-DEL-SERVIDOR:8081"
+token = "el token de /etc/aw-servidor/config.toml"
+
+[reproductor]
+# mpv = "mpv"
+# argumentos = ["--fullscreen"]
+# umbral_visto = 0.85        # a partir del 85 % el episodio cuenta como visto
+```
+
 ## Órdenes
 
 | Orden | Qué hace |
@@ -30,12 +75,15 @@ Para `aw login`, crea un cliente en <https://anilist.co/settings/developer> con
 
 ## Interfaz
 
-Barra superior con secciones: **Lista** y **Torrents** (fase 3). `Tab` o `F1`/`F2` para cambiar.
+Barra superior con secciones: **Lista**, **Biblioteca** y **Torrents** (fase 3).
+`Tab` o `F1`/`F2`/`F3` para cambiar. A la derecha, el estado de la conexión con el servidor.
 
-En **Lista**, las pestañas Viendo (incluye lo que estás reviendo, marcado con ↻) · Pendiente ·
-En pausa · Completado · Abandonado. Color del título:
+### Lista
 
-- **verde**: el siguiente episodio ya está descargado (a partir de la fase 2)
+Pestañas Viendo (incluye lo que estás reviendo, marcado con ↻) · Pendiente · En pausa ·
+Completado · Abandonado. Color del título:
+
+- **verde**: el siguiente episodio ya está en el servidor
 - **amarillo**: hay episodios emitidos sin ver
 - **magenta**: lo estás reviendo
 
@@ -43,20 +91,40 @@ A la izquierda del título, un círculo indica la emisión: verde en emisión ·
 naranja por estrenar · rojo cancelado.
 Un `*` amarillo indica un cambio aún no enviado a AniList.
 
-`Intro` abre la **ficha** del anime: portada, sinopsis, géneros, títulos alternativos,
-etiquetas, estudio, fechas y relacionados (navegables con `←/→` + `Intro`; `Esc` vuelve).
-La portada se ve como imagen real en terminales con protocolo gráfico (kitty, WezTerm,
-Ghostty, foot, Konsole…) y con bloques de colores en el resto (p. ej. Alacritty).
+`p` reproduce en mpv el siguiente episodio (desde la lista o la ficha). Al pasar el 85 % se
+marca como visto en AniList, con los cambios de estado automáticos (Pendiente → Viendo,
+último episodio → Completado; empezar de nuevo algo completado → Reviendo).
 
-Teclas: `←/→` listas · `↑/↓` moverse · `+`/`-` episodio · `e` estado · `s` nota ·
-`/` filtrar · `o` elegir orden (título, emisión, próximo episodio, actualizado, nota) · `a` abrir en AniList · `r` recargar · `?` ayuda · `q` salir
+`Intro` abre la **ficha** del anime: portada, sinopsis, géneros, títulos alternativos,
+etiquetas, estudio, fechas, episodios en el servidor y relacionados (navegables con
+`←/→` + `Intro`; `Esc` vuelve). La portada se ve como imagen real en terminales con
+protocolo gráfico (kitty, WezTerm, Ghostty, foot, Konsole…) y con bloques de colores en el resto.
+
+Teclas: `←/→` listas · `↑/↓` moverse · `+`/`-` episodio · `p` reproducir · `e` estado · `s` nota ·
+`/` filtrar · `o` elegir orden (título, emisión, próximo episodio, actualizado, nota) ·
+`a` abrir en AniList · `r` recargar · `?` ayuda · `q` salir
 
 Los cambios se agrupan y se envían a AniList al cabo de ~1 s. Si no hay conexión se
 reintentan, y al salir se guardan en `~/.cache/aw/pendientes.json` para enviarlos la
 próxima vez.
 
+### Biblioteca
+
+Los archivos del servidor, con dos vistas: **Sin identificar** y **Todos** (`←/→`).
+`Intro` abre el diálogo para vincular un archivo:
+
+1. Escribe para buscar: salen primero los anime de tu lista (★) y luego los de AniList.
+   La última opción, «Ignorar», sirve para openings, extras, etc.
+2. Elige a qué se aplica: **todos los archivos con ese título** (también los episodios que se
+   descarguen después), **toda la carpeta** o **solo ese archivo**. Si la serie sigue numerando
+   desde la temporada anterior (p. ej. `S2 - 25`), escribe el episodio real (1) y se aplicará
+   el desfase a todos.
+
+`p` reproduce el archivo seleccionado; `r` recarga.
+
 ## Archivos
 
-- `~/.config/aw/config.toml`: configuración.
+- `~/.config/aw/config.toml`: configuración (permisos 600: contiene el token del servidor).
 - `~/.config/aw/sesion.json`: token de AniList (permisos 600).
-- `~/.cache/aw/`: caché de la lista y cambios pendientes.
+- `~/.cache/aw/`: caché de la lista, portadas y cambios pendientes.
+- Servidor: `/etc/aw-servidor/config.toml` y `/var/lib/aw-servidor/aw.db`.

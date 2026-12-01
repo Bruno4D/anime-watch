@@ -1,0 +1,14 @@
+# /etc/aw-servidor/config.toml
+
+# Carpeta con el anime (la misma que compartes por Samba).
+biblioteca = "/srv/anime"
+
+# Dónde escuchar. 0.0.0.0 = todas las interfaces (LAN y, más adelante, WireGuard).
+# No abras este puerto en el router: el acceso desde fuera será por WireGuard.
+escuchar = "0.0.0.0:8081"
+
+# Token compartido con el cliente. Genera uno con: aw-servidor token
+token = "CAMBIAME"
+
+# Base de datos (por defecto en /var/lib/aw-servidor/aw.db).
+# bd = "/var/lib/aw-servidor/aw.db"

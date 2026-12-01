@@ -1,6 +1,122 @@
-//! aw-servidor: servicio que corre en el servidor (biblioteca, streaming y comprobación de subtítulos).
-//! Se implementa en la fase 2.
+//! aw-servidor: biblioteca de anime, emparejamiento con AniList y streaming para `aw`.
 
-fn main() {
-    println!("aw-servidor: todavía no implementado (fase 2).");
+mod api;
+mod bd;
+mod config;
+mod emparejar;
+mod escaner;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tracing::{info, warn};
+
+use bd::Bd;
+use config::Config;
+
+#[derive(Parser)]
+#[command(version, about = "Servicio de biblioteca de anime para aw")]
+struct Cli {
+    /// Archivo de configuración.
+    #[arg(short, long, default_value = "/etc/aw-servidor/config.toml")]
+    config: PathBuf,
+    #[command(subcommand)]
+    orden: Option<Orden>,
+}
+
+#[derive(Subcommand)]
+enum Orden {
+    /// Genera un token aleatorio para la configuración.
+    Token,
+    /// Escanea la biblioteca una vez, muestra el resultado y sale.
+    Escanear,
+}
+
+pub struct Estado {
+    pub config: Config,
+    pub bd: Bd,
+    emparejar_tx: UnboundedSender<(String, String)>,
+    /// Búsquedas en AniList encoladas o en curso.
+    pub emparejando: AtomicUsize,
+}
+
+impl Estado {
+    pub fn emparejar(&self, clave: String, texto: String) {
+        self.emparejando.fetch_add(1, Ordering::Relaxed);
+        if self.emparejar_tx.send((clave, texto)).is_err() {
+            self.emparejando.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "aw_servidor=info,tower_http=warn".into()),
+        )
+        .init();
+
+    let cli = Cli::parse();
+    if let Some(Orden::Token) = cli.orden {
+        println!("{}", config::generar_token()?);
+        return Ok(());
+    }
+
+    let config = Config::cargar(&cli.config)?;
+    let bd = Bd::abrir(&config.bd)?;
+    let (tx, rx) = unbounded_channel();
+    let estado = Arc::new(Estado {
+        config,
+        bd,
+        emparejar_tx: tx,
+        emparejando: AtomicUsize::new(0),
+    });
+
+    if let Some(Orden::Escanear) = cli.orden {
+        let en_disco = escaner::recorrer(&estado.config.biblioteca);
+        estado.bd.sincronizar(&en_disco)?;
+        for a in estado.bd.biblioteca()? {
+            let destino = match (&a.titulo_anime, a.ignorado) {
+                (_, true) => "(ignorado)".to_string(),
+                (Some(t), _) => format!("{t} ep {:?}", a.episodio),
+                (None, _) => format!("SIN IDENTIFICAR («{}»)", a.analisis.busqueda()),
+            };
+            println!("{}  →  {destino}", a.ruta);
+        }
+        return Ok(());
+    }
+
+    tokio::spawn(emparejar::trabajar(estado.clone(), rx));
+    info!("biblioteca: {}", estado.config.biblioteca.display());
+    escaner::escanear(&estado)
+        .await
+        .context("primer escaneo de la biblioteca")?;
+    // Volver a encolar lo que quedó sin identificar (p. ej. si no había conexión).
+    for a in estado
+        .bd
+        .biblioteca()?
+        .iter()
+        .filter(|a| a.sin_identificar())
+    {
+        estado.emparejar(bd::clave(&a.analisis), a.analisis.busqueda());
+    }
+    let vigilante = estado.clone();
+    tokio::spawn(async move {
+        if let Err(e) = escaner::vigilar(vigilante).await {
+            warn!("no se puede vigilar la biblioteca: {e:#}");
+        }
+    });
+
+    let escucha = tokio::net::TcpListener::bind(&estado.config.escuchar)
+        .await
+        .with_context(|| format!("no se pudo escuchar en {}", estado.config.escuchar))?;
+    info!("escuchando en http://{}", estado.config.escuchar);
+    axum::serve(escucha, api::rutas(estado)).await?;
+    Ok(())
 }

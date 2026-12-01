@@ -1,0 +1,140 @@
+//! Tipos de la API HTTP de `aw-servidor`, compartidos con el cliente.
+
+use serde::{Deserialize, Serialize};
+
+use crate::nombre::Analisis;
+
+/// Rutas de la API JSON. Todas las peticiones llevan `Authorization: Bearer <token>`.
+pub const PREFIJO_API: &str = "/api";
+/// Ruta de streaming: `GET /ver/<ruta relativa codificada>`.
+pub const PREFIJO_VER: &str = "/ver";
+
+/// Cómo se decidió a qué anime pertenece un archivo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origen {
+    /// Por una regla creada por el usuario.
+    Regla,
+    /// Por búsqueda automática en AniList (coincidencia exacta del título).
+    Automatico,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Archivo {
+    /// Ruta relativa a la carpeta de la biblioteca, con `/`.
+    pub ruta: String,
+    pub tamaño: u64,
+    /// Marca de tiempo Unix de la última modificación.
+    pub modificado: i64,
+    pub analisis: Analisis,
+    /// Anime de AniList al que pertenece (None = sin identificar o ignorado).
+    pub media_id: Option<u64>,
+    /// Título del anime vinculado, para mostrarlo sin consultar AniList.
+    pub titulo_anime: Option<String>,
+    /// Episodio de AniList tras aplicar el desfase de la regla.
+    pub episodio: Option<u32>,
+    pub origen: Option<Origen>,
+    /// El usuario ha marcado este archivo para ignorarlo (openings, extras…).
+    pub ignorado: bool,
+}
+
+impl Archivo {
+    pub fn nombre(&self) -> &str {
+        self.ruta.rsplit('/').next().unwrap_or(&self.ruta)
+    }
+
+    pub fn carpeta(&self) -> &str {
+        self.ruta.rsplit_once('/').map(|(c, _)| c).unwrap_or("")
+    }
+
+    pub fn sin_identificar(&self) -> bool {
+        self.media_id.is_none() && !self.ignorado
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Biblioteca {
+    pub archivos: Vec<Archivo>,
+    /// Hay búsquedas automáticas en AniList todavía en curso.
+    pub emparejando: usize,
+}
+
+/// A qué archivos se aplica una vinculación.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Alcance {
+    /// Solo este archivo.
+    Archivo,
+    /// Todos los archivos de su carpeta (y subcarpetas).
+    Carpeta,
+    /// Todos los archivos cuyo título analizado coincida (sirve para episodios futuros).
+    Titulo,
+}
+
+impl Alcance {
+    pub const TODOS: [Alcance; 3] = [Alcance::Titulo, Alcance::Carpeta, Alcance::Archivo];
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Alcance::Titulo => "Todos los archivos con este título",
+            Alcance::Carpeta => "Toda la carpeta",
+            Alcance::Archivo => "Solo este archivo",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Vincular {
+    /// Archivo de referencia.
+    pub ruta: String,
+    pub alcance: Alcance,
+    /// Anime de AniList; None = ignorar estos archivos.
+    pub media_id: Option<u64>,
+    pub titulo_anime: Option<String>,
+    /// Se suma al episodio del nombre (p. ej. -24 si la 2.ª temporada sigue numerando desde 25).
+    #[serde(default)]
+    pub desfase: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Estado {
+    pub version: String,
+    pub archivos: usize,
+    pub sin_identificar: usize,
+}
+
+/// Codifica una ruta relativa para usarla en `/ver/…` (cada segmento por separado).
+pub fn codificar_ruta(ruta: &str) -> String {
+    ruta.split('/')
+        .map(|seg| {
+            let mut s = String::with_capacity(seg.len());
+            for b in seg.bytes() {
+                match b {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                        s.push(b as char)
+                    }
+                    _ => s.push_str(&format!("%{b:02X}")),
+                }
+            }
+            s
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codifica_rutas() {
+        assert_eq!(
+            codificar_ruta("Sousou no Frieren/[SubsPlease] Frieren - 01 (1080p).mkv"),
+            "Sousou%20no%20Frieren/%5BSubsPlease%5D%20Frieren%20-%2001%20%281080p%29.mkv"
+        );
+        assert_eq!(
+            codificar_ruta("Kusuriya/薬屋.mkv"),
+            "Kusuriya/%E8%96%AC%E5%B1%8B.mkv"
+        );
+    }
+}

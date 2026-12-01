@@ -1,0 +1,368 @@
+//! Dibujo de la sección «Biblioteca» y del diálogo para vincular archivos.
+
+use aw_comun::api::{Alcance, Origen};
+
+use super::*;
+use crate::tui::app::{PasoVinculo, Vinculo, VistaBiblioteca};
+
+pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
+    if !app.tiene_servidor() {
+        f.render_widget(bloque(" Biblioteca "), area);
+        let lineas = vec![
+            Line::from(Span::styled(
+                "No hay servidor configurado",
+                Style::new().bold(),
+            )),
+            Line::default(),
+            Line::from(Span::styled(
+                "Añade esto a ~/.config/aw/config.toml y vuelve a abrir aw:",
+                Style::new().dark_gray(),
+            )),
+            Line::default(),
+            Line::from("[servidor]"),
+            Line::from("url = \"http://IP-DEL-SERVIDOR:8081\""),
+            Line::from("token = \"el mismo token que en aw-servidor\""),
+        ];
+        let area = centrado(area, 60, lineas.len() as u16);
+        f.render_widget(Paragraph::new(lineas), area);
+        return;
+    }
+
+    let [pestañas, tabla, detalle] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(5),
+        Constraint::Length(4),
+    ])
+    .areas(area);
+
+    let [izq, der] =
+        Layout::horizontal([Constraint::Min(0), Constraint::Length(36)]).areas(pestañas);
+    let titulos: Vec<Line> = VistaBiblioteca::TODAS
+        .iter()
+        .map(|&v| Line::from(format!("{} {}", v.nombre(), app.cuenta_biblioteca(v))))
+        .collect();
+    let indice = VistaBiblioteca::TODAS
+        .iter()
+        .position(|&v| v == app.vista_biblioteca);
+    f.render_widget(
+        Tabs::new(titulos)
+            .select(indice)
+            .highlight_style(Style::new().fg(ACENTO).bold())
+            .divider(Span::styled("·", Style::new().dark_gray())),
+        izq,
+    );
+    if app.emparejando > 0 {
+        f.render_widget(
+            Paragraph::new(Span::styled(
+                format!("buscando {} serie(s) en AniList… ", app.emparejando),
+                Style::new().fg(ACENTO),
+            ))
+            .alignment(Alignment::Right),
+            der,
+        );
+    }
+
+    let visibles = app.archivos_visibles();
+    let seleccion = app.tabla_biblioteca.selected();
+    let filas: Vec<Row> = visibles
+        .iter()
+        .enumerate()
+        .map(|(pos, &i)| {
+            let a = &app.archivos[i];
+            let elegida = seleccion == Some(pos);
+            let tenue = if elegida {
+                Style::new().fg(Color::Gray)
+            } else {
+                Style::new().dark_gray()
+            };
+            let (icono, color) = if a.ignorado {
+                ("· ", Color::DarkGray)
+            } else if a.media_id.is_none() {
+                ("? ", Color::Yellow)
+            } else {
+                ("✓ ", Color::Green)
+            };
+            let apertura = if elegida {
+                Span::styled(" › ", Style::new().fg(ACENTO))
+            } else {
+                Span::raw(" ")
+            };
+            let anime = match (&a.titulo_anime, a.ignorado) {
+                (_, true) => Span::styled("ignorado", tenue),
+                (Some(t), _) => {
+                    let titulo = app
+                        .entrada(a.media_id.unwrap_or(0))
+                        .map(|e| e.media.titulo.preferido.clone())
+                        .unwrap_or_else(|| t.clone());
+                    Span::raw(titulo)
+                }
+                (None, _) => Span::styled(
+                    format!("«{}»", a.analisis.busqueda()),
+                    Style::new().fg(Color::Yellow),
+                ),
+            };
+            let origen = match a.origen {
+                Some(Origen::Automatico) => "auto",
+                Some(Origen::Regla) if !a.ignorado => "manual",
+                _ => "",
+            };
+            Row::new(vec![
+                Cell::from(Line::from(vec![
+                    apertura,
+                    Span::styled(icono, Style::new().fg(color)),
+                    Span::raw(a.nombre().to_string()),
+                ])),
+                Cell::from(anime),
+                Cell::from(
+                    Line::from(a.episodio.map(|e| e.to_string()).unwrap_or_default())
+                        .alignment(Alignment::Right),
+                ),
+                Cell::from(Span::styled(origen, tenue)),
+                Cell::from(if elegida { "‹ " } else { "" }).style(Style::new().fg(ACENTO)),
+            ])
+        })
+        .collect();
+
+    let cabecera = Row::new(vec![
+        Cell::from("   Archivo"),
+        Cell::from("Anime"),
+        Cell::from(Line::from("Ep").alignment(Alignment::Right)),
+        Cell::from(""),
+        Cell::from(""),
+    ])
+    .style(Style::new().fg(ACENTO).bold());
+    let vacio = filas.is_empty();
+    let leyenda = Line::from(vec![
+        Span::raw(" "),
+        Span::styled("✓", Style::new().fg(Color::Green)),
+        Span::styled(" vinculado  ", Style::new().dark_gray()),
+        Span::styled("?", Style::new().fg(Color::Yellow)),
+        Span::styled(" sin identificar  ", Style::new().dark_gray()),
+        Span::styled("·", Style::new().dark_gray()),
+        Span::styled(" ignorado ", Style::new().dark_gray()),
+    ]);
+    let titulo_tabla = format!(" {} ", app.vista_biblioteca.nombre());
+    let tabla_w = Table::new(
+        filas,
+        [
+            Constraint::Fill(3),
+            Constraint::Fill(2),
+            Constraint::Length(4),
+            Constraint::Length(6),
+            Constraint::Length(2),
+        ],
+    )
+    .header(cabecera)
+    .column_spacing(2)
+    .block(bloque(&titulo_tabla).title_bottom(leyenda))
+    .row_highlight_style(
+        Style::new()
+            .bg(FONDO_SELECCION)
+            .add_modifier(Modifier::BOLD),
+    );
+    f.render_stateful_widget(tabla_w, tabla, &mut app.tabla_biblioteca);
+
+    if vacio {
+        let texto = match (&app.estado_servidor, app.vista_biblioteca) {
+            (EstadoServidor::SinConexion(e), _) => format!("Sin conexión con el servidor: {e}"),
+            (EstadoServidor::Conectando, _) => "Conectando con el servidor…".into(),
+            (_, VistaBiblioteca::SinIdentificar) => "Todo está identificado. ✓".into(),
+            _ => "La biblioteca está vacía.".into(),
+        };
+        let ancho = (texto.chars().count() as u16).min(tabla.width.saturating_sub(4));
+        let area = centrado(tabla, ancho, 2);
+        f.render_widget(
+            Paragraph::new(texto).dark_gray().wrap(Wrap { trim: true }),
+            area,
+        );
+    }
+
+    // Detalle del archivo seleccionado.
+    let bloque_detalle = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().dark_gray())
+        .padding(Padding::horizontal(1));
+    let seleccionado = seleccion
+        .and_then(|s| visibles.get(s))
+        .map(|&i| &app.archivos[i]);
+    let lineas = match seleccionado {
+        Some(a) => {
+            let an = &a.analisis;
+            let mut datos = vec![format!("título detectado «{}»", an.busqueda())];
+            if let Some(e) = an.episodio {
+                datos.push(match an.episodio_fin {
+                    Some(fin) => format!("episodios {e}-{fin}"),
+                    None => format!("episodio {e}"),
+                });
+            }
+            if let Some(g) = &an.grupo {
+                datos.push(format!("grupo {g}"));
+            }
+            if let Some(r) = &an.resolucion {
+                datos.push(r.clone());
+            }
+            datos.push(tamaño(a.tamaño));
+            vec![
+                Line::from(Span::styled(a.ruta.clone(), Style::new().dark_gray())),
+                Line::from(datos.join(" · ")),
+            ]
+        }
+        None => vec![],
+    };
+    f.render_widget(
+        Paragraph::new(lineas)
+            .block(bloque_detalle)
+            .wrap(Wrap { trim: true }),
+        detalle,
+    );
+}
+
+fn tamaño(bytes: u64) -> String {
+    let mb = bytes as f64 / 1_048_576.0;
+    if mb >= 1024.0 {
+        format!("{:.1} GB", mb / 1024.0)
+    } else {
+        format!("{mb:.0} MB")
+    }
+}
+
+pub(super) fn dibujar_vincular(f: &mut Frame, v: &mut Vinculo) {
+    let area = centrado(f.area(), 84, 24);
+    f.render_widget(Clear, area);
+    let titulo = match v.paso {
+        PasoVinculo::Buscar => " Vincular archivo · 1/2: elegir anime ",
+        PasoVinculo::Alcance => " Vincular archivo · 2/2: confirmar ",
+    };
+    let ayuda = match v.paso {
+        PasoVinculo::Buscar => {
+            " escribe para buscar · ↑/↓ elegir · Intro siguiente · Esc cancelar "
+        }
+        PasoVinculo::Alcance => " ↑/↓ alcance · números: episodio · Intro vincular · Esc volver ",
+    };
+    let exterior = bloque(titulo)
+        .title_bottom(Line::from(ayuda).right_aligned())
+        .padding(Padding::new(2, 2, 1, 0));
+    let interior = exterior.inner(area);
+    f.render_widget(exterior, area);
+
+    let [cabecera, cuerpo] =
+        Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).areas(interior);
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled("Archivo: ", Style::new().fg(ACENTO)),
+            Span::styled(v.archivo.nombre().to_string(), Style::new().dark_gray()),
+        ])),
+        cabecera,
+    );
+
+    match v.paso {
+        PasoVinculo::Buscar => {
+            let [entrada, lista] =
+                Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).areas(cuerpo);
+            let mut spans = vec![
+                Span::styled("Buscar: ", Style::new().fg(ACENTO)),
+                Span::styled(v.consulta.clone(), Style::new().bold()),
+                Span::styled("▏", Style::new().fg(ACENTO)),
+            ];
+            if v.buscando {
+                spans.push(Span::styled("   buscando…", Style::new().dark_gray()));
+            } else if let Some(e) = &v.error {
+                spans.push(Span::styled(format!("   {e}"), Style::new().fg(Color::Red)));
+            }
+            f.render_widget(Paragraph::new(Line::from(spans)), entrada);
+
+            let items: Vec<ListItem> = v
+                .candidatos
+                .iter()
+                .map(|c| {
+                    let mut spans = vec![if c.en_lista {
+                        Span::styled("★ ", Style::new().fg(Color::Yellow))
+                    } else {
+                        Span::raw("  ")
+                    }];
+                    let estilo = if c.media_id.is_none() {
+                        Style::new().fg(Color::Gray).italic()
+                    } else {
+                        Style::new()
+                    };
+                    spans.push(Span::styled(c.titulo.clone(), estilo));
+                    if !c.detalle.is_empty() {
+                        spans.push(Span::styled(
+                            format!("  {}", c.detalle),
+                            Style::new().fg(Color::Gray),
+                        ));
+                    }
+                    ListItem::new(Line::from(spans))
+                })
+                .collect();
+            let lista_w = List::new(items)
+                .highlight_style(Style::new().bg(FONDO_SELECCION).bold())
+                .highlight_symbol(Span::styled("› ", Style::new().fg(ACENTO)));
+            f.render_stateful_widget(lista_w, lista, &mut v.lista);
+        }
+        PasoVinculo::Alcance => {
+            let Some(c) = v.elegido() else { return };
+            let mut lineas = vec![match c.media_id {
+                Some(_) => Line::from(vec![
+                    Span::styled("Anime: ", Style::new().fg(ACENTO)),
+                    Span::styled(c.titulo.clone(), Style::new().bold()),
+                ]),
+                None => Line::from(vec![
+                    Span::styled("Ignorar: ", Style::new().fg(ACENTO)),
+                    Span::raw("no contarán como episodios ni aparecerán en «Sin identificar»"),
+                ]),
+            }];
+            if v.pide_episodio() {
+                let en_nombre = v.archivo.analisis.episodio.unwrap_or(0);
+                lineas.push(Line::default());
+                lineas.push(Line::from(vec![
+                    Span::raw("Este archivo es el episodio "),
+                    Span::styled(
+                        format!(" {} ", v.episodio),
+                        Style::new().fg(Color::Black).bg(ACENTO).bold(),
+                    ),
+                    Span::raw(" en AniList"),
+                    Span::styled(
+                        format!("  (en el nombre pone {en_nombre})"),
+                        Style::new().dark_gray(),
+                    ),
+                ]));
+                lineas.push(Line::from(Span::styled(
+                    "Cámbialo si la serie sigue numerando desde la temporada anterior.",
+                    Style::new().dark_gray(),
+                )));
+            }
+            lineas.push(Line::default());
+            lineas.push(Line::from(Span::styled(
+                "Aplicar a:",
+                Style::new().fg(ACENTO),
+            )));
+            let alto = lineas.len() as u16;
+            let [texto, opciones] =
+                Layout::vertical([Constraint::Length(alto), Constraint::Min(1)]).areas(cuerpo);
+            f.render_widget(Paragraph::new(lineas), texto);
+
+            let descripcion = |a: Alcance| match a {
+                Alcance::Titulo => "también los episodios que se descarguen en el futuro",
+                Alcance::Carpeta => "todo lo que haya en la misma carpeta",
+                Alcance::Archivo => "solo este",
+            };
+            let items: Vec<ListItem> = Alcance::TODOS
+                .iter()
+                .map(|&a| {
+                    ListItem::new(Line::from(vec![
+                        Span::raw(a.nombre()),
+                        Span::styled(
+                            format!("  {}", descripcion(a)),
+                            Style::new().fg(Color::Gray),
+                        ),
+                    ]))
+                })
+                .collect();
+            let lista_w = List::new(items)
+                .highlight_style(Style::new().bg(FONDO_SELECCION).bold())
+                .highlight_symbol(Span::styled("› ", Style::new().fg(ACENTO)));
+            f.render_stateful_widget(lista_w, opciones, &mut v.alcance);
+        }
+    }
+}

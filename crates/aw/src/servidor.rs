@@ -1,0 +1,167 @@
+//! Cliente de la API de `aw-servidor`.
+
+use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use aw_comun::api::{Archivo, Biblioteca, Vincular, codificar_ruta};
+
+#[derive(Clone)]
+pub struct Servidor {
+    http: reqwest::Client,
+    url: String,
+    token: String,
+}
+
+impl Servidor {
+    pub fn new(url: &str, token: &str) -> Self {
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("aw/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(Duration::from_secs(15))
+            .build()
+            .expect("no se pudo crear el cliente HTTP");
+        Self {
+            http,
+            url: url.trim_end_matches('/').to_string(),
+            token: token.to_string(),
+        }
+    }
+
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// URL de streaming de un archivo (necesita la cabecera de autenticación).
+    pub fn url_ver(&self, ruta: &str) -> String {
+        format!("{}/ver/{}", self.url, codificar_ruta(ruta))
+    }
+
+    async fn comprobar(resp: reqwest::Response) -> Result<reqwest::Response> {
+        let status = resp.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            bail!("el servidor rechazó el token; revisa [servidor] en config.toml");
+        }
+        if !status.is_success() {
+            let cuerpo = resp.text().await.unwrap_or_default();
+            bail!("el servidor respondió {status}: {cuerpo}");
+        }
+        Ok(resp)
+    }
+
+    pub async fn biblioteca(&self) -> Result<Biblioteca> {
+        let resp = self
+            .http
+            .get(format!("{}/api/biblioteca", self.url))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .context("no se pudo conectar con el servidor")?;
+        Ok(Self::comprobar(resp).await?.json().await?)
+    }
+
+    pub async fn vincular(&self, v: &Vincular) -> Result<()> {
+        let resp = self
+            .http
+            .post(format!("{}/api/vincular", self.url))
+            .bearer_auth(&self.token)
+            .json(v)
+            .send()
+            .await
+            .context("no se pudo conectar con el servidor")?;
+        Self::comprobar(resp).await?;
+        Ok(())
+    }
+}
+
+/// Episodios disponibles por anime: id → (episodio → archivo).
+pub type Descargados = HashMap<u64, BTreeMap<u32, Archivo>>;
+
+/// Agrupa los archivos por anime y episodio. Si hay varias versiones de un episodio, se
+/// queda con la más reciente (mayor `vN`, y si no, la modificada más tarde).
+pub fn agrupar(archivos: &[Archivo]) -> Descargados {
+    let mut d: Descargados = HashMap::new();
+    for a in archivos {
+        let (Some(id), Some(ep)) = (a.media_id, a.episodio) else {
+            continue;
+        };
+        let eps = d.entry(id).or_default();
+        let mejor = match eps.get(&ep) {
+            None => true,
+            Some(otro) => {
+                (a.analisis.version.unwrap_or(1), a.modificado)
+                    > (otro.analisis.version.unwrap_or(1), otro.modificado)
+            }
+        };
+        if mejor {
+            eps.insert(ep, a.clone());
+        }
+        // Un lote (01-12) cuenta para todos sus episodios.
+        if let Some(fin) = a.analisis.episodio_fin {
+            let desfase = i64::from(ep) - i64::from(a.analisis.episodio.unwrap_or(ep));
+            let fin = (i64::from(fin) + desfase).max(0) as u32;
+            for e in ep + 1..=fin {
+                eps.entry(e).or_insert_with(|| a.clone());
+            }
+        }
+    }
+    d
+}
+
+/// Texto compacto con los episodios: «1-5, 7, 9-12».
+pub fn rangos(eps: impl IntoIterator<Item = u32>) -> String {
+    let mut partes = Vec::new();
+    let mut iter = eps.into_iter().peekable();
+    while let Some(inicio) = iter.next() {
+        let mut fin = inicio;
+        while iter.peek() == Some(&(fin + 1)) {
+            fin = iter.next().unwrap();
+        }
+        partes.push(if inicio == fin {
+            inicio.to_string()
+        } else {
+            format!("{inicio}-{fin}")
+        });
+    }
+    partes.join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aw_comun::nombre::analizar;
+
+    fn archivo(ruta: &str, media_id: u64, modificado: i64) -> Archivo {
+        let analisis = analizar(ruta);
+        Archivo {
+            ruta: ruta.into(),
+            tamaño: 1,
+            modificado,
+            episodio: analisis.episodio,
+            analisis,
+            media_id: Some(media_id),
+            titulo_anime: None,
+            origen: None,
+            ignorado: false,
+        }
+    }
+
+    #[test]
+    fn agrupa_y_prefiere_version_nueva() {
+        let d = agrupar(&[
+            archivo("[A] Frieren - 01 [1080p].mkv", 1, 10),
+            archivo("[A] Frieren - 02 [1080p].mkv", 1, 10),
+            archivo("[A] Frieren - 02v2 [1080p].mkv", 1, 5),
+            archivo("[A] Frieren - 01-04 [Batch].mkv", 2, 10),
+        ]);
+        assert_eq!(d[&1].len(), 2);
+        assert_eq!(d[&1][&2].ruta, "[A] Frieren - 02v2 [1080p].mkv");
+        assert_eq!(d[&2].keys().copied().collect::<Vec<_>>(), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn texto_de_rangos() {
+        assert_eq!(rangos([1, 2, 3, 5, 7, 8]), "1-3, 5, 7-8");
+        assert_eq!(rangos([]), "");
+    }
+}
