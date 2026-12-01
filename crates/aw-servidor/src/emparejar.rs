@@ -21,7 +21,21 @@ const REINTENTAR_FALLIDAS: i64 = 7 * 24 * 3600;
 
 /// Elige el resultado cuyo título normalizado coincide exactamente con la búsqueda.
 /// Si varios coinciden, se prefiere el de formato TV; si sigue habiendo empate, ninguno.
+/// Si no hay ninguno, prueba a interpretar un número final suelto como temporada
+/// («… Seikatsu 2» → «… Seikatsu 2nd Season»).
 pub fn elegir(clave: &str, resultados: &[ResultadoBusqueda]) -> Option<(u64, String)> {
+    elegir_exacto(clave, resultados).or_else(|| {
+        let variante = nombre::variante_temporada(clave)?;
+        elegir_exacto(&variante, resultados)
+    })
+}
+
+/// Texto para la búsqueda en AniList: devuelve los «:» que Windows no admite en nombres.
+pub fn texto_busqueda(texto: &str) -> String {
+    texto.replace(['ː', '꞉', '∶', '：'], ":")
+}
+
+fn elegir_exacto(clave: &str, resultados: &[ResultadoBusqueda]) -> Option<(u64, String)> {
     let exactos: Vec<&ResultadoBusqueda> = resultados
         .iter()
         .filter(|r| r.titulos().any(|t| nombre::normalizar(t) == clave))
@@ -65,7 +79,7 @@ pub async fn trabajar(estado: Arc<Estado>, mut rx: UnboundedReceiver<(String, St
         }
 
         loop {
-            match cliente.buscar(&texto, 10).await {
+            match cliente.buscar(&texto_busqueda(&texto), 10).await {
                 Ok(resultados) => {
                     let elegido = elegir(&clave, &resultados);
                     match &elegido {
@@ -139,6 +153,27 @@ mod tests {
     fn sin_coincidencia_exacta_no_adivina() {
         let rs = [r(1, "Sousou no Frieren 2nd Season", None, "TV")];
         assert_eq!(elegir(&nombre::normalizar("Sousou no Frieren"), &rs), None);
+    }
+
+    #[test]
+    fn numero_final_como_temporada() {
+        let rs = [
+            r(21355, "Re:Zero kara Hajimeru Isekai Seikatsu", None, "TV"),
+            r(
+                108632,
+                "Re:Zero kara Hajimeru Isekai Seikatsu 2nd Season",
+                None,
+                "TV",
+            ),
+        ];
+        let clave = nombre::normalizar("ReːZero kara Hajimeru Isekai Seikatsu 2");
+        assert_eq!(elegir(&clave, &rs).map(|e| e.0), Some(108632));
+        let clave = nombre::normalizar("ReːZero kara Hajimeru Isekai Seikatsu");
+        assert_eq!(elegir(&clave, &rs).map(|e| e.0), Some(21355));
+        assert_eq!(
+            texto_busqueda("ReːZero kara Hajimeru"),
+            "Re:Zero kara Hajimeru"
+        );
     }
 
     #[test]

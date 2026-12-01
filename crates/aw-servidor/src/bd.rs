@@ -106,9 +106,83 @@ impl Bd {
                  media_id INTEGER,
                  titulo TEXT,
                  fecha INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS meta (
+                 clave TEXT PRIMARY KEY,
+                 valor TEXT NOT NULL
              );",
         )?;
+        // Migración: título de la carpeta como alternativa al del archivo.
+        let tiene_carpeta = con
+            .prepare("SELECT 1 FROM pragma_table_info('archivos') WHERE name = 'clave_carpeta'")?
+            .exists([])?;
+        if !tiene_carpeta {
+            con.execute_batch(
+                "ALTER TABLE archivos ADD COLUMN clave_carpeta TEXT NOT NULL DEFAULT ''",
+            )?;
+        }
         Ok(Bd(Mutex::new(con)))
+    }
+
+    /// Si ha cambiado el analizador de nombres, vuelve a analizar todos los archivos y olvida
+    /// las búsquedas fallidas para que se reintenten con las mejoras. Devuelve si lo ha hecho.
+    pub fn reanalizar_si_hace_falta(&self) -> Result<bool> {
+        let mut con = self.con();
+        let actual: Option<String> = con
+            .query_row(
+                "SELECT valor FROM meta WHERE clave = 'version_analisis'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if actual.as_deref() == Some(VERSION_ANALISIS) {
+            return Ok(false);
+        }
+        let tx = con.transaction()?;
+        let rutas: Vec<String> = {
+            let mut st = tx.prepare("SELECT ruta FROM archivos")?;
+            st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?
+        };
+        for ruta in &rutas {
+            let a = analizar_ruta(ruta);
+            tx.execute(
+                "UPDATE archivos SET analisis = ?2, clave = ?3, clave_carpeta = ?4 WHERE ruta = ?1",
+                params![
+                    ruta,
+                    serde_json::to_string(&a.analisis)?,
+                    a.clave,
+                    a.clave_carpeta
+                ],
+            )?;
+        }
+        tx.execute("DELETE FROM busquedas WHERE media_id IS NULL", [])?;
+        tx.execute(
+            "INSERT INTO meta (clave, valor) VALUES ('version_analisis', ?1)
+             ON CONFLICT(clave) DO UPDATE SET valor = ?1",
+            [VERSION_ANALISIS],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Series (archivo y carpeta) de los archivos sin resolver, para buscarlas en AniList.
+    pub fn por_emparejar(&self) -> Result<Vec<(String, String)>> {
+        let rutas: Vec<String> = self
+            .biblioteca()?
+            .into_iter()
+            .filter(|a| a.sin_identificar())
+            .map(|a| a.ruta)
+            .collect();
+        let mut vistas = std::collections::HashSet::new();
+        let mut v = Vec::new();
+        for ruta in rutas {
+            for par in analizar_ruta(&ruta).busquedas() {
+                if vistas.insert(par.0.clone()) {
+                    v.push(par);
+                }
+            }
+        }
+        Ok(v)
     }
 
     fn con(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -130,16 +204,22 @@ impl Bd {
             if existentes.get(&a.ruta) == Some(&(a.tamaño, a.modificado)) {
                 continue;
             }
-            let nombre = a.ruta.rsplit('/').next().unwrap_or(&a.ruta);
-            let analisis = nombre::analizar(nombre);
-            let c = clave(&analisis);
+            let an = analizar_ruta(&a.ruta);
             tx.execute(
-                "INSERT INTO archivos (ruta, tamano, modificado, analisis, clave)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(ruta) DO UPDATE SET tamano = ?2, modificado = ?3, analisis = ?4, clave = ?5",
-                params![a.ruta, a.tamaño, a.modificado, serde_json::to_string(&analisis)?, c],
+                "INSERT INTO archivos (ruta, tamano, modificado, analisis, clave, clave_carpeta)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(ruta) DO UPDATE SET tamano = ?2, modificado = ?3, analisis = ?4,
+                     clave = ?5, clave_carpeta = ?6",
+                params![
+                    a.ruta,
+                    a.tamaño,
+                    a.modificado,
+                    serde_json::to_string(&an.analisis)?,
+                    an.clave,
+                    an.clave_carpeta
+                ],
             )?;
-            nuevas.push((c, analisis.busqueda()));
+            nuevas.extend(an.busquedas());
         }
         let en_disco: std::collections::HashSet<&str> =
             en_disco.iter().map(|a| a.ruta.as_str()).collect();
@@ -221,7 +301,8 @@ impl Bd {
                 .collect::<Result<_, _>>()?
         };
         let mut st = con.prepare(
-            "SELECT ruta, tamano, modificado, analisis, clave FROM archivos ORDER BY ruta",
+            "SELECT ruta, tamano, modificado, analisis, clave, clave_carpeta
+             FROM archivos ORDER BY ruta",
         )?;
         let filas = st.query_map([], |r| {
             Ok((
@@ -230,11 +311,12 @@ impl Bd {
                 r.get::<_, i64>(2)?,
                 r.get::<_, String>(3)?,
                 r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
             ))
         })?;
         let mut archivos = Vec::new();
         for fila in filas {
-            let (ruta, tamaño, modificado, analisis, clave) = fila?;
+            let (ruta, tamaño, modificado, analisis, clave, clave_carpeta) = fila?;
             let analisis: Analisis = serde_json::from_str(&analisis).unwrap_or_default();
             let mut archivo = Archivo {
                 ruta,
@@ -258,7 +340,13 @@ impl Bd {
                     .filter(|_| !archivo.ignorado)
                     .and_then(|e| u32::try_from(i64::from(e) + i64::from(regla.desfase)).ok())
                     .filter(|&e| e > 0);
-            } else if let Some((id, titulo)) = busquedas.get(&clave) {
+            } else if archivo.analisis.extra {
+                // Openings, endings, avances…: ignorados sin necesidad de regla.
+                archivo.ignorado = true;
+            } else if let Some((id, titulo)) = busquedas
+                .get(&clave)
+                .or_else(|| busquedas.get(&clave_carpeta))
+            {
                 archivo.origen = Some(Origen::Automatico);
                 archivo.media_id = Some(*id);
                 archivo.titulo_anime = titulo.clone();
@@ -276,6 +364,59 @@ impl Bd {
                 r.get(0)
             })
             .optional()?)
+    }
+}
+
+/// Cambiar al modificar el análisis de nombres: fuerza a reanalizar la biblioteca al arrancar.
+const VERSION_ANALISIS: &str = "2";
+
+/// Resultado de analizar la ruta de un archivo.
+pub struct AnalisisRuta {
+    pub analisis: Analisis,
+    pub clave: String,
+    /// Clave del título de la carpeta que lo contiene ("" si no hay carpeta o no aporta nada).
+    pub clave_carpeta: String,
+    texto_carpeta: String,
+}
+
+impl AnalisisRuta {
+    /// Pares (clave, texto) que hay que buscar en AniList para este archivo.
+    pub fn busquedas(&self) -> Vec<(String, String)> {
+        if self.analisis.extra {
+            return Vec::new();
+        }
+        let mut v = vec![(self.clave.clone(), self.analisis.busqueda())];
+        if !self.clave_carpeta.is_empty() {
+            v.push((self.clave_carpeta.clone(), self.texto_carpeta.clone()));
+        }
+        v
+    }
+}
+
+/// Analiza el nombre del archivo y, como alternativa, el de su carpeta
+/// (p. ej. «KiseKoi - S02E01.mkv» dentro de «Sono Bisque Doll wa Koi o Suru (Season 02)»).
+pub fn analizar_ruta(ruta: &str) -> AnalisisRuta {
+    let (carpeta, nombre_archivo) = ruta.rsplit_once('/').unwrap_or(("", ruta));
+    let analisis = nombre::analizar(nombre_archivo);
+    let c = clave(&analisis);
+    let (mut clave_carpeta, mut texto_carpeta) = (String::new(), String::new());
+    if let Some(dir) = carpeta.rsplit('/').next().filter(|d| !d.is_empty()) {
+        let mut a = nombre::analizar(dir);
+        // Si el archivo indica la temporada (S02E01), vale también para la carpeta.
+        if a.temporada.is_none() {
+            a.temporada = analisis.temporada;
+        }
+        let cc = clave(&a);
+        if !cc.is_empty() && cc != c {
+            clave_carpeta = cc;
+            texto_carpeta = a.busqueda();
+        }
+    }
+    AnalisisRuta {
+        analisis,
+        clave: c,
+        clave_carpeta,
+        texto_carpeta,
     }
 }
 
@@ -311,6 +452,58 @@ mod tests {
     }
 
     #[test]
+    fn titulo_de_carpeta_como_alternativa_y_extras() {
+        let bd = Bd::en_memoria().unwrap();
+        let carpeta = "[Judas] Sono Bisque Doll wa Koi o Suru (My Dress-Up Darling) (Season 02) [1080p][HEVC x265 10bit]";
+        bd.sincronizar(&[
+            disco(&format!("{carpeta}/[Judas] KiseKoi - S02E01v2.mkv")),
+            disco(&format!(
+                "{carpeta}/Extras/[Judas] Sono Bisque Doll wa Koi wo Suru - NCED.mkv"
+            )),
+        ])
+        .unwrap();
+        // «KiseKoi» no está en AniList, pero el título de la carpeta sí.
+        bd.guardar_busqueda(
+            &nombre::normalizar("Sono Bisque Doll wa Koi wo Suru Season 2"),
+            Some(154768),
+            Some("Sono Bisque Doll wa Koi wo Suru Season 2"),
+        )
+        .unwrap();
+        let b = bd.biblioteca().unwrap();
+        let ep = b.iter().find(|a| a.ruta.ends_with("S02E01v2.mkv")).unwrap();
+        assert_eq!((ep.media_id, ep.episodio), (Some(154768), Some(1)));
+        let nced = b.iter().find(|a| a.ruta.ends_with("NCED.mkv")).unwrap();
+        assert!(nced.ignorado && nced.media_id.is_none());
+        assert!(bd.por_emparejar().unwrap().is_empty());
+    }
+
+    #[test]
+    fn reanaliza_al_cambiar_la_version() {
+        let bd = Bd::en_memoria().unwrap();
+        bd.sincronizar(&[disco(
+            "X/[A] ReːZero kara Hajimeru Isekai Seikatsu - 01 [BD].mkv",
+        )])
+        .unwrap();
+        bd.guardar_busqueda("rezero", None, None).unwrap();
+        // Simular una base de datos de una versión anterior.
+        bd.con()
+            .execute(
+                "UPDATE archivos SET clave = 'rezero', clave_carpeta = ''",
+                [],
+            )
+            .unwrap();
+        assert!(bd.reanalizar_si_hace_falta().unwrap());
+        assert!(!bd.reanalizar_si_hace_falta().unwrap());
+        let clave = bd
+            .clave_de("X/[A] ReːZero kara Hajimeru Isekai Seikatsu - 01 [BD].mkv")
+            .unwrap()
+            .unwrap();
+        assert_eq!(clave, "re zero kara hajimeru isekai seikatsu");
+        // La búsqueda fallida se olvida para reintentarla.
+        assert!(bd.busqueda("rezero").unwrap().is_none());
+    }
+
+    #[test]
     fn sincroniza_y_resuelve_reglas() {
         let bd = Bd::en_memoria().unwrap();
         let nuevas = bd
@@ -321,7 +514,11 @@ mod tests {
                 disco("Otros/NCOP.mkv"),
             ])
             .unwrap();
-        assert_eq!(nuevas.len(), 4);
+        // Título del archivo y de la carpeta de cada uno; el NCOP es un extra y no se busca.
+        let claves: Vec<&str> = nuevas.iter().map(|(c, _)| c.as_str()).collect();
+        assert!(claves.contains(&"sousou no frieren") && claves.contains(&"frieren"));
+        assert!(claves.contains(&"algo raro"));
+        assert!(!claves.contains(&"ncop"));
         // Sin cambios: nada nuevo.
         let nuevas = bd
             .sincronizar(&[

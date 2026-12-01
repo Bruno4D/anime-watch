@@ -94,17 +94,15 @@ async fn main() -> Result<()> {
 
     tokio::spawn(emparejar::trabajar(estado.clone(), rx));
     info!("biblioteca: {}", estado.config.biblioteca.display());
+    if estado.bd.reanalizar_si_hace_falta()? {
+        info!("analizador de nombres actualizado: biblioteca reanalizada");
+    }
     escaner::escanear(&estado)
         .await
         .context("primer escaneo de la biblioteca")?;
     // Volver a encolar lo que quedó sin identificar (p. ej. si no había conexión).
-    for a in estado
-        .bd
-        .biblioteca()?
-        .iter()
-        .filter(|a| a.sin_identificar())
-    {
-        estado.emparejar(bd::clave(&a.analisis), a.analisis.busqueda());
+    for (clave, texto) in estado.bd.por_emparejar()? {
+        estado.emparejar(clave, texto);
     }
     let vigilante = estado.clone();
     tokio::spawn(async move {

@@ -20,6 +20,9 @@ pub struct Analisis {
     pub grupo: Option<String>,
     pub resolucion: Option<String>,
     pub version: Option<u32>,
+    /// Opening/ending sin créditos, avances, menús…: no es un episodio.
+    #[serde(default)]
+    pub extra: bool,
 }
 
 impl Analisis {
@@ -62,6 +65,19 @@ re!(
     r"(?i)\s+(?:Season\s*(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)\s+Season)$"
 );
 re!(
+    TEMPORADA_ETIQUETA,
+    r"(?i)^[\[(](?:Season\s*(\d{1,2})|S(\d{1,2}))[\])]$"
+);
+re!(
+    EXTRA,
+    r"(?i)\s+[-–]\s+(?:NC\s?(?:OP|ED)|Creditless\b.*|OP|ED|PV|CM|Preview|Trailer|Teaser|Menu)\s*\d*$"
+);
+re!(
+    EXTRA_SOLO,
+    r"(?i)^(?:NC\s?(?:OP|ED)|Creditless\b.*|OP|ED|PV|CM|Preview|Trailer|Teaser|Menu)\s*\d*$"
+);
+re!(PELICULA, r"(?i)\s+[-–]\s+Movie(?:\s+\d{1,2})?$");
+re!(
     BASURA_TECNICA,
     r"(?i)\b(?:web(?:-?dl|rip)?|bluray|bd(?:rip)?|hevc|x26[45]|h\.?26[45]|aac\d?(?:\.\d)?|flac|opus|10-?bit|multi-?subs?|dual[- ]audio)\b.*$"
 );
@@ -88,6 +104,13 @@ pub fn analizar(nombre: &str) -> Analisis {
     // Resolución, en etiquetas o en el texto.
     if let Some(m) = RESOLUCION.captures(&texto) {
         a.resolucion = Some(m[1].to_lowercase());
+    }
+
+    // Temporada dentro de una etiqueta: «(Season 02)», «[S2]».
+    for m in ETIQUETA.find_iter(&texto) {
+        if let Some(c) = TEMPORADA_ETIQUETA.captures(m.as_str()) {
+            a.temporada = c.get(1).or(c.get(2)).and_then(|v| v.as_str().parse().ok());
+        }
     }
 
     // Quitar todas las etiquetas ([…], (…), {…}).
@@ -137,6 +160,19 @@ pub fn analizar(nombre: &str) -> Analisis {
         }
     }
 
+    // Extras: «Título - NCOP», «Título - NCED 2», «Título - PV»…
+    if let Some(c) = EXTRA.captures(&a.titulo) {
+        a.extra = true;
+        a.titulo = a.titulo[..c.get(0).unwrap().start()].to_string();
+    } else if a.episodio.is_none() && EXTRA_SOLO.is_match(&a.titulo) {
+        a.extra = true;
+    }
+
+    // Películas: «Título - Movie», «Título - Movie 01».
+    if let Some(c) = PELICULA.captures(&a.titulo) {
+        a.titulo = a.titulo[..c.get(0).unwrap().start()].to_string();
+    }
+
     // Temporada en el título: «Título S2», «Título Season 2», «Título 2nd Season».
     if a.temporada.is_none() {
         if let Some(c) = TEMPORADA_S.captures(&a.titulo) {
@@ -166,17 +202,42 @@ re!(S_TEMPORADA, r"\bs(\d{1,2})\b");
 /// Forma canónica de un título para comparar: minúsculas, sin puntuación, y las distintas
 /// formas de indicar la temporada unificadas («2nd Season», «S2» → «season 2»).
 pub fn normalizar(titulo: &str) -> String {
-    let minus: String = titulo
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
-        .collect();
+    let mut minus = String::with_capacity(titulo.len());
+    for c in titulo.to_lowercase().chars() {
+        match c {
+            // Romanización con macrones: «Sōsō» = «Sousou».
+            'ō' | 'ô' => minus.push_str("ou"),
+            'ū' | 'û' => minus.push_str("uu"),
+            'ā' | 'â' => minus.push_str("aa"),
+            'ē' | 'ê' => minus.push_str("ee"),
+            'ī' | 'î' => minus.push_str("ii"),
+            // Sustitutos de «:» en nombres de archivo de Windows (ː, ꞉, ∶, ：): para Unicode
+            // algunos son letras, así que hay que tratarlos como separadores a mano.
+            'ː' | '꞉' | '∶' | '：' => minus.push(' '),
+            c if c.is_alphanumeric() => minus.push(c),
+            _ => minus.push(' '),
+        }
+    }
     let s = colapsar(&minus);
     let s = ORDINAL_TEMPORADA.replace_all(&s, "season $1");
     let s = S_TEMPORADA.replace_all(&s, "season $1");
     // «season 1» no aporta nada.
-    colapsar(&s.replace("season 1", " "))
+    let s = TEMPORADA_UNO.replace_all(&s, " ");
+    // La partícula を se romaniza «wo» u «o»: unificar.
+    let s = PARTICULA_WO.replace_all(&s, "o");
+    colapsar(&s)
 }
+
+/// Variante de la clave en la que un número final suelto es la temporada:
+/// «re zero kara hajimeru isekai seikatsu 2» → «… season 2». None si no aplica.
+pub fn variante_temporada(clave: &str) -> Option<String> {
+    let c = NUMERO_FINAL_TEMPORADA.captures(clave)?;
+    Some(format!("{} season {}", &clave[..c.get(0)?.start()], &c[1]))
+}
+
+re!(TEMPORADA_UNO, r"\bseason 1\b");
+re!(PARTICULA_WO, r"\bwo\b");
+re!(NUMERO_FINAL_TEMPORADA, r"\s([2-9])$");
 
 #[cfg(test)]
 mod tests {
@@ -313,6 +374,69 @@ mod tests {
             "re zero starting life"
         );
         assert_eq!(normalizar("Frieren Season 1"), "frieren");
+    }
+
+    #[test]
+    fn temporada_en_etiqueta_de_carpeta() {
+        let r = a(
+            "[Judas] Sono Bisque Doll wa Koi o Suru (My Dress-Up Darling) (Season 02) [1080p][HEVC x265 10bit]",
+        );
+        assert_eq!(r.titulo, "Sono Bisque Doll wa Koi o Suru");
+        assert_eq!(r.temporada, Some(2));
+    }
+
+    #[test]
+    fn extras() {
+        let r = a("[Judas] Sono Bisque Doll wa Koi wo Suru - NCED.mkv");
+        assert!(r.extra);
+        assert_eq!(r.titulo, "Sono Bisque Doll wa Koi wo Suru");
+        assert!(a("[Grupo] Frieren - NCOP 2 [1080p].mkv").extra);
+        assert!(a("NCOP1.mkv").extra);
+        assert!(!a("[SubsPlease] Sousou no Frieren - 01 (1080p).mkv").extra);
+        // «OP» dentro del título no es un extra.
+        assert!(!a("[Grupo] One Piece - 1100 [1080p].mkv").extra);
+    }
+
+    #[test]
+    fn peliculas() {
+        let r = a("[Erai-raws] Look Back - Movie [1080p][HEVC][Multiple Subtitle][F80D4C5D].mkv");
+        assert_eq!(r.titulo, "Look Back");
+        let r = a(
+            "[Erai-raws] Kimetsu no Yaiba - Mugenjou Hen - Movie 01 [1080p CR WEBRip HEVC AAC][MultiSub][8E47462C].mkv",
+        );
+        assert_eq!(r.titulo, "Kimetsu no Yaiba - Mugenjou Hen");
+    }
+
+    #[test]
+    fn normalizacion_de_variantes() {
+        assert_eq!(
+            normalizar("ReːZero kara Hajimeru"),
+            normalizar("Re:Zero kara Hajimeru")
+        );
+        assert_eq!(
+            normalizar("Sound! Euphonium꞉ Ensemble Contest Arc"),
+            "sound euphonium ensemble contest arc"
+        );
+        assert_eq!(
+            normalizar("Sōsō no Frieren"),
+            normalizar("Sousou no Frieren")
+        );
+        assert_eq!(
+            normalizar("Sono Bisque Doll wa Koi o Suru Season 2"),
+            normalizar("Sono Bisque Doll wa Koi wo Suru Season 2")
+        );
+        // «season 12» no debe confundirse con «season 1».
+        assert_eq!(normalizar("Gintama Season 12"), "gintama season 12");
+    }
+
+    #[test]
+    fn numero_final_como_temporada() {
+        assert_eq!(
+            variante_temporada("re zero kara hajimeru isekai seikatsu 2").as_deref(),
+            Some("re zero kara hajimeru isekai seikatsu season 2")
+        );
+        assert_eq!(variante_temporada("mob psycho 100"), None);
+        assert_eq!(variante_temporada("frieren"), None);
     }
 
     #[test]

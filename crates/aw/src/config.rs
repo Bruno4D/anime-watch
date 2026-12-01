@@ -27,6 +27,7 @@ fn ruta_cache_lista() -> Result<PathBuf> {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
     pub anilist: ConfigAnilist,
@@ -38,6 +39,7 @@ pub struct Config {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConfigServidor {
     /// Por ejemplo `http://192.168.1.10:8081` (o la IP de WireGuard).
     pub url: String,
@@ -46,6 +48,7 @@ pub struct ConfigServidor {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConfigReproductor {
     /// Ejecutable de mpv.
     #[serde(default = "por_defecto_mpv")]
@@ -77,6 +80,7 @@ fn por_defecto_umbral() -> f64 {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConfigAnilist {
     /// Id del cliente creado en https://anilist.co/settings/developer
     pub client_id: Option<String>,
@@ -209,4 +213,20 @@ fn escribir(ruta: &PathBuf, datos: &[u8], privado: bool) -> Result<()> {
     }
     fs::rename(&tmp, ruta)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opcion_en_la_seccion_equivocada_da_error() {
+        let mal = "[anilist]\nclient_id = \"1\"\nurl = \"http://x:8081\"\ntoken = \"t\"\n";
+        let e = toml::from_str::<Config>(mal).unwrap_err().to_string();
+        assert!(e.contains("unknown field"), "{e}");
+        let bien =
+            "[anilist]\nclient_id = \"1\"\n\n[servidor]\nurl = \"http://x:8081\"\ntoken = \"t\"\n";
+        let c: Config = toml::from_str(bien).unwrap();
+        assert_eq!(c.servidor.unwrap().url, "http://x:8081");
+    }
 }
