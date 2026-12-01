@@ -17,12 +17,24 @@ echo "==> Compilando aw-servidor para Ubuntu ($objetivo)…"
 (cd "$raiz" && cargo zigbuild --release -p aw-servidor --target "$objetivo")
 binario="$raiz/target/x86_64-unknown-linux-gnu/release/aw-servidor"
 
+# Una sola conexión SSH compartida por todos los pasos: la contraseña de SSH (si no usas
+# claves) se pide una vez en lugar de una por comando.
+control="$(mktemp -d)"
+ssh_opts=(-o ControlMaster=auto -o "ControlPath=$control/%C" -o ControlPersist=120)
+cerrar_conexion() {
+    ssh "${ssh_opts[@]}" -O exit "$destino" 2>/dev/null || true
+    rm -rf "$control"
+}
+trap cerrar_conexion EXIT
+
+echo "==> Conectando con $destino…"
+tmp="$(ssh "${ssh_opts[@]}" "$destino" mktemp -d)"
+
 echo "==> Copiando al servidor…"
-tmp="$(ssh "$destino" mktemp -d)"
-scp -q "$binario" "$raiz/despliegue/aw-servidor.service" "$raiz/despliegue/config.ejemplo.toml" "$destino:$tmp/"
+scp -q "${ssh_opts[@]}" "$binario" "$raiz/despliegue/aw-servidor.service" "$raiz/despliegue/config.ejemplo.toml" "$destino:$tmp/"
 
 echo "==> Instalando (pedirá la contraseña de sudo)…"
-ssh -t "$destino" "
+ssh -t "${ssh_opts[@]}" "$destino" "
 set -e
 cd '$tmp'
 sudo install -m 755 aw-servidor /usr/local/bin/aw-servidor
