@@ -74,14 +74,14 @@ pub(super) fn dibujar_torrents(f: &mut Frame, app: &mut App, area: Rect) {
 fn dibujar_busqueda(f: &mut Frame, app: &App, area: Rect) {
     let t = &app.torrents;
     let [izq, der] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(area);
-    let mut spans = vec![
-        Span::styled(" nyaa: ", Style::new().fg(ACENTO).bold()),
-        Span::styled(t.consulta.clone(), Style::new().bold()),
-    ];
+    let mut spans = vec![Span::styled(" nyaa: ", Style::new().fg(ACENTO).bold())];
+    spans.extend(t.consulta.spans(
+        Style::new().bold(),
+        t.editando.then(|| Style::new().fg(ACENTO)),
+    ));
     if t.editando {
-        spans.push(Span::styled("▏", Style::new().fg(ACENTO)));
         spans.push(Span::styled(
-            "   Intro: buscar · Esc: dejar de escribir",
+            "   Intro: buscar · Esc: cancelar",
             Style::new().dark_gray(),
         ));
     } else if t.buscando {
@@ -89,6 +89,11 @@ fn dibujar_busqueda(f: &mut Frame, app: &App, area: Rect) {
     } else if t.consulta.is_empty() {
         spans.push(Span::styled(
             "pulsa / para buscar (o b desde la Lista)",
+            Style::new().dark_gray(),
+        ));
+    } else {
+        spans.push(Span::styled(
+            "   / nueva búsqueda · e editar",
             Style::new().dark_gray(),
         ));
     }
@@ -353,7 +358,7 @@ fn dibujar_descargas(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(tabla, interior);
 }
 
-pub(super) fn dibujar_confirmar_descarga(f: &mut Frame, c: &ConfirmarDescarga) {
+pub(super) fn dibujar_confirmar_descarga(f: &mut Frame, c: &ConfirmarDescarga, comprobando: bool) {
     let r = &c.resultado;
     let (texto_subs, color_subs) = etiqueta_subs(&c.comprobacion);
     let mut lineas = vec![
@@ -365,6 +370,8 @@ pub(super) fn dibujar_confirmar_descarga(f: &mut Frame, c: &ConfirmarDescarga) {
             Span::styled(
                 if c.comprobacion.confirmado {
                     "  (según la página del torrent)"
+                } else if comprobando {
+                    "  (comprobando la página del torrent…)"
                 } else {
                     "  (sin confirmar, solo por el título)"
                 },

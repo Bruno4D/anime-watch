@@ -109,7 +109,10 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
         }
         Modo::Vincular(_) => biblioteca::dibujar_vincular(f, app),
         Modo::Confirmar(c) => dibujar_confirmacion(f, c),
-        Modo::Descargar(c) => torrents::dibujar_confirmar_descarga(f, c),
+        Modo::Descargar(c) => {
+            let comprobando = app.torrents.comprobando(c.resultado.id);
+            torrents::dibujar_confirmar_descarga(f, c, comprobando)
+        }
         Modo::Ayuda => dibujar_ayuda(f),
         Modo::Normal | Modo::Filtro => {}
     }
@@ -768,12 +771,16 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
     let [izq, der] = Layout::horizontal([Constraint::Min(0), Constraint::Length(28)]).areas(area);
 
     let izquierda = if let Modo::Filtro = app.modo {
-        Line::from(vec![
-            Span::styled(" / ", Style::new().fg(ACENTO).bold()),
-            Span::raw(app.filtro_actual().to_string()),
-            Span::styled("▏", Style::new().fg(ACENTO)),
-            Span::styled("   Intro: aceptar · Esc: borrar", Style::new().dark_gray()),
-        ])
+        let mut spans = vec![Span::styled(" / ", Style::new().fg(ACENTO).bold())];
+        spans.extend(
+            app.filtro_actual()
+                .spans(Style::new(), Some(Style::new().fg(ACENTO))),
+        );
+        spans.push(Span::styled(
+            "   Intro: aceptar · Esc: borrar",
+            Style::new().dark_gray(),
+        ));
+        Line::from(spans)
     } else if let Some(aviso) = &app.aviso {
         let color = if aviso.error {
             Color::Red
@@ -794,7 +801,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
                 " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · espacio marcar · d borrar · ? ayuda"
             }
             (Seccion::Torrents, _) => {
-                " Tab sección · / buscar · ↑/↓ elegir · Intro descargar · c comprobar · a ver en nyaa · ? ayuda"
+                " Tab sección · / nueva búsqueda · e editar · ↑/↓ elegir · Intro descargar · c comprobar · a ver en nyaa · ? ayuda"
             }
         };
         Line::from(Span::styled(ayuda, Style::new().dark_gray()))
@@ -879,9 +886,13 @@ fn dibujar_ayuda(f: &mut Frame) {
         ("espacio  *", "biblioteca: marcar uno / todos"),
         ("d  Supr", "biblioteca: borrar marcados"),
         ("+  /  -", "episodio siguiente / anterior"),
-        ("e", "cambiar estado"),
+        ("e", "cambiar estado · Torrents: editar la búsqueda"),
         ("s", "puntuar (0-10)"),
-        ("/", "filtrar por título"),
+        ("/", "filtrar · Torrents: búsqueda nueva"),
+        (
+            "←/→  Inicio/Fin",
+            "al escribir: mover el cursor (Ctrl+W/U borra)",
+        ),
         ("o", "elegir orden"),
         ("a", "abrir en AniList"),
         ("r", "recargar desde AniList"),

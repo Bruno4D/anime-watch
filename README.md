@@ -139,12 +139,15 @@ Búsqueda en nyaa.si y descarga con el qBittorrent del servidor.
 
 - Desde la **Lista** o la **ficha**, `b` busca el anime seleccionado (por su título en romaji) y
   resalta el **siguiente episodio** que te toca.
-- En la sección, `/` para escribir otra búsqueda e `Intro` para buscar.
+- En la sección, `/` empieza una búsqueda nueva (en blanco y sin anime asociado) y `e` edita la
+  actual; `Intro` busca y `Esc` deja la búsqueda como estaba.
 - La columna **Subs** indica si hay subtítulos en español:
   - `✔ CAST` castellano **confirmado** leyendo la página del torrent (p. ej. Erai-raws lista
     «Spanish (CR_Spanish)» y «Spanish (CR_Spanish(Latin_America))»), `CAST?` solo por el título;
   - `MULTI?` probable (multi-sub sin confirmar), `?` no se sabe, `LAT` solo latino, `✗` sin español.
-  Los 8 primeros resultados y el que selecciones se comprueban solos; `c` vuelve a comprobar.
+  Los 8 primeros resultados y el que selecciones se comprueban solos, y al pulsar `Intro` se
+  comprueba antes de confirmar; `c` vuelve a comprobar. El resultado solo cambia la etiqueta:
+  los torrents no se mueven de sitio mientras se comprueban.
 - Orden: el episodio buscado, después castellano, después tus grupos y resolución preferidos
   (`[descargas]` en la config) y por último semillas.
 - `Intro` descarga: se guarda en `biblioteca/<título del anime>` y esa carpeta queda vinculada al
@@ -173,6 +176,11 @@ Crunchyroll y Erai-raws.
 
 Necesita ffmpeg en el servidor: `sudo apt install ffmpeg` (sin él, todo lo demás funciona y la
 Biblioteca lo indica).
+
+## Escribir
+
+En los filtros y búsquedas, `←/→` mueven el cursor (`Ctrl+←/→` por palabras), `Inicio`/`Fin`,
+`Supr`, `Ctrl+W` borra la palabra anterior y `Ctrl+U`/`Ctrl+K` hasta el principio/final.
 
 ## Archivos
 

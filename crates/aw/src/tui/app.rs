@@ -17,6 +17,7 @@ use crate::config::{self, Config, ConfigReproductor, Sesion};
 use crate::lista;
 use crate::reproductor;
 use crate::servidor::{self, Descargados, Servidor};
+use crate::tui::campo::{Campo, Edicion};
 
 mod biblioteca;
 mod borrado;
@@ -218,8 +219,8 @@ pub struct App {
     pub entradas: Vec<Entrada>,
     pub grupo: Grupo,
     pub tabla: TableState,
-    pub filtro: String,
-    pub filtro_biblioteca: String,
+    pub filtro: Campo,
+    pub filtro_biblioteca: Campo,
     /// Archivos marcados en la Biblioteca (para borrar varios a la vez).
     pub marcados: std::collections::HashSet<String>,
 
@@ -293,8 +294,8 @@ impl App {
             entradas,
             grupo: Grupo::Viendo,
             tabla: TableState::default(),
-            filtro: String::new(),
-            filtro_biblioteca: String::new(),
+            filtro: Campo::default(),
+            filtro_biblioteca: Campo::default(),
             marcados: Default::default(),
             torrents: VistaTorrents::default(),
             config_descargas: config.descargas,
@@ -1020,14 +1021,14 @@ impl App {
     }
 
     /// Texto del filtro de la sección actual (la lista y la biblioteca tienen el suyo).
-    pub fn filtro_actual(&self) -> &str {
+    pub fn filtro_actual(&self) -> &Campo {
         match self.seccion {
             Seccion::Biblioteca => &self.filtro_biblioteca,
             _ => &self.filtro,
         }
     }
 
-    fn filtro_actual_mut(&mut self) -> &mut String {
+    fn filtro_actual_mut(&mut self) -> &mut Campo {
         match self.seccion {
             Seccion::Biblioteca => &mut self.filtro_biblioteca,
             _ => &mut self.filtro,
@@ -1038,15 +1039,12 @@ impl App {
         match t.code {
             KeyCode::Enter => {}
             KeyCode::Esc => self.filtro_actual_mut().clear(),
-            KeyCode::Backspace => {
-                self.filtro_actual_mut().pop();
+            _ => {
                 self.modo = Modo::Filtro;
+                if self.filtro_actual_mut().tecla(&t) != Edicion::Cambiado {
+                    return;
+                }
             }
-            KeyCode::Char(c) => {
-                self.filtro_actual_mut().push(c);
-                self.modo = Modo::Filtro;
-            }
-            _ => self.modo = Modo::Filtro,
         }
         match self.seccion {
             Seccion::Biblioteca => {
@@ -1286,7 +1284,11 @@ mod tests {
         // El servidor termina de analizarlo: solo tiene latino → aviso.
         app.recibir(Mensaje::Biblioteca(Ok(biblioteca(Some(Subs::Latino)))));
         let aviso = app.aviso.as_ref().expect("debería avisar");
-        assert!(aviso.error && aviso.texto.contains("solo latino"), "{}", aviso.texto);
+        assert!(
+            aviso.error && aviso.texto.contains("solo latino"),
+            "{}",
+            aviso.texto
+        );
         // No se repite en la siguiente recarga.
         app.aviso = None;
         app.recibir(Mensaje::Biblioteca(Ok(biblioteca(Some(Subs::Latino)))));

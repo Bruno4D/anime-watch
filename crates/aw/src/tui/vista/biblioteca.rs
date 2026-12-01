@@ -354,11 +354,11 @@ pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App) {
         PasoVinculo::Buscar => {
             let [entrada, lista] =
                 Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).areas(cuerpo);
-            let mut spans = vec![
-                Span::styled("Buscar: ", Style::new().fg(ACENTO)),
-                Span::styled(v.consulta.clone(), Style::new().bold()),
-                Span::styled("▏", Style::new().fg(ACENTO)),
-            ];
+            let mut spans = vec![Span::styled("Buscar: ", Style::new().fg(ACENTO))];
+            spans.extend(
+                v.consulta
+                    .spans(Style::new().bold(), Some(Style::new().fg(ACENTO))),
+            );
             if v.buscando {
                 spans.push(Span::styled("   buscando…", Style::new().dark_gray()));
             } else if let Some(e) = &v.error {

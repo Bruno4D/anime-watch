@@ -48,7 +48,7 @@ pub struct Candidato {
 pub struct Vinculo {
     pub archivo: Archivo,
     pub paso: PasoVinculo,
-    pub consulta: String,
+    pub consulta: Campo,
     pub candidatos: Vec<Candidato>,
     pub lista: ListState,
     pub buscando: bool,
@@ -414,7 +414,7 @@ impl App {
         let mut v = Box::new(Vinculo {
             archivo,
             paso: PasoVinculo::Buscar,
-            consulta,
+            consulta: Campo::new(consulta),
             candidatos: Vec::new(),
             lista: ListState::default(),
             buscando: false,
@@ -526,21 +526,24 @@ impl App {
 
     pub(super) fn tecla_vincular(&mut self, t: KeyEvent, mut v: Box<Vinculo>) {
         // En los dos pasos: Ctrl+A abre el candidato en AniList, Ctrl+P abre el archivo en mpv.
+        // El resto de combinaciones con Ctrl (Ctrl+W, Ctrl+U…) editan la búsqueda.
         if t.modifiers.contains(KeyModifiers::CONTROL) {
             match t.code {
                 KeyCode::Char('a') => {
                     if let Some(id) = v.elegido().and_then(|c| c.media_id) {
                         Self::abrir_en_anilist(id);
                     }
+                    self.modo = Modo::Vincular(v);
+                    return;
                 }
                 KeyCode::Char('p') => {
                     let archivo = v.archivo.clone();
                     self.ver_archivo(&archivo);
+                    self.modo = Modo::Vincular(v);
+                    return;
                 }
                 _ => {}
             }
-            self.modo = Modo::Vincular(v);
-            return;
         }
         match v.paso {
             PasoVinculo::Buscar => match t.code {
@@ -564,17 +567,12 @@ impl App {
                     v.lista.select(Some(i));
                     Self::previsualizar_candidato(&mut v);
                 }
-                KeyCode::Backspace => {
-                    v.consulta.pop();
-                    v.buscar_en = Some(Instant::now() + ESPERA_BUSQUEDA);
-                    self.reconstruir_candidatos(&mut v);
+                _ => {
+                    if v.consulta.tecla(&t) == Edicion::Cambiado {
+                        v.buscar_en = Some(Instant::now() + ESPERA_BUSQUEDA);
+                        self.reconstruir_candidatos(&mut v);
+                    }
                 }
-                KeyCode::Char(c) => {
-                    v.consulta.push(c);
-                    v.buscar_en = Some(Instant::now() + ESPERA_BUSQUEDA);
-                    self.reconstruir_candidatos(&mut v);
-                }
-                _ => {}
             },
             PasoVinculo::Alcance => match t.code {
                 KeyCode::Esc => v.paso = PasoVinculo::Buscar,

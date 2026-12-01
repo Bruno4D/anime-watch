@@ -1,6 +1,7 @@
 //! Interfaz de terminal (Ratatui).
 
 mod app;
+mod campo;
 mod vista;
 
 use std::time::Duration;

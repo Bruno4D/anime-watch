@@ -6,6 +6,7 @@ use aw_comun::nyaa::{Comprobacion, Resultado, Subs};
 
 use super::*;
 use crate::config::ConfigDescargas;
+use crate::tui::campo::Campo;
 
 /// Cuántos de los primeros resultados se comprueban automáticamente.
 const COMPROBAR_AUTOMATICOS: usize = 8;
@@ -32,8 +33,10 @@ pub struct ConfirmarDescarga {
 
 #[derive(Default)]
 pub struct VistaTorrents {
-    pub consulta: String,
+    pub consulta: Campo,
     pub editando: bool,
+    /// Búsqueda y objetivo de antes de empezar a escribir, para recuperarlos con Esc.
+    anterior: Option<(Campo, Option<Objetivo>)>,
     pub resultados: Vec<Resultado>,
     pub tabla: TableState,
     pub buscando: bool,
@@ -78,10 +81,10 @@ impl VistaTorrents {
         }
     }
 
-    /// Ordena: episodio buscado, subtítulos (castellano primero), grupo y resolución
-    /// preferidos, y semillas. Mantiene seleccionado el mismo torrent.
+    /// Ordena al recibir los resultados: episodio buscado, subtítulos según el título
+    /// (castellano primero), grupo y resolución preferidos, y semillas. Las comprobaciones
+    /// que llegan después solo cambian la etiqueta, no la posición.
     fn ordenar(&mut self, prefs: &ConfigDescargas) {
-        let sel = self.seleccionado().map(|r| r.id);
         let grupo = |r: &Resultado| {
             let g = r.analisis.grupo.as_deref().unwrap_or("").to_lowercase();
             prefs
@@ -96,7 +99,7 @@ impl VistaTorrents {
         };
         let mut v = std::mem::take(&mut self.resultados);
         v.sort_by_cached_key(|r| {
-            let c = self.comprobacion(r);
+            let c = &r.comprobacion;
             (
                 std::cmp::Reverse(self.tiene_episodio(r)),
                 std::cmp::Reverse(c.subs.puntos()),
@@ -107,10 +110,20 @@ impl VistaTorrents {
             )
         });
         self.resultados = v;
-        let pos = sel
-            .and_then(|id| self.resultados.iter().position(|r| r.id == id))
-            .or((!self.resultados.is_empty()).then_some(0));
-        self.tabla.select(pos);
+        self.tabla
+            .select((!self.resultados.is_empty()).then_some(0));
+        *self.tabla.offset_mut() = 0;
+    }
+
+    /// Empieza a escribir: con la búsqueda en blanco (y sin anime objetivo, porque se busca
+    /// otra cosa) o editando la actual.
+    pub fn empezar_a_escribir(&mut self, en_blanco: bool) {
+        self.anterior = Some((self.consulta.clone(), self.objetivo.clone()));
+        if en_blanco {
+            self.consulta.clear();
+            self.objetivo = None;
+        }
+        self.editando = true;
     }
 }
 
@@ -137,8 +150,9 @@ impl App {
             titulo: e.media.titulo.preferido.clone(),
             episodio,
         });
-        self.torrents.consulta = consulta;
+        self.torrents.consulta = Campo::new(consulta);
         self.torrents.editando = false;
+        self.torrents.anterior = None;
         self.seccion = Seccion::Torrents;
         self.buscar_torrents();
     }
@@ -174,8 +188,6 @@ impl App {
         match r {
             Ok(rs) => {
                 self.torrents.resultados = rs;
-                self.torrents.tabla.select(None);
-                *self.torrents.tabla.offset_mut() = 0;
                 let prefs = self.config_descargas.clone();
                 self.torrents.ordenar(&prefs);
                 // Comprobar automáticamente los primeros.
@@ -217,9 +229,13 @@ impl App {
             Ok(c) => Carga::Lista(c),
             Err(e) => Carga::Error(e),
         };
+        // Si el diálogo de descarga de ese torrent está abierto, actualizarlo.
+        if let (Modo::Descargar(c), Carga::Lista(Some(nueva))) = (&mut self.modo, &carga)
+            && c.resultado.id == id
+        {
+            c.comprobacion = nueva.clone();
+        }
         self.torrents.comprobaciones.insert(id, carga);
-        let prefs = self.config_descargas.clone();
-        self.torrents.ordenar(&prefs);
     }
 
     pub(super) fn refrescar_descargas(&mut self) {
@@ -275,6 +291,9 @@ impl App {
         let Some(r) = self.torrents.seleccionado().cloned() else {
             return;
         };
+        // Si aún no se ha mirado su página, comprobarlo ya (el diálogo se actualiza al llegar).
+        self.torrents.comprobar_en = None;
+        self.comprobar_torrent(r.id);
         let comprobacion = self.torrents.comprobacion(&r);
         let objetivo = self.torrents.objetivo.clone();
         // Carpeta de la serie: el título del anime en AniList, o el del torrent.
@@ -333,14 +352,20 @@ impl App {
             match t.code {
                 KeyCode::Enter => {
                     self.torrents.editando = false;
+                    self.torrents.anterior = None;
                     self.buscar_torrents();
                 }
-                KeyCode::Esc => self.torrents.editando = false,
-                KeyCode::Backspace => {
-                    self.torrents.consulta.pop();
+                KeyCode::Esc => {
+                    // Dejar la búsqueda como estaba.
+                    self.torrents.editando = false;
+                    if let Some((consulta, objetivo)) = self.torrents.anterior.take() {
+                        self.torrents.consulta = consulta;
+                        self.torrents.objetivo = objetivo;
+                    }
                 }
-                KeyCode::Char(c) => self.torrents.consulta.push(c),
-                _ => {}
+                _ => {
+                    self.torrents.consulta.tecla(&t);
+                }
             }
             return;
         }
@@ -348,9 +373,8 @@ impl App {
             KeyCode::Char('q') => self.salir(),
             KeyCode::Esc if self.torrents.objetivo.is_some() => self.torrents.objetivo = None,
             KeyCode::Esc => self.salir(),
-            KeyCode::Char('/') => {
-                self.torrents.editando = true;
-            }
+            KeyCode::Char('/') => self.torrents.empezar_a_escribir(true),
+            KeyCode::Char('e') | KeyCode::Char('i') => self.torrents.empezar_a_escribir(false),
             KeyCode::Down | KeyCode::Char('j') => self.mover_torrents(1),
             KeyCode::Up | KeyCode::Char('k') => self.mover_torrents(-1),
             KeyCode::PageDown => self.mover_torrents(10),
@@ -395,6 +419,90 @@ pub fn etiqueta_subs(c: &Comprobacion) -> (&'static str, ratatui::style::Color) 
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let sesion = Sesion {
+            token: "x".into(),
+            usuario_id: 1,
+            usuario: "prueba".into(),
+        };
+        let mut app = App::new(sesion, Config::default(), tx, Picker::halfblocks());
+        app.seccion = Seccion::Torrents;
+        app
+    }
+
+    fn pulsar(app: &mut App, codigo: KeyCode) {
+        app.evento(Event::Key(codigo.into()));
+    }
+
+    fn ids(app: &App) -> Vec<u64> {
+        app.torrents.resultados.iter().map(|r| r.id).collect()
+    }
+
+    #[test]
+    fn las_comprobaciones_no_mueven_los_resultados() {
+        let mut app = app();
+        let rs = aw_comun::nyaa::parsear_rss(include_str!(
+            "../../../../aw-comun/tests/datos/nyaa_rss.xml"
+        ));
+        assert!(rs.len() >= 3);
+        app.nyaa_recibido(0, Ok(rs));
+        let antes = ids(&app);
+        pulsar(&mut app, KeyCode::Down);
+        let ultimo = *antes.last().unwrap();
+        // Llega «castellano confirmado» para el último: cambia su etiqueta, no su sitio.
+        app.comprobado_recibido(
+            ultimo,
+            Ok(Some(Comprobacion {
+                subs: Subs::Castellano,
+                confirmado: true,
+                detalle: vec![],
+            })),
+        );
+        assert_eq!(ids(&app), antes);
+        assert_eq!(app.torrents.tabla.selected(), Some(1));
+        let r = app.torrents.resultados.last().unwrap().clone();
+        assert_eq!(app.torrents.comprobacion(&r).subs, Subs::Castellano);
+    }
+
+    #[test]
+    fn busqueda_nueva_y_editar() {
+        let mut app = app();
+        app.torrents.consulta = Campo::new("sayonara lara");
+        app.torrents.objetivo = Some(Objetivo {
+            media_id: 1,
+            titulo: "Sayonara Lara".into(),
+            episodio: Some(3),
+        });
+
+        // «/» empieza en blanco y sin objetivo; Esc lo deja todo como estaba.
+        pulsar(&mut app, KeyCode::Char('/'));
+        assert!(app.torrents.editando);
+        assert!(app.torrents.consulta.is_empty());
+        assert!(app.torrents.objetivo.is_none());
+        pulsar(&mut app, KeyCode::Char('q')); // es texto, no salir
+        assert!(!app.saliendo());
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(!app.torrents.editando);
+        assert_eq!(app.torrents.consulta, "sayonara lara");
+        assert!(app.torrents.objetivo.is_some());
+
+        // «e» edita la búsqueda actual en cualquier posición.
+        pulsar(&mut app, KeyCode::Char('e'));
+        assert!(app.torrents.editando);
+        for _ in 0..4 {
+            pulsar(&mut app, KeyCode::Left);
+        }
+        pulsar(&mut app, KeyCode::Backspace);
+        assert_eq!(app.torrents.consulta, "sayonaralara");
+        assert!(app.torrents.objetivo.is_some());
+    }
+}
+
 /// Prueba contra un aw-servidor real (nyaa de verdad; solo lee las descargas de qBittorrent).
 /// `AW_PRUEBA_URL=… AW_PRUEBA_TOKEN=… cargo test -p aw torrents -- --ignored --nocapture`
 #[cfg(test)]
@@ -428,7 +536,7 @@ mod integracion {
             titulo: "Sayonara Lara".into(),
             episodio: Some(12),
         });
-        app.torrents.consulta = "sayonara lara".into();
+        app.torrents.consulta = Campo::new("sayonara lara");
         app.buscar_torrents();
         app.refrescar_descargas();
         // Recibir resultados, comprobaciones y descargas durante unos segundos.
