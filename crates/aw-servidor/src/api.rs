@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use aw_comun::api::{Alcance, Biblioteca, Estado as EstadoApi, Vincular};
+use aw_comun::api::{Alcance, Biblioteca, Borrar, Estado as EstadoApi, ResultadoBorrar, Vincular};
 use axum::{
     Json, Router,
     extract::{Request, State},
@@ -23,6 +23,7 @@ pub fn rutas(estado: Arc<Estado>) -> Router {
         .route("/estado", get(estado_api))
         .route("/biblioteca", get(biblioteca))
         .route("/vincular", post(vincular))
+        .route("/borrar", post(borrar))
         .route("/escanear", post(escanear));
     Router::new()
         .nest("/api", api)
@@ -109,6 +110,30 @@ async fn vincular(
     // Por si los episodios del archivo siguen la numeración de temporadas anteriores.
     estado.completar_medios();
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn borrar(
+    State(estado): State<Arc<Estado>>,
+    Json(b): Json<Borrar>,
+) -> Result<Json<ResultadoBorrar>, ErrorApi> {
+    let est = estado.clone();
+    let resultado = tokio::task::spawn_blocking(move || {
+        let indexados: std::collections::HashSet<String> =
+            est.bd.biblioteca()?.into_iter().map(|a| a.ruta).collect();
+        anyhow::Ok(crate::borrado::borrar(
+            &est.config.biblioteca,
+            &indexados,
+            &b.rutas,
+        ))
+    })
+    .await??;
+    tracing::info!(
+        "borrados {} archivo(s), {} error(es)",
+        resultado.borrados.len(),
+        resultado.errores.len()
+    );
+    crate::escaner::escanear(&estado).await?;
+    Ok(Json(resultado))
 }
 
 async fn escanear(State(estado): State<Arc<Estado>>) -> Result<StatusCode, ErrorApi> {

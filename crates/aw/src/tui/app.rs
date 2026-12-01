@@ -19,9 +19,11 @@ use crate::reproductor;
 use crate::servidor::{self, Descargados, Servidor};
 
 mod biblioteca;
+mod borrado;
 mod reproduccion;
 
 pub use biblioteca::{PasoVinculo, Vinculo, VistaBiblioteca};
+pub use borrado::Confirmacion;
 
 /// Tiempo de espera antes de enviar un cambio, para agrupar pulsaciones seguidas de `+`.
 const ESPERA_ENVIO: Duration = Duration::from_millis(1200);
@@ -44,6 +46,7 @@ pub enum Mensaje {
         episodio: u32,
         evento: reproductor::Evento,
     },
+    Borrado(Result<aw_comun::api::ResultadoBorrar, String>),
 }
 
 /// Estado de la conexión con aw-servidor.
@@ -122,6 +125,7 @@ pub enum Modo {
     Orden(ListState),
     Puntuacion(String),
     Vincular(Box<Vinculo>),
+    Confirmar(Box<Confirmacion>),
     Ayuda,
 }
 
@@ -207,6 +211,8 @@ pub struct App {
     pub tabla: TableState,
     pub filtro: String,
     pub filtro_biblioteca: String,
+    /// Archivos marcados en la Biblioteca (para borrar varios a la vez).
+    pub marcados: std::collections::HashSet<String>,
     pub orden: Orden,
     pub modo: Modo,
 
@@ -272,6 +278,7 @@ impl App {
             tabla: TableState::default(),
             filtro: String::new(),
             filtro_biblioteca: String::new(),
+            marcados: Default::default(),
             orden: Orden::Titulo,
             modo: Modo::Normal,
             ficha: None,
@@ -548,6 +555,7 @@ impl App {
                 episodio,
                 evento,
             } => self.evento_reproductor(media_id, episodio, evento),
+            Mensaje::Borrado(r) => self.borrado_recibido(r),
         }
     }
 
@@ -840,6 +848,7 @@ impl App {
             Modo::Orden(lista) => self.tecla_orden(tecla, lista),
             Modo::Puntuacion(texto) => self.tecla_puntuacion(tecla, texto),
             Modo::Vincular(v) => self.tecla_vincular(tecla, v),
+            Modo::Confirmar(c) => self.tecla_confirmar(tecla, *c),
         }
     }
 
@@ -910,6 +919,7 @@ impl App {
                 self.refrescar_biblioteca();
             }
             KeyCode::Char('p') => self.reproducir_siguiente(),
+            KeyCode::Char('x') => self.borrar_vistos(),
             _ => return false,
         }
         true
@@ -1178,6 +1188,98 @@ mod tests {
         pulsar(&mut app, KeyCode::Down);
         pulsar(&mut app, KeyCode::Esc);
         assert!(app.orden == Orden::Proximo);
+    }
+
+    fn archivo_de(ruta: &str, media_id: u64, ep: u32) -> Archivo {
+        Archivo {
+            ruta: ruta.into(),
+            tamaño: 1_073_741_824,
+            modificado: 0,
+            analisis: Default::default(),
+            media_id: Some(media_id),
+            titulo_anime: None,
+            episodio: Some(ep),
+            origen: None,
+            ignorado: false,
+        }
+    }
+
+    /// App con servidor configurado (las peticiones no llegan a hacerse en estos tests).
+    fn app_con_servidor() -> App {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let sesion = Sesion {
+            token: "x".into(),
+            usuario_id: 1,
+            usuario: "prueba".into(),
+        };
+        let config = Config {
+            servidor: Some(crate::config::ConfigServidor {
+                url: "http://127.0.0.1:9".into(),
+                token: "t".into(),
+            }),
+            ..Default::default()
+        };
+        let mut app = App::new(sesion, config, tx, Picker::halfblocks());
+        let mut e = entrada(7, "Serie", "FINISHED", None);
+        e.progreso = 2;
+        app.entradas = vec![e];
+        app.tabla.select(Some(0));
+        app.archivos = vec![
+            archivo_de("Serie/01.mkv", 7, 1),
+            archivo_de("Serie/02.mkv", 7, 2),
+            archivo_de("Serie/03.mkv", 7, 3),
+            archivo_de("Otra/01.mkv", 8, 1),
+        ];
+        app
+    }
+
+    #[test]
+    fn borrar_vistos_pide_confirmacion_y_se_puede_cancelar() {
+        let mut app = app_con_servidor();
+        pulsar(&mut app, KeyCode::Char('x'));
+        let Modo::Confirmar(c) = &app.modo else {
+            panic!("debería pedir confirmación")
+        };
+        // Solo los episodios ya vistos (progreso 2) de ese anime.
+        assert_eq!(c.rutas, ["Serie/01.mkv", "Serie/02.mkv"]);
+        assert!(c.titulo.contains("2.0 GB"), "{}", c.titulo);
+        // Cualquier tecla que no sea «s» cancela.
+        pulsar(&mut app, KeyCode::Enter);
+        assert!(matches!(app.modo, Modo::Normal));
+    }
+
+    #[test]
+    fn marcar_y_borrar_en_la_biblioteca() {
+        let mut app = app_con_servidor();
+        app.seccion = Seccion::Biblioteca;
+        app.vista_biblioteca = VistaBiblioteca::Todos;
+        app.tabla_biblioteca.select(Some(0));
+        // Sin marcas, «d» borra el seleccionado.
+        pulsar(&mut app, KeyCode::Char('d'));
+        let Modo::Confirmar(c) = &app.modo else {
+            panic!()
+        };
+        assert_eq!(c.rutas, ["Serie/01.mkv"]);
+        pulsar(&mut app, KeyCode::Esc);
+
+        // Espacio marca y baja; «d» borra los marcados.
+        pulsar(&mut app, KeyCode::Char(' '));
+        pulsar(&mut app, KeyCode::Char(' '));
+        assert_eq!(app.marcados.len(), 2);
+        pulsar(&mut app, KeyCode::Delete);
+        let Modo::Confirmar(c) = &app.modo else {
+            panic!()
+        };
+        assert_eq!(c.rutas, ["Serie/01.mkv", "Serie/02.mkv"]);
+        pulsar(&mut app, KeyCode::Char('n'));
+
+        // «*» con filtro marca todos los visibles; otra vez, los desmarca.
+        app.marcados.clear();
+        app.filtro_biblioteca = "otra".into();
+        pulsar(&mut app, KeyCode::Char('*'));
+        assert_eq!(app.marcados.len(), 1);
+        pulsar(&mut app, KeyCode::Char('*'));
+        assert!(app.marcados.is_empty());
     }
 
     #[test]

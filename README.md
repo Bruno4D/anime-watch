@@ -124,6 +124,12 @@ Los archivos del servidor, con dos vistas: **Sin identificar** y **Todos** (`←
    desde la temporada anterior (p. ej. `S2 - 25`), escribe el episodio real (1) y se aplicará
    el desfase a todos.
 
+**Borrar episodios del servidor**: en la Biblioteca, `Espacio` marca archivos, `*` marca todos
+los visibles (combínalo con `/`), y `d` o `Supr` borra los marcados (o el seleccionado si no hay
+marcas). En la Lista o la ficha, `x` borra los episodios ya vistos de ese anime. Siempre pide
+confirmación (con cuántos archivos y GB) y borra también los subtítulos externos y las carpetas
+que queden vacías. El usuario del servicio necesita permiso de escritura en esas carpetas.
+
 `/` filtra por nombre (ruta, carpeta, título detectado o anime vinculado; ignora la
 puntuación, así que «re zero» encuentra «ReːZero»). `p` reproduce el archivo seleccionado; `r` recarga.
 

@@ -107,6 +107,7 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
             f.render_widget(p, area);
         }
         Modo::Vincular(_) => biblioteca::dibujar_vincular(f, app),
+        Modo::Confirmar(c) => dibujar_confirmacion(f, c),
         Modo::Ayuda => dibujar_ayuda(f),
         Modo::Normal | Modo::Filtro => {}
     }
@@ -808,7 +809,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
             }
             (Seccion::Lista, true) => " Esc volver · +/- episodio · e estado · s nota · ? ayuda",
             (Seccion::Biblioteca, _) => {
-                " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · r recargar · ? ayuda"
+                " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · espacio marcar · d borrar · ? ayuda"
             }
             (Seccion::Torrents, _) => " Tab sección · ? ayuda · q salir",
         };
@@ -841,6 +842,46 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
     );
 }
 
+fn dibujar_confirmacion(f: &mut Frame, c: &super::app::Confirmacion) {
+    let mut lineas = vec![
+        Line::from(Span::styled(c.titulo.clone(), Style::new().bold())),
+        Line::default(),
+    ];
+    for l in &c.lineas {
+        lineas.push(Line::from(Span::styled(
+            format!("  {l}"),
+            Style::new().fg(Color::Gray),
+        )));
+    }
+    lineas.push(Line::default());
+    lineas.push(Line::from(Span::styled(
+        "Se borran del disco del servidor (con sus subtítulos externos). No se puede deshacer.",
+        Style::new().fg(Color::Red),
+    )));
+    let ancho = (f.area().width.saturating_sub(4)).min(100);
+    let alto = lineas.len() as u16 + 4;
+    let area = centrado(f.area(), ancho, alto);
+    let bloque = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(Color::Red))
+        .title(" Borrar del servidor ")
+        .title_bottom(
+            Line::from(vec![
+                Span::styled(" s ", Style::new().fg(Color::Black).bg(Color::Red).bold()),
+                Span::raw(" borrar · cualquier otra tecla: cancelar "),
+            ])
+            .right_aligned(),
+        )
+        .padding(Padding::new(2, 2, 1, 0));
+    f.render_widget(Clear, area);
+    f.render_widget(
+        Paragraph::new(lineas)
+            .block(bloque)
+            .wrap(Wrap { trim: false }),
+        area,
+    );
+}
+
 fn dibujar_ayuda(f: &mut Frame) {
     let teclas = [
         ("Tab  F1/F2/F3", "cambiar de sección"),
@@ -849,6 +890,9 @@ fn dibujar_ayuda(f: &mut Frame) {
         ("g / G", "inicio / final"),
         ("Intro  i", "ver ficha / vincular archivo"),
         ("p", "reproducir el siguiente episodio"),
+        ("x", "borrar del servidor los episodios vistos"),
+        ("espacio  *", "biblioteca: marcar uno / todos"),
+        ("d  Supr", "biblioteca: borrar marcados"),
         ("+  /  -", "episodio siguiente / anterior"),
         ("e", "cambiar estado"),
         ("s", "puntuar (0-10)"),

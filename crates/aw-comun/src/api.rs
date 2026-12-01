@@ -96,6 +96,20 @@ pub struct Vincular {
     pub desfase: i32,
 }
 
+/// Petición de borrar archivos de la biblioteca (rutas relativas).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Borrar {
+    pub rutas: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ResultadoBorrar {
+    pub borrados: Vec<String>,
+    /// (ruta, motivo)
+    pub errores: Vec<(String, String)>,
+    pub bytes_liberados: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Estado {
     pub version: String,

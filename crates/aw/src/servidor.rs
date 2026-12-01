@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use aw_comun::api::{Archivo, Biblioteca, Vincular, codificar_ruta};
+use aw_comun::api::{Archivo, Biblioteca, Borrar, ResultadoBorrar, Vincular, codificar_ruta};
 
 #[derive(Clone)]
 pub struct Servidor {
@@ -60,6 +60,20 @@ impl Servidor {
         Ok(Self::comprobar(resp).await?.json().await?)
     }
 
+    pub async fn borrar(&self, rutas: Vec<String>) -> Result<ResultadoBorrar> {
+        let resp = self
+            .http
+            .post(format!("{}/api/borrar", self.url))
+            .bearer_auth(&self.token)
+            .json(&Borrar { rutas })
+            // Borrar muchos archivos y volver a escanear puede tardar.
+            .timeout(Duration::from_secs(120))
+            .send()
+            .await
+            .context("no se pudo conectar con el servidor")?;
+        Ok(Self::comprobar(resp).await?.json().await?)
+    }
+
     pub async fn vincular(&self, v: &Vincular) -> Result<()> {
         let resp = self
             .http
@@ -106,6 +120,16 @@ pub fn agrupar(archivos: &[Archivo]) -> Descargados {
         }
     }
     d
+}
+
+/// Tamaño legible: «850 MB», «4.2 GB».
+pub fn texto_tamaño(bytes: u64) -> String {
+    let mb = bytes as f64 / 1_048_576.0;
+    if mb >= 1024.0 {
+        format!("{:.1} GB", mb / 1024.0)
+    } else {
+        format!("{mb:.0} MB")
+    }
 }
 
 /// Texto compacto con los episodios: «1-5, 7, 9-12».

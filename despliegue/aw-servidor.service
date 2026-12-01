@@ -13,11 +13,12 @@ RestartSec=5
 # Base de datos en /var/lib/aw-servidor (systemd crea la carpeta con el dueño correcto).
 StateDirectory=aw-servidor
 
-# Endurecimiento: solo necesita leer la biblioteca y escribir su base de datos.
+# Endurecimiento. La biblioteca puede estar en cualquier sitio (/srv, /mnt, /home…) y el
+# servicio necesita poder borrar episodios en ella, así que el sistema de archivos solo se
+# protege en /usr, /boot y /etc; los permisos normales del usuario hacen el resto.
 NoNewPrivileges=yes
 PrivateTmp=yes
-ProtectSystem=strict
-ProtectHome=read-only
+ProtectSystem=full
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

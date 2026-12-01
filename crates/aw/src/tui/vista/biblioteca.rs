@@ -36,7 +36,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
     .areas(area);
 
     let [izq, der] =
-        Layout::horizontal([Constraint::Min(0), Constraint::Length(36)]).areas(pestañas);
+        Layout::horizontal([Constraint::Min(0), Constraint::Length(46)]).areas(pestañas);
     let titulos: Vec<Line> = VistaBiblioteca::TODAS
         .iter()
         .map(|&v| Line::from(format!("{} {}", v.nombre(), app.cuenta_biblioteca(v))))
@@ -51,15 +51,31 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
             .divider(Span::styled("·", Style::new().dark_gray())),
         izq,
     );
-    if app.emparejando > 0 {
-        f.render_widget(
-            Paragraph::new(Span::styled(
-                format!("buscando {} serie(s) en AniList… ", app.emparejando),
-                Style::new().fg(ACENTO),
-            ))
-            .alignment(Alignment::Right),
-            der,
-        );
+    let estado = if !app.marcados.is_empty() {
+        let bytes: u64 = app
+            .archivos
+            .iter()
+            .filter(|a| app.marcados.contains(&a.ruta))
+            .map(|a| a.tamaño)
+            .sum();
+        Some(Span::styled(
+            format!(
+                "◆ {} marcado(s), {} · d borrar ",
+                app.marcados.len(),
+                crate::servidor::texto_tamaño(bytes)
+            ),
+            Style::new().fg(Color::Red),
+        ))
+    } else if app.emparejando > 0 {
+        Some(Span::styled(
+            format!("buscando {} serie(s) en AniList… ", app.emparejando),
+            Style::new().fg(ACENTO),
+        ))
+    } else {
+        None
+    };
+    if let Some(estado) = estado {
+        f.render_widget(Paragraph::new(estado).alignment(Alignment::Right), der);
     }
 
     let visibles = app.archivos_visibles();
@@ -106,11 +122,23 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
                 Some(Origen::Regla) if !a.ignorado => "manual",
                 _ => "",
             };
+            // Marcado para borrar: rombo rojo en lugar del icono y nombre en rojo.
+            let marcado = app.marcados.contains(&a.ruta);
+            let (icono, color) = if marcado {
+                ("◆ ", Color::Red)
+            } else {
+                (icono, color)
+            };
+            let estilo_nombre = if marcado {
+                Style::new().fg(Color::Red)
+            } else {
+                Style::new()
+            };
             Row::new(vec![
                 Cell::from(Line::from(vec![
                     apertura,
                     Span::styled(icono, Style::new().fg(color)),
-                    Span::raw(a.nombre().to_string()),
+                    Span::styled(a.nombre().to_string(), estilo_nombre),
                 ])),
                 Cell::from(anime),
                 Cell::from(

@@ -432,6 +432,9 @@ impl App {
             }
             KeyCode::Char('q') | KeyCode::Esc => self.salir(),
             KeyCode::Char('/') => self.modo = Modo::Filtro,
+            KeyCode::Char(' ') => self.alternar_marca(),
+            KeyCode::Char('*') => self.alternar_marca_todos(),
+            KeyCode::Char('d') | KeyCode::Delete => self.borrar_seleccion_biblioteca(),
             KeyCode::Right | KeyCode::Left | KeyCode::Char('l') | KeyCode::Char('h') => {
                 self.vista_biblioteca = match self.vista_biblioteca {
                     VistaBiblioteca::SinIdentificar => VistaBiblioteca::Todos,

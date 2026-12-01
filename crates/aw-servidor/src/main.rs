@@ -2,6 +2,7 @@
 
 mod api;
 mod bd;
+mod borrado;
 mod config;
 mod emparejar;
 mod escaner;
