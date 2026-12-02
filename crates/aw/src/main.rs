@@ -55,11 +55,32 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.orden {
         None => {
-            let sesion = sesion_obligatoria()?;
+            let sesion = match Sesion::cargar()? {
+                Some(sesion) => sesion,
+                None => {
+                    println!("¡Bienvenido a aw! Primero, inicia sesión en AniList.\n");
+                    iniciar_sesion().await?
+                }
+            };
+            // Primer arranque: sin archivo de configuración, preguntar dónde está el anime
+            // antes de abrir la interfaz.
+            if !config::ruta_config()?.exists() {
+                println!();
+                configurar::ejecutar().await?;
+                println!();
+            }
             let config = conexion(Config::cargar()?).await?;
             tui::ejecutar(sesion, config).await
         }
-        Some(Orden::Configurar) => configurar::ejecutar().await,
+        Some(Orden::Configurar) => {
+            configurar::ejecutar().await?;
+            if Sesion::cargar()?.is_none() {
+                println!("\nFalta iniciar sesión en AniList: ejecuta `aw login`.");
+            } else {
+                println!("\nListo. Ejecuta `aw` para abrir la interfaz.");
+            }
+            Ok(())
+        }
         Some(Orden::Servidor) => servidor_local().await,
         Some(Orden::Login) => login().await,
         Some(Orden::Logout) => {
@@ -144,30 +165,34 @@ pub(crate) fn preguntar(texto: &str) -> Result<String> {
     Ok(linea.trim().to_string())
 }
 
+/// Cliente de API de AniList de aw (flujo implícito: sin secreto, el id es público). Quien
+/// prefiera el suyo puede ponerlo en `[anilist] client_id`.
+const CLIENTE_ANILIST: &str = "58668";
+
 async fn login() -> Result<()> {
-    let mut config = Config::cargar()?;
-    let client_id = match config.anilist.client_id.clone() {
-        Some(id) => id,
-        None => {
-            println!("Necesitas un cliente de API de AniList (solo la primera vez):");
-            println!(
-                "  1. Abre https://anilist.co/settings/developer y pulsa «Create New Client»."
-            );
-            println!("  2. Nombre: el que quieras (p. ej. «aw»).");
-            println!("  3. Redirect URL: https://anilist.co/api/v2/oauth/pin");
-            println!("  4. Guarda y copia el «ID» del cliente.\n");
-            let id = preguntar("ID del cliente: ")?;
-            if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
-                bail!("el ID del cliente debe ser un número");
-            }
-            config.anilist.client_id = Some(id.clone());
-            config.guardar()?;
-            id
-        }
-    };
+    iniciar_sesion().await?;
+    let config = Config::cargar()?;
+    if config.servidor.is_none() && config.local.is_none() {
+        println!(
+            "Para ver y descargar episodios, ejecuta `aw configurar` (biblioteca en este PC o \
+             en un servidor). Solo con la lista: `aw`."
+        );
+    } else {
+        println!("Ejecuta `aw` para abrir la interfaz.");
+    }
+    Ok(())
+}
+
+/// Pide el token de AniList, lo comprueba y guarda la sesión.
+async fn iniciar_sesion() -> Result<Sesion> {
+    let config = Config::cargar()?;
+    let client_id = config
+        .anilist
+        .client_id
+        .unwrap_or_else(|| CLIENTE_ANILIST.to_string());
 
     let url = anilist::url_autorizacion(&client_id);
-    println!("\nAbre este enlace, autoriza la aplicación y copia el token que aparece:\n  {url}\n");
+    println!("Abre este enlace, autoriza la aplicación y copia el token que aparece:\n  {url}\n");
     // Intentar abrir el navegador; si falla, el usuario tiene el enlace.
     abrir_url(&url);
 
@@ -179,22 +204,14 @@ async fn login() -> Result<()> {
         .yo()
         .await
         .context("no se pudo verificar el token")?;
-    Sesion {
+    let sesion = Sesion {
         token,
         usuario_id: usuario.id,
         usuario: usuario.nombre.clone(),
-    }
-    .guardar()?;
+    };
+    sesion.guardar()?;
     println!("¡Hola, {}! Sesión guardada.", usuario.nombre);
-    if config.servidor.is_none() && config.local.is_none() {
-        println!(
-            "Para ver y descargar episodios, ejecuta `aw configurar` (biblioteca en este PC o \
-             en un servidor). Solo con la lista: `aw`."
-        );
-    } else {
-        println!("Ejecuta `aw` para abrir la interfaz.");
-    }
-    Ok(())
+    Ok(sesion)
 }
 
 async fn mostrar_lista(sesion: Sesion, estado: Estado) -> Result<()> {

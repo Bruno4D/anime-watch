@@ -139,7 +139,7 @@ fn por_defecto_umbral() -> f64 {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigAnilist {
-    /// Id del cliente creado en https://anilist.co/settings/developer
+    /// Id de un cliente propio de https://anilist.co/settings/developer (por defecto, el de aw)
     pub client_id: Option<String>,
 }
 
@@ -153,12 +153,6 @@ impl Config {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
             Err(e) => Err(e).with_context(|| format!("no se pudo leer {}", ruta.display())),
         }
-    }
-
-    pub fn guardar(&self) -> Result<()> {
-        let ruta = ruta_config()?;
-        // Privado: puede contener el token del servidor.
-        escribir(&ruta, toml::to_string_pretty(self)?.as_bytes(), true)
     }
 }
 

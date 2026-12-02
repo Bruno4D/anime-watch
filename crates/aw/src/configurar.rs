@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use toml_edit::{DocumentMut, Item, Table, value};
 
-use crate::config::{self, Config, Sesion, expandir};
+use crate::config::{self, Config, expandir};
 use crate::preguntar;
 use crate::servidor::Servidor;
 
@@ -65,12 +65,6 @@ pub async fn ejecutar() -> Result<()> {
     } else if unidad_instalada() {
         println!("Ya no usas el modo local: quito el servicio en segundo plano.");
         quitar_servicio()?;
-    }
-
-    if Sesion::cargar()?.is_none() {
-        println!("\nFalta iniciar sesión en AniList: ejecuta `aw login`.");
-    } else {
-        println!("\nListo. Ejecuta `aw` para abrir la interfaz.");
     }
     Ok(())
 }

@@ -16,13 +16,21 @@ solo con subtítulos en castellano).
 
 ```sh
 cargo install --path crates/aw   # o: cargo run -p aw -- <orden>
-aw login                         # la primera vez pide crear un cliente de API en AniList
-aw configurar                    # ¿tu anime está en este PC o en un servidor?
-aw                               # abre la interfaz
+aw
 ```
 
-Para `aw login`, crea un cliente en <https://anilist.co/settings/developer> con
-**Redirect URL** `https://anilist.co/api/v2/oauth/pin`.
+La primera vez, `aw` te guía: abre AniList en el navegador para que autorices la aplicación y
+pegues el token, pregunta dónde está tu anime (`aw configurar`) y abre la interfaz. Cada paso se
+puede repetir por separado con `aw login` y `aw configurar`.
+
+aw trae su propio cliente de API de AniList. Si prefieres usar uno tuyo, créalo en
+<https://anilist.co/settings/developer> con **Redirect URL** `https://anilist.co/api/v2/oauth/pin`
+y pon su ID en la configuración:
+
+```toml
+[anilist]
+client_id = "12345"
+```
 
 ## Dos modos: servidor aparte o todo en tu PC
 
