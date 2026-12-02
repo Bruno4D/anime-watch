@@ -1,9 +1,11 @@
 //! Dibujo de la sección «Buscar» (anime en AniList).
 
-use aw_comun::anilist::{Filtros, OrdenBusqueda, ResultadoBusqueda, Temporada};
+use aw_comun::anilist::{Filtros, ResultadoBusqueda};
 
 use super::*;
-use crate::tui::app::{EditorFiltros, FilaFiltro, Selector};
+use crate::tui::app::{
+    EditorFiltros, FilaFiltro, Selector, descripcion_orden, elegida, nombre_orden, nombre_temporada,
+};
 
 pub(super) fn dibujar_buscar(f: &mut Frame, app: &mut App, area: Rect) {
     let [busqueda, filtros, tabla, detalle] = Layout::vertical([
@@ -17,35 +19,6 @@ pub(super) fn dibujar_buscar(f: &mut Frame, app: &mut App, area: Rect) {
     dibujar_resumen(f, app, filtros);
     dibujar_resultados(f, app, tabla);
     dibujar_detalle_resultado(f, app, detalle);
-}
-
-fn nombre_orden(o: OrdenBusqueda) -> &'static str {
-    match o {
-        OrdenBusqueda::Relevancia => "relevancia",
-        OrdenBusqueda::Tendencia => "tendencia",
-        OrdenBusqueda::Popularidad => "popularidad",
-        OrdenBusqueda::Nota => "nota media",
-        OrdenBusqueda::Recientes => "más recientes",
-    }
-}
-
-fn descripcion_orden(o: OrdenBusqueda) -> &'static str {
-    match o {
-        OrdenBusqueda::Relevancia => "lo más parecido a lo escrito; sin texto, tendencia",
-        OrdenBusqueda::Tendencia => "lo que más se está viendo ahora",
-        OrdenBusqueda::Popularidad => "más usuarios lo tienen en su lista",
-        OrdenBusqueda::Nota => "mejor nota media primero",
-        OrdenBusqueda::Recientes => "estrenados más recientemente",
-    }
-}
-
-fn nombre_temporada(t: Temporada) -> &'static str {
-    match t {
-        Temporada::Winter => "Invierno",
-        Temporada::Spring => "Primavera",
-        Temporada::Summer => "Verano",
-        Temporada::Fall => "Otoño",
-    }
 }
 
 fn texto_generos(generos: &[String]) -> String {
@@ -303,10 +276,10 @@ fn valor_fila(f: &Filtros, fila: FilaFiltro) -> (String, Option<&'static str>) {
                 .map_or_else(cualquiera, |x| textos::emision(x).into()),
             None,
         ),
-        FilaFiltro::Generos if f.generos.is_empty() => (cualquiera(), Some("Intro: elegir")),
-        FilaFiltro::Generos => (texto_generos(&f.generos), Some("Intro: elegir")),
-        FilaFiltro::Etiquetas if f.etiquetas.is_empty() => (cualquiera(), Some("Intro: elegir")),
-        FilaFiltro::Etiquetas => (f.etiquetas.join(" + "), Some("Intro: elegir")),
+        FilaFiltro::Generos if f.generos.is_empty() => (cualquiera(), None),
+        FilaFiltro::Generos => (texto_generos(&f.generos), None),
+        FilaFiltro::Etiquetas if f.etiquetas.is_empty() => (cualquiera(), None),
+        FilaFiltro::Etiquetas => (f.etiquetas.join(" + "), None),
         FilaFiltro::OcultarEnLista => (if f.ocultar_en_lista { "sí" } else { "no" }.into(), None),
     }
 }
@@ -324,19 +297,14 @@ fn nombre_fila(fila: FilaFiltro) -> &'static str {
     }
 }
 
-/// Panel de filtros (y, encima, el selector de géneros o etiquetas si está abierto).
+/// Panel de filtros (y, encima, el submenú de la fila si está abierto).
 pub(super) fn dibujar_filtros(f: &mut Frame, app: &mut App) {
     let Modo::Filtros(mut ed) = std::mem::replace(&mut app.modo, Modo::Normal) else {
         return;
     };
     dibujar_panel(f, &mut ed);
     if let Some(s) = ed.selector.as_mut() {
-        let elegidos = if s.etiquetas {
-            &ed.filtros.etiquetas
-        } else {
-            &ed.filtros.generos
-        };
-        dibujar_selector(f, app, s, elegidos);
+        dibujar_selector(f, app, s, &ed.filtros);
     }
     app.modo = Modo::Filtros(ed);
 }
@@ -381,75 +349,105 @@ fn dibujar_panel(f: &mut Frame, ed: &mut EditorFiltros) {
         .highlight_symbol("› ");
     f.render_stateful_widget(lista_w, lista, &mut ed.lista);
     f.render_widget(
-        Paragraph::new("↑/↓ elegir · ←/→ cambiar · x quitar · X quitar todos · t temporada actual")
+        Paragraph::new("↑/↓ elegir · Intro abrir · x quitar · X quitar todos · t temporada actual")
             .dark_gray(),
         ayuda,
     );
 }
 
-fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, elegidos: &[String]) {
-    let alto = f.area().height.saturating_sub(4).min(24);
-    let area = centrado(f.area(), 64, alto);
-    let que = if s.etiquetas { "Etiquetas" } else { "Géneros" };
-    let titulo = if elegidos.is_empty() {
-        format!(" {que} ")
+fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtros) {
+    let opciones = app.opciones_selector(s);
+    let (multiple, filtrable) = (s.multiple(), s.filtrable());
+    let campo_alto = if filtrable { 2 } else { 0 };
+    let alto = if filtrable {
+        24
     } else {
-        format!(" {que} · {} elegidos ", elegidos.len())
+        opciones.len() as u16 + 3
+    };
+    let alto = alto.min(f.area().height.saturating_sub(4));
+    let area = centrado(f.area(), 64, alto);
+    let que = nombre_fila(s.fila);
+    let titulo = match s.fila {
+        FilaFiltro::Generos if !filtros.generos.is_empty() => {
+            format!(" {que} · {} elegidos ", filtros.generos.len())
+        }
+        FilaFiltro::Etiquetas if !filtros.etiquetas.is_empty() => {
+            format!(" {que} · {} elegidas ", filtros.etiquetas.len())
+        }
+        _ => format!(" {que} "),
+    };
+    let pie = match (multiple, filtrable) {
+        (true, _) => " Intro: marcar/desmarcar · Esc: volver ",
+        (false, true) => " escribe para filtrar · Intro: elegir · Esc: volver ",
+        (false, false) => " número o Intro: elegir · Esc: volver ",
     };
     let marco = bloque(&titulo)
-        .title_bottom(Line::from(" Intro: marcar/desmarcar · Esc: volver ").right_aligned())
-        .padding(Padding::horizontal(1));
+        .title_bottom(Line::from(pie).right_aligned())
+        .padding(Padding::new(1, 1, u16::from(!filtrable), 0));
     let interior = marco.inner(area);
     f.render_widget(Clear, area);
     f.render_widget(marco, area);
     let [campo, lista] =
-        Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).areas(interior);
+        Layout::vertical([Constraint::Length(campo_alto), Constraint::Min(1)]).areas(interior);
 
-    let mut spans = vec![Span::styled("Filtrar: ", Style::new().fg(ACENTO))];
-    spans.extend(
-        s.filtro
-            .spans(Style::new().bold(), Some(Style::new().fg(ACENTO))),
-    );
-    f.render_widget(Paragraph::new(Line::from(spans)), campo);
-
-    let aviso = match &app.buscar.catalogo {
-        Some(Carga::Lista(_)) => None,
-        Some(Carga::Error(e)) => Some(format!("No se pudo cargar la lista: {e}")),
-        _ => Some("Cargando…".to_string()),
-    };
-    if let Some(texto) = aviso {
-        f.render_widget(Paragraph::new(texto).dark_gray(), lista);
-        return;
+    if filtrable {
+        let mut spans = vec![Span::styled("Filtrar: ", Style::new().fg(ACENTO))];
+        spans.extend(
+            s.filtro
+                .spans(Style::new().bold(), Some(Style::new().fg(ACENTO))),
+        );
+        f.render_widget(Paragraph::new(Line::from(spans)), campo);
     }
-    let opciones = app.opciones_selector(s);
+
+    if multiple {
+        let aviso = match &app.buscar.catalogo {
+            Some(Carga::Lista(_)) => None,
+            Some(Carga::Error(e)) => Some(format!("No se pudo cargar la lista: {e}")),
+            _ => Some("Cargando…".to_string()),
+        };
+        if let Some(texto) = aviso {
+            f.render_widget(Paragraph::new(texto).dark_gray(), lista);
+            return;
+        }
+    }
     if opciones.is_empty() {
         f.render_widget(Paragraph::new("Nada coincide.").dark_gray(), lista);
         return;
     }
     let items: Vec<ListItem> = opciones
         .iter()
-        .map(|o| {
-            let marcado = elegidos.contains(&o.valor);
-            let mut spans = vec![
-                Span::styled(
-                    if marcado { "[✓] " } else { "[ ] " },
-                    Style::new().fg(if marcado {
-                        Color::Green
-                    } else {
-                        Color::DarkGray
-                    }),
-                ),
-                Span::styled(
-                    o.texto.clone(),
-                    if marcado {
-                        Style::new().fg(Color::Green).bold()
-                    } else {
-                        Style::new()
-                    },
-                ),
-            ];
-            if let Some(c) = &o.categoria {
-                spans.push(Span::styled(format!("  {c}"), Style::new().dark_gray()));
+        .enumerate()
+        .map(|(i, o)| {
+            let marcado = elegida(filtros, s.fila, &o.valor);
+            let mut spans = vec![];
+            if !filtrable {
+                spans.push(Span::styled(
+                    format!("{} ", i + 1),
+                    Style::new().dark_gray(),
+                ));
+            }
+            let marca = match (multiple, marcado) {
+                (true, true) => "[✓] ",
+                (true, false) => "[ ] ",
+                (false, true) => "● ",
+                (false, false) => "○ ",
+            };
+            let color = if marcado {
+                Color::Green
+            } else {
+                Color::DarkGray
+            };
+            spans.push(Span::styled(marca, Style::new().fg(color)));
+            spans.push(Span::styled(
+                o.texto.clone(),
+                if marcado {
+                    Style::new().fg(Color::Green).bold()
+                } else {
+                    Style::new()
+                },
+            ));
+            if let Some(d) = &o.detalle {
+                spans.push(Span::styled(format!("  {d}"), Style::new().dark_gray()));
             }
             ListItem::new(Line::from(spans))
         })

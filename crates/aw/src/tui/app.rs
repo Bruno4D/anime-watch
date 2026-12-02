@@ -35,7 +35,10 @@ mod torrents;
 
 pub use biblioteca::{PasoVinculo, PestañaBiblioteca, Vinculo, VistaBiblioteca};
 pub use borrado::Confirmacion;
-pub use buscar::{EditorFiltros, FilaFiltro, Selector, VistaBuscar};
+pub use buscar::{
+    EditorFiltros, FilaFiltro, Selector, VistaBuscar, descripcion_orden, elegida, nombre_orden,
+    nombre_temporada,
+};
 pub use ficha::VistaFicha;
 pub use lista::{Grupo, Orden, VistaLista};
 pub use torrents::{

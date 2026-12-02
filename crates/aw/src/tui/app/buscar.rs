@@ -87,19 +87,71 @@ impl EditorFiltros {
     }
 }
 
-/// Lista para elegir géneros o etiquetas, filtrable escribiendo.
+/// Submenú de una fila del panel de filtros.
 pub struct Selector {
-    pub etiquetas: bool,
+    pub fila: FilaFiltro,
+    /// Texto para filtrar (solo en las listas largas: año, géneros y etiquetas).
     pub filtro: Campo,
     pub lista: ListState,
 }
 
-/// Una opción del selector: valor que se manda a AniList, texto y categoría.
+impl Selector {
+    /// ¿Se puede elegir más de una opción?
+    pub fn multiple(&self) -> bool {
+        matches!(self.fila, FilaFiltro::Generos | FilaFiltro::Etiquetas)
+    }
+
+    /// ¿Lista larga, que se filtra escribiendo?
+    pub fn filtrable(&self) -> bool {
+        matches!(
+            self.fila,
+            FilaFiltro::Año | FilaFiltro::Generos | FilaFiltro::Etiquetas
+        )
+    }
+}
+
+/// Una opción de un submenú: el valor (vacío = cualquiera), su texto y una aclaración.
 pub struct Opcion {
     pub valor: String,
     pub texto: String,
-    pub categoria: Option<String>,
+    pub detalle: Option<String>,
 }
+
+pub fn nombre_orden(o: OrdenBusqueda) -> &'static str {
+    match o {
+        OrdenBusqueda::Relevancia => "relevancia",
+        OrdenBusqueda::Tendencia => "tendencia",
+        OrdenBusqueda::Popularidad => "popularidad",
+        OrdenBusqueda::Nota => "nota media",
+        OrdenBusqueda::Recientes => "más recientes",
+    }
+}
+
+pub fn descripcion_orden(o: OrdenBusqueda) -> &'static str {
+    match o {
+        OrdenBusqueda::Relevancia => "lo más parecido; sin texto, tendencia",
+        OrdenBusqueda::Tendencia => "lo que más se está viendo ahora",
+        OrdenBusqueda::Popularidad => "más usuarios lo tienen en su lista",
+        OrdenBusqueda::Nota => "mejor nota media primero",
+        OrdenBusqueda::Recientes => "estrenados más recientemente",
+    }
+}
+
+pub fn nombre_temporada(t: Temporada) -> &'static str {
+    match t {
+        Temporada::Winter => "Invierno",
+        Temporada::Spring => "Primavera",
+        Temporada::Summer => "Verano",
+        Temporada::Fall => "Otoño",
+    }
+}
+
+fn clave_temporada(t: Temporada) -> String {
+    format!("{t:?}")
+}
+
+/// Primer año que se ofrece en el submenú de año.
+const PRIMER_AÑO: i32 = 1940;
 
 /// Lo que se sabe de un anime, esté o no en tu lista.
 pub(super) struct DatosAnime {
@@ -108,44 +160,53 @@ pub(super) struct DatosAnime {
     pub episodios: Option<u32>,
 }
 
-/// Siguiente (o anterior) valor de una lista de opciones, pasando por «cualquiera» (`None`).
-fn ciclar<T: Copy + PartialEq>(actual: Option<T>, opciones: &[T], delta: isize) -> Option<T> {
-    let n = opciones.len() as isize + 1;
-    let pos = actual
-        .and_then(|a| opciones.iter().position(|o| *o == a))
-        .map_or(0, |p| p as isize + 1);
-    let nueva = (pos + delta).rem_euclid(n);
-    (nueva > 0).then(|| opciones[nueva as usize - 1])
+/// ¿Es `valor` lo elegido ahora en esa fila?
+pub fn elegida(f: &Filtros, fila: FilaFiltro, valor: &str) -> bool {
+    let o = |x: &Option<String>| x.as_deref().unwrap_or("") == valor;
+    match fila {
+        FilaFiltro::Orden => OrdenBusqueda::TODOS
+            .iter()
+            .position(|&x| x == f.orden)
+            .is_some_and(|i| i.to_string() == valor),
+        FilaFiltro::Temporada => o(&f.temporada.map(clave_temporada)),
+        FilaFiltro::Año => o(&f.año.map(|a| a.to_string())),
+        FilaFiltro::Formato => o(&f.formato),
+        FilaFiltro::Emision => o(&f.emision),
+        FilaFiltro::Generos => f.generos.iter().any(|g| g == valor),
+        FilaFiltro::Etiquetas => f.etiquetas.iter().any(|e| e == valor),
+        FilaFiltro::OcultarEnLista => false,
+    }
 }
 
-fn cambiar_fila(f: &mut Filtros, fila: FilaFiltro, delta: isize) {
+/// Elige `valor` en esa fila (en géneros y etiquetas, lo marca o desmarca).
+fn elegir(f: &mut Filtros, fila: FilaFiltro, valor: &str) {
+    let opcional = || (!valor.is_empty()).then(|| valor.to_string());
+    let alternar = |v: &mut Vec<String>| match v.iter().position(|x| x == valor) {
+        Some(i) => {
+            v.remove(i);
+        }
+        None => v.push(valor.to_string()),
+    };
     match fila {
         FilaFiltro::Orden => {
-            let todos = OrdenBusqueda::TODOS;
-            let pos = todos.iter().position(|&o| o == f.orden).unwrap_or(0) as isize;
-            f.orden = todos[(pos + delta).rem_euclid(todos.len() as isize) as usize];
+            let i: usize = valor.parse().unwrap_or(0);
+            f.orden = OrdenBusqueda::TODOS.get(i).copied().unwrap_or_default();
         }
         FilaFiltro::Temporada => {
-            f.temporada = ciclar(f.temporada, &Temporada::TODAS, delta);
+            f.temporada = Temporada::TODAS
+                .into_iter()
+                .find(|&t| clave_temporada(t) == valor);
             // Una temporada sin año no dice mucho: el año en curso.
             if f.temporada.is_some() && f.año.is_none() {
                 f.año = Some(Temporada::actual().1);
             }
         }
-        FilaFiltro::Año => {
-            f.año = Some(match f.año {
-                Some(a) => a + delta as i32,
-                None => Temporada::actual().1,
-            })
-        }
-        FilaFiltro::Formato => {
-            f.formato = ciclar(f.formato.as_deref(), &FORMATOS, delta).map(String::from)
-        }
-        FilaFiltro::Emision => {
-            f.emision = ciclar(f.emision.as_deref(), &EMISIONES, delta).map(String::from)
-        }
+        FilaFiltro::Año => f.año = valor.parse().ok(),
+        FilaFiltro::Formato => f.formato = opcional(),
+        FilaFiltro::Emision => f.emision = opcional(),
+        FilaFiltro::Generos => alternar(&mut f.generos),
+        FilaFiltro::Etiquetas => alternar(&mut f.etiquetas),
         FilaFiltro::OcultarEnLista => f.ocultar_en_lista = !f.ocultar_en_lista,
-        FilaFiltro::Generos | FilaFiltro::Etiquetas => {}
     }
 }
 
@@ -287,35 +348,71 @@ impl App {
         });
     }
 
-    /// Opciones del selector de géneros o etiquetas que coinciden con lo escrito.
+    /// Opciones de un submenú (las que coinciden con lo escrito, si se filtra).
     pub fn opciones_selector(&self, s: &Selector) -> Vec<Opcion> {
-        let Some(Carga::Lista(c)) = &self.buscar.catalogo else {
-            return vec![];
+        let op = |valor: String, texto: &str, detalle: Option<&str>| Opcion {
+            valor,
+            texto: texto.to_string(),
+            detalle: detalle.map(String::from),
+        };
+        let cualquiera = || op(String::new(), "cualquiera", None);
+        let catalogo = match &self.buscar.catalogo {
+            Some(Carga::Lista(c)) => Some(c),
+            _ => None,
+        };
+        let mut v: Vec<Opcion> = match s.fila {
+            FilaFiltro::Orden => OrdenBusqueda::TODOS
+                .iter()
+                .enumerate()
+                .map(|(i, &o)| op(i.to_string(), nombre_orden(o), Some(descripcion_orden(o))))
+                .collect(),
+            FilaFiltro::Temporada => std::iter::once(cualquiera())
+                .chain(Temporada::TODAS.map(|t| op(clave_temporada(t), nombre_temporada(t), None)))
+                .collect(),
+            FilaFiltro::Año => std::iter::once(cualquiera())
+                .chain(
+                    (PRIMER_AÑO..=Temporada::actual().1 + 1)
+                        .rev()
+                        .map(|a| op(a.to_string(), &a.to_string(), None)),
+                )
+                .collect(),
+            FilaFiltro::Formato => std::iter::once(cualquiera())
+                .chain(
+                    FORMATOS
+                        .iter()
+                        .map(|x| op(x.to_string(), crate::textos::formato(x), None)),
+                )
+                .collect(),
+            FilaFiltro::Emision => std::iter::once(cualquiera())
+                .chain(
+                    EMISIONES
+                        .iter()
+                        .map(|x| op(x.to_string(), crate::textos::emision(x), None)),
+                )
+                .collect(),
+            // Los géneros se muestran en castellano; se pueden buscar por los dos nombres.
+            FilaFiltro::Generos => catalogo.map_or_else(Vec::new, |c| {
+                c.generos
+                    .iter()
+                    .map(|g| op(g.clone(), crate::textos::genero(g), None))
+                    .collect()
+            }),
+            FilaFiltro::Etiquetas => catalogo.map_or_else(Vec::new, |c| {
+                c.etiquetas
+                    .iter()
+                    .filter(|e| !e.adulta)
+                    .map(|e| op(e.name.clone(), &e.name, e.category.as_deref()))
+                    .collect()
+            }),
+            FilaFiltro::OcultarEnLista => vec![],
         };
         let filtro = s.filtro.trim().to_lowercase();
-        let coincide = |t: &str| filtro.is_empty() || t.to_lowercase().contains(&filtro);
-        if s.etiquetas {
-            c.etiquetas
-                .iter()
-                .filter(|e| !e.adulta && coincide(&e.name))
-                .map(|e| Opcion {
-                    valor: e.name.clone(),
-                    texto: e.name.clone(),
-                    categoria: e.category.clone(),
-                })
-                .collect()
-        } else {
-            // Se muestran en castellano, pero se puede buscar por los dos nombres.
-            c.generos
-                .iter()
-                .filter(|g| coincide(g) || coincide(crate::textos::genero(g)))
-                .map(|g| Opcion {
-                    valor: g.clone(),
-                    texto: crate::textos::genero(g).to_string(),
-                    categoria: None,
-                })
-                .collect()
+        if !filtro.is_empty() {
+            v.retain(|o| {
+                o.texto.to_lowercase().contains(&filtro) || o.valor.to_lowercase().contains(&filtro)
+            });
         }
+        v
     }
 
     /// Abre el panel de filtros en esa fila.
@@ -351,19 +448,13 @@ impl App {
             KeyCode::Up | KeyCode::Char('k') => ed
                 .lista
                 .select(Some((ed.lista.selected().unwrap_or(0) + n - 1) % n)),
-            KeyCode::Right | KeyCode::Char('l') => cambiar_fila(&mut ed.filtros, fila, 1),
-            KeyCode::Left | KeyCode::Char('h') => cambiar_fila(&mut ed.filtros, fila, -1),
-            KeyCode::Enter | KeyCode::Char(' ') => match fila {
-                FilaFiltro::Generos | FilaFiltro::Etiquetas => {
-                    ed.selector = Some(Selector {
-                        etiquetas: fila == FilaFiltro::Etiquetas,
-                        filtro: Campo::default(),
-                        lista: ListState::default().with_selected(Some(0)),
-                    });
-                    self.pedir_catalogo();
+            KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Right | KeyCode::Char('l') => {
+                if fila == FilaFiltro::OcultarEnLista {
+                    elegir(&mut ed.filtros, fila, "");
+                } else {
+                    self.abrir_selector(&mut ed, fila);
                 }
-                _ => cambiar_fila(&mut ed.filtros, fila, 1),
-            },
+            }
             KeyCode::Char('t') => {
                 let (temporada, año) = Temporada::actual();
                 ed.filtros.temporada = Some(temporada);
@@ -383,6 +474,28 @@ impl App {
         self.modo = Modo::Filtros(ed);
     }
 
+    /// Abre el submenú de esa fila, con lo elegido ahora seleccionado.
+    fn abrir_selector(&mut self, ed: &mut EditorFiltros, fila: FilaFiltro) {
+        if matches!(fila, FilaFiltro::Generos | FilaFiltro::Etiquetas) {
+            self.pedir_catalogo();
+        }
+        let mut s = Selector {
+            fila,
+            filtro: Campo::default(),
+            lista: ListState::default(),
+        };
+        let pos = if s.multiple() {
+            0
+        } else {
+            self.opciones_selector(&s)
+                .iter()
+                .position(|o| elegida(&ed.filtros, fila, &o.valor))
+                .unwrap_or(0)
+        };
+        s.lista.select(Some(pos));
+        ed.selector = Some(s);
+    }
+
     fn tecla_selector(&mut self, t: KeyEvent, ed: &mut EditorFiltros) {
         let Some(s) = ed.selector.as_mut() else {
             return;
@@ -390,32 +503,46 @@ impl App {
         let opciones = self.opciones_selector(s);
         let n = opciones.len();
         let actual = s.lista.selected().unwrap_or(0);
-        match t.code {
-            KeyCode::Esc => ed.selector = None,
-            KeyCode::Down => s.lista.select(Some((actual + 1).min(n.saturating_sub(1)))),
-            KeyCode::Up => s.lista.select(Some(actual.saturating_sub(1))),
-            KeyCode::PageDown => s.lista.select(Some((actual + 10).min(n.saturating_sub(1)))),
-            KeyCode::PageUp => s.lista.select(Some(actual.saturating_sub(10))),
-            KeyCode::Enter => {
-                let Some(o) = opciones.get(actual) else {
-                    return;
-                };
-                let elegidos = if s.etiquetas {
-                    &mut ed.filtros.etiquetas
-                } else {
-                    &mut ed.filtros.generos
-                };
-                match elegidos.iter().position(|v| *v == o.valor) {
-                    Some(i) => {
-                        elegidos.remove(i);
-                    }
-                    None => elegidos.push(o.valor.clone()),
-                }
+        let (multiple, filtrable) = (s.multiple(), s.filtrable());
+        let elegido = match t.code {
+            KeyCode::Esc => {
+                ed.selector = None;
+                return;
             }
-            _ => {
+            KeyCode::Left | KeyCode::Char('h') | KeyCode::Char('q') if !filtrable => {
+                ed.selector = None;
+                return;
+            }
+            KeyCode::Down => Err((actual + 1).min(n.saturating_sub(1))),
+            KeyCode::Up => Err(actual.saturating_sub(1)),
+            KeyCode::Char('j') if !filtrable => Err((actual + 1).min(n.saturating_sub(1))),
+            KeyCode::Char('k') if !filtrable => Err(actual.saturating_sub(1)),
+            KeyCode::PageDown => Err((actual + 10).min(n.saturating_sub(1))),
+            KeyCode::PageUp => Err(actual.saturating_sub(10)),
+            KeyCode::Enter => Ok(actual),
+            // En las listas cortas, el número de la opción.
+            KeyCode::Char(c @ '1'..='9') if !filtrable && (c as usize - '1' as usize) < n => {
+                Ok(c as usize - '1' as usize)
+            }
+            _ if filtrable => {
                 if s.filtro.tecla(&t) == Edicion::Cambiado {
                     s.lista.select(Some(0));
                     *s.lista.offset_mut() = 0;
+                }
+                return;
+            }
+            _ => return,
+        };
+        match elegido {
+            Err(pos) => s.lista.select(Some(pos)),
+            Ok(i) => {
+                let Some(o) = opciones.get(i) else { return };
+                let fila = s.fila;
+                elegir(&mut ed.filtros, fila, &o.valor);
+                if multiple {
+                    s.lista.select(Some(i));
+                } else {
+                    ed.selector = None;
                 }
             }
         }
@@ -613,18 +740,32 @@ mod tests {
         let mut app = app();
         pulsar(&mut app, KeyCode::Char('f'));
         assert!(matches!(app.modo, Modo::Filtros(_)));
-        // Orden: → tendencia.
-        pulsar(&mut app, KeyCode::Right);
-        // Temporada: → invierno (y el año en curso).
-        pulsar(&mut app, KeyCode::Down);
-        pulsar(&mut app, KeyCode::Right);
-        // Formato: ← la última opción (música).
-        pulsar(&mut app, KeyCode::Down);
-        pulsar(&mut app, KeyCode::Down);
-        pulsar(&mut app, KeyCode::Left);
+        // Orden: Intro abre el submenú y el número elige (2 = tendencia).
+        pulsar(&mut app, KeyCode::Enter);
         let p = pantalla(&mut app, 120, 30);
-        assert!(p.contains("Filtros"), "{p}");
-        assert!(p.contains("Invierno"), "{p}");
+        assert!(p.contains("lo que más se está viendo ahora"), "{p}");
+        pulsar(&mut app, KeyCode::Char('2'));
+        // Temporada: → abre; bajar de «cualquiera» a invierno y elegir (pone el año en curso).
+        pulsar(&mut app, KeyCode::Down);
+        pulsar(&mut app, KeyCode::Right);
+        pulsar(&mut app, KeyCode::Down);
+        pulsar(&mut app, KeyCode::Enter);
+        // Año: se escribe para filtrar.
+        pulsar(&mut app, KeyCode::Down);
+        pulsar(&mut app, KeyCode::Enter);
+        for c in "2019".chars() {
+            pulsar(&mut app, KeyCode::Char(c));
+        }
+        pulsar(&mut app, KeyCode::Enter);
+        // Formato: 8 = música. Esc en un submenú vuelve al panel sin cambiar nada.
+        pulsar(&mut app, KeyCode::Down);
+        pulsar(&mut app, KeyCode::Enter);
+        pulsar(&mut app, KeyCode::Char('8'));
+        pulsar(&mut app, KeyCode::Down);
+        pulsar(&mut app, KeyCode::Enter);
+        pulsar(&mut app, KeyCode::Esc);
+        let p = pantalla(&mut app, 120, 30);
+        assert!(p.contains("Filtros") && p.contains("Invierno"), "{p}");
         // Aún no se ha aplicado.
         assert_eq!(app.buscar.filtros, Filtros::default());
 
@@ -633,22 +774,49 @@ mod tests {
         let f = &app.buscar.filtros;
         assert_eq!(f.orden, OrdenBusqueda::Tendencia);
         assert_eq!(f.temporada, Some(Temporada::Winter));
-        assert_eq!(f.año, Some(Temporada::actual().1));
+        assert_eq!(f.año, Some(2019));
         assert_eq!(f.formato.as_deref(), Some("MUSIC"));
+        assert_eq!(f.emision, None);
         // Se busca otra vez, con el texto y los filtros.
         assert!(app.buscar.buscando);
         let buscado = app.buscar.buscado.as_ref().unwrap();
         assert_eq!(buscado.texto, "algo");
         assert_eq!(buscado.formato.as_deref(), Some("MUSIC"));
         let p = pantalla(&mut app, 120, 30);
-        assert!(p.contains("tendencia · Invierno"), "{p}");
+        assert!(p.contains("tendencia · Invierno 2019"), "{p}");
 
-        // «X» quita todos menos el orden; «x», la fila elegida (el orden).
+        // Al volver a abrir un submenú, sale seleccionado lo elegido; «cualquiera» lo quita.
         pulsar(&mut app, KeyCode::Char('f'));
+        for _ in 0..3 {
+            pulsar(&mut app, KeyCode::Down);
+        }
+        pulsar(&mut app, KeyCode::Enter);
+        let Modo::Filtros(ed) = &app.modo else {
+            panic!()
+        };
+        assert_eq!(ed.selector.as_ref().unwrap().lista.selected(), Some(7));
+        pulsar(&mut app, KeyCode::Char('1'));
+        // «X» quita todos menos el orden; «x», la fila elegida.
         pulsar(&mut app, KeyCode::Char('X'));
+        pulsar(&mut app, KeyCode::Up);
+        pulsar(&mut app, KeyCode::Up);
+        pulsar(&mut app, KeyCode::Up);
         pulsar(&mut app, KeyCode::Char('x'));
         pulsar(&mut app, KeyCode::Esc);
         assert_eq!(app.buscar.filtros, Filtros::default());
+    }
+
+    #[tokio::test]
+    async fn ocultar_los_de_tu_lista_sin_submenu() {
+        let mut app = app();
+        pulsar(&mut app, KeyCode::Char('f'));
+        pulsar(&mut app, KeyCode::Up);
+        pulsar(&mut app, KeyCode::Enter);
+        let Modo::Filtros(ed) = &app.modo else {
+            panic!()
+        };
+        assert!(ed.selector.is_none());
+        assert!(ed.filtros.ocultar_en_lista);
     }
 
     #[tokio::test]
@@ -673,7 +841,7 @@ mod tests {
         for _ in 0..5 {
             pulsar(&mut app, KeyCode::Down);
         }
-        // Géneros: Intro abre el selector; se filtra en castellano.
+        // Géneros: se filtra escribiendo, también en castellano; Intro marca y no cierra.
         pulsar(&mut app, KeyCode::Enter);
         for c in "comedia".chars() {
             pulsar(&mut app, KeyCode::Char(c));
@@ -681,6 +849,8 @@ mod tests {
         let p = pantalla(&mut app, 120, 30);
         assert!(p.contains("Comedia") && !p.contains("Romance"), "{p}");
         pulsar(&mut app, KeyCode::Enter);
+        let p = pantalla(&mut app, 120, 30);
+        assert!(p.contains("Géneros · 1 elegidos"), "{p}");
         pulsar(&mut app, KeyCode::Esc);
         // Etiquetas: sin las de adultos.
         pulsar(&mut app, KeyCode::Down);
@@ -754,13 +924,5 @@ mod tests {
         assert!(!app.buscar.editando);
         pulsar(&mut app, KeyCode::Char('/'));
         assert!(app.buscar.editando);
-    }
-
-    #[test]
-    fn ciclar_pasa_por_cualquiera() {
-        let o = ["A", "B"];
-        assert_eq!(ciclar(None, &o, 1), Some("A"));
-        assert_eq!(ciclar(Some("B"), &o, 1), None);
-        assert_eq!(ciclar(None, &o, -1), Some("B"));
     }
 }
