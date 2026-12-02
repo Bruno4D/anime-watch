@@ -80,8 +80,8 @@ async fn reproducir_(
         .arg(format!("--input-ipc-server={}", socket.display()))
         .arg(format!("--include={}", opciones.0.display()))
         .arg(format!("--force-media-title={}", peticion.titulo))
-        // mpv decodifica por software si no se le dice otra cosa, y un HEVC 1080p de 10 bits
-        // puede no llegar a tiempo (tirones). auto-safe usa el hardware solo donde va bien.
+        // mpv decodifica por software si no se le dice otra cosa; por hardware gasta mucha menos
+        // CPU y batería. auto-safe usa el hardware solo donde va bien.
         // Solo si el mpv.conf del usuario no elige ya (lo de la línea de órdenes manda), y antes
         // de `argumentos` para que se pueda cambiar desde [reproductor].
         .args((!hwdec_en_mpv_conf()).then_some("--hwdec=auto-safe"))
