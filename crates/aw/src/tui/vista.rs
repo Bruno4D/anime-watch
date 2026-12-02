@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use ratatui_image::picker::Picker;
 use ratatui_image::{FilterType, Image, Resize};
 
-use super::app::{App, Carga, EstadoServidor, Grupo, Modo, Orden, Portada, Seccion};
+use super::app::{App, Carga, EstadoServidor, Grupo, Modo, Orden, OrdenTorrents, Portada, Seccion};
 
 mod biblioteca;
 mod torrents;
@@ -85,6 +85,25 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
                 .map(|(i, o)| {
                     ListItem::new(Line::from(vec![
                         Span::raw(format!("{} {:<18}", i + 1, primera_mayuscula(o.nombre()))),
+                        Span::styled(o.descripcion(), Style::new().dark_gray()),
+                    ]))
+                })
+                .collect();
+            let lista = List::new(items)
+                .block(bloque(" Ordenar por "))
+                .highlight_style(Style::new().fg(ACENTO).bold().reversed())
+                .highlight_symbol("› ");
+            f.render_widget(Clear, area);
+            f.render_stateful_widget(lista, area, estado);
+        }
+        Modo::OrdenTorrents(estado) => {
+            let area = centrado(f.area(), 70, OrdenTorrents::TODOS.len() as u16 + 2);
+            let items: Vec<ListItem> = OrdenTorrents::TODOS
+                .iter()
+                .enumerate()
+                .map(|(i, o)| {
+                    ListItem::new(Line::from(vec![
+                        Span::raw(format!("{} {:<14}", i + 1, primera_mayuscula(o.nombre()))),
                         Span::styled(o.descripcion(), Style::new().dark_gray()),
                     ]))
                 })
@@ -818,7 +837,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
                 " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · espacio marcar · d borrar · ? ayuda"
             }
             (Seccion::Torrents, _) => {
-                " Tab sección · / nueva búsqueda · e editar · Intro descargar · s descarga automática · c comprobar · a ver en nyaa · ? ayuda"
+                " Tab sección · / nueva búsqueda · e editar · Intro descargar · s descarga automática · o orden · c comprobar · a ver en nyaa · ? ayuda"
             }
         };
         Line::from(Span::styled(ayuda, Style::new().dark_gray()))
@@ -910,7 +929,7 @@ fn dibujar_ayuda(f: &mut Frame) {
             "←/→  Inicio/Fin",
             "al escribir: mover el cursor (Ctrl+W/U borra)",
         ),
-        ("o", "elegir orden"),
+        ("o", "elegir orden (también en Torrents)"),
         ("a", "abrir en AniList"),
         ("r", "recargar desde AniList"),
         ("q  Esc", "volver / salir"),

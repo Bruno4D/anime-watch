@@ -31,6 +31,43 @@ pub struct ConfirmarDescarga {
     pub objetivo: Option<Objetivo>,
 }
 
+/// Orden de los resultados de nyaa (`o`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OrdenTorrents {
+    #[default]
+    Fecha,
+    Recomendado,
+    Semillas,
+    Tamaño,
+}
+
+impl OrdenTorrents {
+    pub const TODOS: [OrdenTorrents; 4] = [
+        OrdenTorrents::Fecha,
+        OrdenTorrents::Recomendado,
+        OrdenTorrents::Semillas,
+        OrdenTorrents::Tamaño,
+    ];
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            OrdenTorrents::Fecha => "fecha",
+            OrdenTorrents::Recomendado => "recomendado",
+            OrdenTorrents::Semillas => "semillas",
+            OrdenTorrents::Tamaño => "tamaño",
+        }
+    }
+
+    pub fn descripcion(self) -> &'static str {
+        match self {
+            OrdenTorrents::Fecha => "lo más nuevo primero",
+            OrdenTorrents::Recomendado => "tu episodio, castellano, tus grupos y resolución",
+            OrdenTorrents::Semillas => "más semillas primero",
+            OrdenTorrents::Tamaño => "más pequeño primero",
+        }
+    }
+}
+
 /// Diálogo de la descarga automática del anime buscado.
 pub struct ConfirmarSeguir {
     pub titulo_anime: String,
@@ -58,6 +95,7 @@ pub struct VistaTorrents {
     /// Comprobaciones de la página de cada torrent (por id de nyaa).
     pub comprobaciones: HashMap<u64, Carga<Option<Comprobacion>>>,
     pub objetivo: Option<Objetivo>,
+    pub orden: OrdenTorrents,
     pub descargas: Vec<Descarga>,
     pub error_descargas: Option<String>,
     peticion: u64,
@@ -98,7 +136,9 @@ impl VistaTorrents {
     /// Ordena al recibir los resultados: episodio buscado, subtítulos según el título
     /// (castellano primero), grupo y resolución preferidos, y semillas. Las comprobaciones
     /// que llegan después solo cambian la etiqueta, no la posición.
-    fn ordenar(&mut self, prefs: &ConfigDescargas) {
+    /// Con `mantener`, sigue seleccionado el mismo torrent; si no, el primero.
+    fn ordenar(&mut self, prefs: &ConfigDescargas, mantener: bool) {
+        let sel = self.seleccionado().map(|r| r.id).filter(|_| mantener);
         let grupo = |r: &Resultado| {
             let g = r.analisis.grupo.as_deref().unwrap_or("").to_lowercase();
             prefs
@@ -111,22 +151,32 @@ impl VistaTorrents {
             (Some(p), Some(x)) => p.eq_ignore_ascii_case(x),
             _ => false,
         };
+        use std::cmp::Reverse;
         let mut v = std::mem::take(&mut self.resultados);
-        v.sort_by_cached_key(|r| {
-            let c = &r.comprobacion;
-            (
-                std::cmp::Reverse(self.tiene_episodio(r)),
-                std::cmp::Reverse(c.subs.puntos()),
-                std::cmp::Reverse(c.confirmado),
-                grupo(r),
-                std::cmp::Reverse(resolucion(r)),
-                std::cmp::Reverse(r.seeders),
-            )
-        });
+        match self.orden {
+            OrdenTorrents::Fecha => v.sort_by_key(|r| (Reverse(r.fecha), Reverse(r.seeders))),
+            OrdenTorrents::Semillas => v.sort_by_key(|r| (Reverse(r.seeders), Reverse(r.fecha))),
+            OrdenTorrents::Tamaño => v.sort_by_key(|r| (r.tamaño, Reverse(r.seeders))),
+            OrdenTorrents::Recomendado => v.sort_by_cached_key(|r| {
+                let c = &r.comprobacion;
+                (
+                    Reverse(self.tiene_episodio(r)),
+                    Reverse(c.subs.puntos()),
+                    Reverse(c.confirmado),
+                    grupo(r),
+                    Reverse(resolucion(r)),
+                    Reverse(r.seeders),
+                )
+            }),
+        }
         self.resultados = v;
-        self.tabla
-            .select((!self.resultados.is_empty()).then_some(0));
-        *self.tabla.offset_mut() = 0;
+        let pos = sel
+            .and_then(|id| self.resultados.iter().position(|r| r.id == id))
+            .or((!self.resultados.is_empty()).then_some(0));
+        self.tabla.select(pos);
+        if !mantener {
+            *self.tabla.offset_mut() = 0;
+        }
     }
 
     /// Empieza a escribir: con la búsqueda en blanco (y sin anime objetivo, porque se busca
@@ -203,7 +253,7 @@ impl App {
             Ok(rs) => {
                 self.torrents.resultados = rs;
                 let prefs = self.config_descargas.clone();
-                self.torrents.ordenar(&prefs);
+                self.torrents.ordenar(&prefs, false);
                 // Comprobar automáticamente los primeros.
                 let ids: Vec<u64> = self
                     .torrents
@@ -398,6 +448,18 @@ impl App {
         self.refrescar_biblioteca();
     }
 
+    pub(super) fn tecla_orden_torrents(&mut self, t: KeyEvent, mut lista: ListState) {
+        match tecla_menu(t, &mut lista, OrdenTorrents::TODOS.len()) {
+            Menu::Abierto => self.modo = Modo::OrdenTorrents(lista),
+            Menu::Elegido(i) => {
+                self.torrents.orden = OrdenTorrents::TODOS[i];
+                let prefs = self.config_descargas.clone();
+                self.torrents.ordenar(&prefs, true);
+            }
+            Menu::Cancelado => {}
+        }
+    }
+
     pub(super) fn tecla_descargar(&mut self, t: KeyEvent, c: ConfirmarDescarga) {
         if !matches!(
             t.code,
@@ -489,6 +551,12 @@ impl App {
             }
             KeyCode::Char('r') => self.buscar_torrents(),
             KeyCode::Char('s') => self.preparar_seguir(),
+            KeyCode::Char('o') => {
+                let pos = OrdenTorrents::TODOS
+                    .iter()
+                    .position(|&o| o == self.torrents.orden);
+                self.modo = Modo::OrdenTorrents(ListState::default().with_selected(pos));
+            }
             _ => {}
         }
     }
@@ -724,6 +792,28 @@ mod tests {
         assert!(pantalla.contains("Ahora:"));
         assert!(pantalla.contains("Cambiar a:"));
         assert!(pantalla.contains("Intro cambiar · d desactivar"));
+    }
+
+    #[test]
+    fn orden_por_fecha_y_menu() {
+        let mut app = app();
+        let rs = aw_comun::nyaa::parsear_rss(include_str!(
+            "../../../../aw-comun/tests/datos/nyaa_rss.xml"
+        ));
+        app.nyaa_recibido(0, Ok(rs));
+        // Por defecto, lo más nuevo primero.
+        let fechas: Vec<i64> = app.torrents.resultados.iter().map(|r| r.fecha).collect();
+        assert!(fechas.windows(2).all(|w| w[0] >= w[1]), "{fechas:?}");
+        pulsar(&mut app, KeyCode::Down);
+        let sel = app.torrents.seleccionado().unwrap().id;
+        // «o» y elegir «semillas» (3): reordena y sigue seleccionado el mismo torrent.
+        pulsar(&mut app, KeyCode::Char('o'));
+        assert!(matches!(app.modo, Modo::OrdenTorrents(_)));
+        pulsar(&mut app, KeyCode::Char('3'));
+        assert_eq!(app.torrents.orden, OrdenTorrents::Semillas);
+        let semillas: Vec<u32> = app.torrents.resultados.iter().map(|r| r.seeders).collect();
+        assert!(semillas.windows(2).all(|w| w[0] >= w[1]), "{semillas:?}");
+        assert_eq!(app.torrents.seleccionado().unwrap().id, sel);
     }
 
     #[test]

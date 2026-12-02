@@ -149,8 +149,9 @@ Búsqueda en nyaa.si y descarga con el qBittorrent del servidor.
   Los 8 primeros resultados y el que selecciones se comprueban solos, y al pulsar `Intro` se
   comprueba antes de confirmar; `c` vuelve a comprobar. El resultado solo cambia la etiqueta:
   los torrents no se mueven de sitio mientras se comprueban.
-- Orden: el episodio buscado, después castellano, después tus grupos y resolución preferidos
-  (`[descargas]` en la config) y por último semillas.
+- `o` elige el orden: **fecha** (lo más nuevo primero, por defecto), **recomendado** (el episodio
+  buscado, después castellano, después tus grupos y resolución preferidos de `[descargas]` en la
+  config y por último semillas), **semillas** o **tamaño** (más pequeño primero).
 - `Intro` descarga: se guarda en `biblioteca/<título del anime>` y esa carpeta queda vinculada al
   anime, así que los episodios se reconocen al llegar. Abajo se ven las descargas en curso.
   Lo que qBittorrent aún está descargando no cuenta como disponible (no hace falta `.!qB`).

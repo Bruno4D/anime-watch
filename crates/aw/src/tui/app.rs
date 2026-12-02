@@ -26,7 +26,9 @@ mod torrents;
 
 pub use biblioteca::{PasoVinculo, Vinculo, VistaBiblioteca};
 pub use borrado::Confirmacion;
-pub use torrents::{ConfirmarDescarga, ConfirmarSeguir, VistaTorrents, etiqueta_subs};
+pub use torrents::{
+    ConfirmarDescarga, ConfirmarSeguir, OrdenTorrents, VistaTorrents, etiqueta_subs,
+};
 
 /// Tiempo de espera antes de enviar un cambio, para agrupar pulsaciones seguidas de `+`.
 const ESPERA_ENVIO: Duration = Duration::from_millis(1200);
@@ -134,6 +136,7 @@ pub enum Modo {
     Filtro,
     Estado(ListState),
     Orden(ListState),
+    OrdenTorrents(ListState),
     Puntuacion(String),
     Vincular(Box<Vinculo>),
     Confirmar(Box<Confirmacion>),
@@ -884,6 +887,7 @@ impl App {
             Modo::Filtro => self.tecla_filtro(tecla),
             Modo::Estado(estado) => self.tecla_estado(tecla, estado),
             Modo::Orden(lista) => self.tecla_orden(tecla, lista),
+            Modo::OrdenTorrents(lista) => self.tecla_orden_torrents(tecla, lista),
             Modo::Puntuacion(texto) => self.tecla_puntuacion(tecla, texto),
             Modo::Vincular(v) => self.tecla_vincular(tecla, v),
             Modo::Confirmar(c) => self.tecla_confirmar(tecla, *c),

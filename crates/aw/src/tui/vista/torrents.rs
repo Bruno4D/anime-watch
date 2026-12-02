@@ -365,7 +365,11 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
         Span::styled(" sin español ", Style::new().dark_gray()),
     ]);
     let vacio = filas.is_empty();
-    let titulo = format!(" Resultados ({}) ", t.resultados.len());
+    let titulo = format!(
+        " Resultados ({}) · por {} (o) ",
+        t.resultados.len(),
+        t.orden.nombre()
+    );
     let tabla = Table::new(
         filas,
         [
