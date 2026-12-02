@@ -45,13 +45,23 @@ pub struct Archivo {
     pub subs: Option<crate::nyaa::Comprobacion>,
 }
 
+/// Carpeta de una ruta relativa con `/` («» si está en la raíz).
+pub fn carpeta_de(ruta: &str) -> &str {
+    ruta.rsplit_once('/').map_or("", |(c, _)| c)
+}
+
+/// Nombre del archivo de una ruta relativa con `/`.
+pub fn nombre_de(ruta: &str) -> &str {
+    ruta.rsplit_once('/').map_or(ruta, |(_, n)| n)
+}
+
 impl Archivo {
     pub fn nombre(&self) -> &str {
-        self.ruta.rsplit('/').next().unwrap_or(&self.ruta)
+        nombre_de(&self.ruta)
     }
 
     pub fn carpeta(&self) -> &str {
-        self.ruta.rsplit_once('/').map(|(c, _)| c).unwrap_or("")
+        carpeta_de(&self.ruta)
     }
 
     pub fn sin_identificar(&self) -> bool {
