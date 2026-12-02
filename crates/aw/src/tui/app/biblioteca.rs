@@ -164,6 +164,7 @@ impl App {
                 self.emparejando = b.emparejando;
                 self.ffprobe = b.ffprobe;
                 self.seguimientos = b.seguimientos;
+                self.qbit_interfaz_web = b.qbit_interfaz_web;
                 self.estado_servidor = EstadoServidor::Conectado;
                 self.avisar_sin_castellano();
                 // Mientras el servidor busca en AniList, recargar más a menudo.

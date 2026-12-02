@@ -87,6 +87,9 @@ pub struct ConfigQbitLocal {
     pub contraseña: Option<String>,
     /// Carpeta de descargas; por defecto la biblioteca. Admite `~/`.
     pub carpeta: Option<String>,
+    /// `false`: sin interfaz web; aw abre los torrents en qBittorrent y no hay descargas
+    /// automáticas, lista de descargas ni organizar. Por defecto, `true`.
+    pub interfaz_web: Option<bool>,
 }
 
 /// Expande `~/` al directorio personal.

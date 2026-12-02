@@ -80,6 +80,14 @@ pub struct Biblioteca {
     /// Anime con descarga automática de los episodios nuevos.
     #[serde(default)]
     pub seguimientos: Vec<Seguimiento>,
+    /// ¿Ve el servidor los torrents de qBittorrent (interfaz web)? Sin ella solo se pueden
+    /// añadir: no hay descargas automáticas, lista de descargas ni organizar.
+    #[serde(default = "si")]
+    pub qbit_interfaz_web: bool,
+}
+
+fn si() -> bool {
+    true
 }
 
 /// Organizar la biblioteca en una carpeta por anime. `titulos` da el nombre de la carpeta de

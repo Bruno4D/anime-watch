@@ -10,6 +10,7 @@ use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::config::{self, Config, expandir};
 use crate::preguntar;
+use crate::qbit_local;
 use crate::servidor::Servidor;
 
 /// Unidad de systemd de usuario que mantiene `aw servidor` en marcha.
@@ -29,6 +30,8 @@ enum Modo {
         qbit_url: Option<String>,
         usuario: Option<String>,
         contraseña: Option<String>,
+        /// `false`: qBittorrent sin interfaz web (aw solo le pasa los torrents).
+        interfaz_web: bool,
     },
     Ninguno,
 }
@@ -57,13 +60,26 @@ pub async fn ejecutar() -> Result<()> {
         }
     };
     let local = matches!(modo, Modo::Local { .. });
+    let con_interfaz_web = matches!(
+        modo,
+        Modo::Local {
+            interfaz_web: true,
+            ..
+        }
+    );
     config::editar(|texto| aplicar(texto, &modo))?;
     println!("\n✔ Guardado en {}", config::ruta_config()?.display());
 
-    if local {
+    // Sin interfaz web no hay descargas automáticas: el servicio no aporta nada (y desde él
+    // no se podría abrir qBittorrent en tu sesión gráfica).
+    if con_interfaz_web {
         preguntar_servicio()?;
     } else if unidad_instalada() {
-        println!("Ya no usas el modo local: quito el servicio en segundo plano.");
+        if local {
+            println!("Sin la interfaz web de qBittorrent, quito el servicio en segundo plano.");
+        } else {
+            println!("Ya no usas el modo local: quito el servicio en segundo plano.");
+        }
         quitar_servicio()?;
     }
     Ok(())
@@ -139,17 +155,20 @@ async fn configurar_local(actual: &Config) -> Result<Modo> {
             .with_context(|| format!("no se pudo crear {}", ruta.display()))?;
     }
 
-    println!(
-        "\nPara descargar hace falta qBittorrent con la interfaz web activada\n\
-         (Herramientas → Opciones → Interfaz web)."
-    );
+    println!("\nPara descargar, aw usa tu qBittorrent a través de su interfaz web.");
     let qprevio = previo.map(|l| l.qbittorrent.clone()).unwrap_or_default();
     let url_actual = qprevio.url.unwrap_or_else(|| QBIT_POR_DEFECTO.into());
-    let qbit_url = normalizar_url(&preguntar_o(
+    let mut qbit_url = normalizar_url(&preguntar_o(
         &format!("URL de qBittorrent [{url_actual}]: "),
         &url_actual,
     )?);
     let (mut usuario, mut contraseña) = (qprevio.usuario, qprevio.contraseña);
+    let mut interfaz_web = true;
+    // Solo se toca la configuración de qBittorrent si es el de este PC.
+    let url_local = ["http://127.0.0.1:", "http://localhost:"]
+        .iter()
+        .any(|p| qbit_url.starts_with(p));
+    let se_puede_autoconfigurar = url_local && qbit_local::buscar().is_some();
     avance("Comprobando qBittorrent… ");
     match qbit_responde(&qbit_url, None).await {
         Ok(QbitAcceso::Libre) => {
@@ -157,41 +176,53 @@ async fn configurar_local(actual: &Config) -> Result<Modo> {
             (usuario, contraseña) = (None, None);
         }
         Ok(QbitAcceso::PideContraseña) => {
-            println!("pide usuario y contraseña.");
-            loop {
-                let u = preguntar_o(
-                    &format!(
-                        "Usuario de la interfaz web [{}]: ",
-                        usuario.as_deref().unwrap_or("admin")
-                    ),
-                    usuario.as_deref().unwrap_or("admin"),
-                )?;
-                let c = preguntar_oculto("Contraseña: ")?;
-                match qbit_responde(&qbit_url, Some((&u, &c))).await {
-                    Ok(QbitAcceso::Libre) => {
-                        println!("✔ sesión iniciada en qBittorrent");
-                        (usuario, contraseña) = (Some(u), Some(c));
-                        break;
-                    }
-                    Ok(QbitAcceso::PideContraseña) => {
-                        println!("✘ usuario o contraseña incorrectos");
-                        if !si_no("¿Probar otra vez?", true)? {
-                            (usuario, contraseña) = (Some(u), Some(c));
-                            break;
-                        }
-                    }
-                    Err(e) => {
-                        println!("✘ {e:#}");
-                        (usuario, contraseña) = (Some(u), Some(c));
-                        break;
-                    }
-                }
+            let auto = se_puede_autoconfigurar
+                && si_no("pide contraseña. ¿Hago que no la pida desde este PC?", true)?;
+            match if auto {
+                autoconfigurar_qbit().await?
+            } else {
+                None
+            } {
+                Some(url) => (qbit_url, usuario, contraseña) = (url, None, None),
+                None => (usuario, contraseña) = pedir_credenciales_qbit(&qbit_url, usuario).await?,
             }
         }
-        Err(e) => println!(
-            "✘ {e:#}\n  Sin qBittorrent no podrás descargar, pero lo demás funciona. Puedes \
-             volver a ejecutar `aw configurar` cuando lo tengas."
-        ),
+        Err(e) => {
+            println!("✘ {e:#}");
+            let auto = se_puede_autoconfigurar
+                && si_no(
+                    "¿Activo la interfaz web de qBittorrent? (solo accesible desde este PC, sin \
+                     contraseña)",
+                    true,
+                )?;
+            if url_local && !se_puede_autoconfigurar {
+                println!(
+                    "  No encuentro qBittorrent en este PC; instálalo con tu gestor de paquetes."
+                );
+            }
+            match if auto {
+                autoconfigurar_qbit().await?
+            } else {
+                None
+            } {
+                Some(url) => (qbit_url, usuario, contraseña) = (url, None, None),
+                // qBittorrent en este PC, pero sin interfaz web: se le pasan los torrents.
+                None if url_local => {
+                    interfaz_web = false;
+                    (usuario, contraseña) = (None, None);
+                    println!(
+                        "  De acuerdo: al descargar, aw le pasará el torrent a qBittorrent \
+                         (abriéndolo si hace falta).\n  Sin la interfaz web no hay descargas \
+                         automáticas, lista de descargas ni organizar; para tenerlas, vuelve \
+                         a ejecutar `aw configurar`."
+                    );
+                }
+                None => println!(
+                    "  Sin qBittorrent no podrás descargar, pero lo demás funciona. Puedes \
+                     volver a ejecutar `aw configurar` cuando lo tengas."
+                ),
+            }
+        }
     }
 
     for (programa, para) in [
@@ -208,7 +239,86 @@ async fn configurar_local(actual: &Config) -> Result<Modo> {
         qbit_url: (qbit_url != QBIT_POR_DEFECTO).then_some(qbit_url),
         usuario,
         contraseña,
+        interfaz_web,
     })
+}
+
+/// Pide usuario y contraseña de la interfaz web de qBittorrent hasta que entren (si el usuario
+/// se rinde, se guardan igualmente).
+async fn pedir_credenciales_qbit(
+    url: &str,
+    usuario: Option<String>,
+) -> Result<(Option<String>, Option<String>)> {
+    println!("Entonces necesito el usuario y la contraseña.");
+    let defecto = usuario.unwrap_or_else(|| "admin".into());
+    loop {
+        let u = preguntar_o(
+            &format!("Usuario de la interfaz web [{defecto}]: "),
+            &defecto,
+        )?;
+        let c = preguntar_oculto("Contraseña: ")?;
+        match qbit_responde(url, Some((&u, &c))).await {
+            Ok(QbitAcceso::Libre) => {
+                println!("✔ sesión iniciada en qBittorrent");
+                return Ok((Some(u), Some(c)));
+            }
+            Ok(QbitAcceso::PideContraseña) => {
+                println!("✘ usuario o contraseña incorrectos");
+                if !si_no("¿Probar otra vez?", true)? {
+                    return Ok((Some(u), Some(c)));
+                }
+            }
+            Err(e) => {
+                println!("✘ {e:#}");
+                return Ok((Some(u), Some(c)));
+            }
+        }
+    }
+}
+
+/// Activa la interfaz web de qBittorrent en su configuración (cerrándolo antes, porque al
+/// salir la sobrescribe), lo abre y espera a que responda. Devuelve su URL.
+async fn autoconfigurar_qbit() -> Result<Option<String>> {
+    let Some(qbit) = qbit_local::buscar() else {
+        return Ok(None);
+    };
+    if qbit_local::en_marcha() {
+        println!(
+            "qBittorrent está abierto y, al cerrarse, sobrescribiría el cambio. Ciérralo del todo \
+             (Archivo → Salir, no solo la ventana)."
+        );
+        while qbit_local::en_marcha() {
+            let r = preguntar("Pulsa Intro cuando esté cerrado (o «c» para cancelar): ")?;
+            if r.eq_ignore_ascii_case("c") {
+                return Ok(None);
+            }
+        }
+    }
+    let url = qbit.activar_interfaz_web()?;
+    println!("✔ Interfaz web activada en {}", qbit.conf.display());
+    qbit.abrir()?;
+    avance("Abriendo qBittorrent… ");
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        match qbit_responde(&url, None).await {
+            Ok(QbitAcceso::Libre) => {
+                println!("✔ responde en {url}");
+                return Ok(Some(url));
+            }
+            Ok(QbitAcceso::PideContraseña) => {
+                println!(
+                    "✘ sigue pidiendo contraseña; revisa Herramientas → Opciones → Interfaz web"
+                );
+                return Ok(Some(url));
+            }
+            Err(_) => {}
+        }
+    }
+    println!(
+        "aún no responde (¿está pidiendo algo en su ventana?). Lo he dejado configurado en {url}; \
+         cuando arranque, aw lo usará."
+    );
+    Ok(Some(url))
 }
 
 enum QbitAcceso {
@@ -284,6 +394,7 @@ fn aplicar(texto: &str, modo: &Modo) -> Result<String> {
             qbit_url,
             usuario,
             contraseña,
+            interfaz_web,
         } => {
             doc.remove("servidor");
             let t = tabla(&mut doc, "local")?;
@@ -310,6 +421,11 @@ fn aplicar(texto: &str, modo: &Modo) -> Result<String> {
                         q.remove(clave);
                     }
                 }
+            }
+            if *interfaz_web {
+                q.remove("interfaz_web");
+            } else {
+                q.insert("interfaz_web", value(false));
             }
             if q.is_empty() {
                 t.remove("qbittorrent");
@@ -502,7 +618,27 @@ mod tests {
             qbit_url: qbit_url.map(Into::into),
             usuario: usuario.map(Into::into),
             contraseña: usuario.map(|_| "secreta".into()),
+            interfaz_web: true,
         }
+    }
+
+    #[test]
+    fn sin_interfaz_web() {
+        let modo = |interfaz_web| Modo::Local {
+            biblioteca: "~/Anime".into(),
+            qbit_url: None,
+            usuario: None,
+            contraseña: None,
+            interfaz_web,
+        };
+        let sin = aplicar(ORIGINAL, &modo(false)).unwrap();
+        let c: Config = toml::from_str(&sin).unwrap();
+        assert_eq!(c.local.unwrap().qbittorrent.interfaz_web, Some(false));
+        let con = aplicar(&sin, &modo(true)).unwrap();
+        assert!(
+            !con.contains("interfaz_web") && !con.contains("[local.qbittorrent]"),
+            "{con}"
+        );
     }
 
     #[test]

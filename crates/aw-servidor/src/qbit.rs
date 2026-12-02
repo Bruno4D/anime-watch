@@ -1,4 +1,5 @@
-//! Cliente mínimo de la API web de qBittorrent (v2).
+//! Cliente mínimo de la API web de qBittorrent (v2), o, sin interfaz web, el programa
+//! qBittorrent de este equipo al que se le pasan los torrents.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -14,6 +15,12 @@ use crate::config::ConfigQbit;
 /// Categoría con la que se añaden los torrents de aw.
 pub const CATEGORIA: &str = "anime";
 
+/// Error de lo que necesita la interfaz web cuando no la hay.
+pub const SIN_INTERFAZ_WEB: &str = "esto necesita la interfaz web de qBittorrent (actívala con \
+                                    `aw configurar`)";
+
+const FLATPAK: &str = "org.qbittorrent.qBittorrent";
+
 pub struct Qbit {
     http: reqwest::Client,
     url: String,
@@ -21,6 +28,7 @@ pub struct Qbit {
     contraseña: Option<String>,
     /// Cookie de sesión (`SID=…`) tras iniciar sesión.
     sesion: Mutex<Option<String>>,
+    interfaz_web: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -72,7 +80,13 @@ impl Qbit {
             usuario: config.usuario.clone(),
             contraseña: config.contraseña.clone(),
             sesion: Mutex::new(None),
+            interfaz_web: config.interfaz_web,
         }
+    }
+
+    /// Sin interfaz web solo se pueden añadir torrents (no verlos ni quitarlos).
+    pub fn interfaz_web(&self) -> bool {
+        self.interfaz_web
     }
 
     fn sesion(&self) -> Option<String> {
@@ -144,6 +158,9 @@ impl Qbit {
     }
 
     pub async fn torrents(&self) -> Result<Vec<Torrent>> {
+        if !self.interfaz_web {
+            bail!(SIN_INTERFAZ_WEB);
+        }
         let url = format!("{}/api/v2/torrents/info", self.url);
         let resp = self.peticion(|h| h.get(&url)).await?;
         Ok(resp.json().await?)
@@ -153,6 +170,9 @@ impl Qbit {
     pub async fn quitar(&self, hashes: &[String]) -> Result<()> {
         if hashes.is_empty() {
             return Ok(());
+        }
+        if !self.interfaz_web {
+            bail!(SIN_INTERFAZ_WEB);
         }
         let url = format!("{}/api/v2/torrents/delete", self.url);
         let lista = hashes.join("|");
@@ -166,6 +186,9 @@ impl Qbit {
 
     /// Añade un torrent por URL (p. ej. el `.torrent` de nyaa) para guardarlo en `carpeta`.
     pub async fn añadir(&self, url_torrent: &str, carpeta: &Path) -> Result<()> {
+        if !self.interfaz_web {
+            return abrir_en_qbittorrent(url_torrent, carpeta).await;
+        }
         // Crear la categoría si no existe (si ya existe, qBittorrent responde 409; da igual).
         let url_cat = format!("{}/api/v2/torrents/createCategory", self.url);
         let _ = self
@@ -188,6 +211,42 @@ impl Qbit {
         }
         Ok(())
     }
+}
+
+/// Sin interfaz web: le pasa el torrent al qBittorrent de escritorio (al que esté abierto, o
+/// lo abre), sin el diálogo de «Añadir torrent».
+async fn abrir_en_qbittorrent(url_torrent: &str, carpeta: &Path) -> Result<()> {
+    let nativo = std::env::var_os("PATH").is_some_and(|rutas| {
+        std::env::split_paths(&rutas).any(|d| d.join("qbittorrent").is_file())
+    });
+    let mut orden = if nativo {
+        tokio::process::Command::new("qbittorrent")
+    } else {
+        let mut c = tokio::process::Command::new("flatpak");
+        c.args(["run", FLATPAK]);
+        c
+    };
+    // url_torrent_valida: nyaa o magnet, así que no puede pasar por una opción.
+    orden
+        .arg(format!("--save-path={}", carpeta.display()))
+        .arg(format!("--category={CATEGORIA}"))
+        .arg("--skip-dialog=true")
+        .arg(url_torrent)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        // Que no se cierre con aw si lo abre él.
+        .process_group(0);
+    let mut hijo = orden
+        .spawn()
+        .context("no se pudo abrir qBittorrent (¿está instalado?)")?;
+    // Si ya estaba abierto, le pasa el torrent y termina enseguida; si no, se queda abierto.
+    if let Ok(Ok(estado)) = tokio::time::timeout(Duration::from_secs(2), hijo.wait()).await
+        && !estado.success()
+    {
+        bail!("qBittorrent no aceptó el torrent ({estado})");
+    }
+    Ok(())
 }
 
 /// ¿Es un torrent que se puede pedir a qBittorrent? Solo el `.torrent` de un torrent de nyaa

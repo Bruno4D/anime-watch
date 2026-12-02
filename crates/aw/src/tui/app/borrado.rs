@@ -258,6 +258,10 @@ impl App {
 impl App {
     /// Biblioteca, `o`: pedir al servidor qué movería para dejar una carpeta por anime.
     pub(super) fn pedir_plan_organizar(&mut self) {
+        if !self.qbit_interfaz_web {
+            // Sin ver los torrents se moverían archivos a medio descargar.
+            return self.avisar_error(super::torrents::SIN_INTERFAZ_WEB.into());
+        }
         let peticion = self.peticion_organizar();
         if self.al_servidor(
             move |s| async move { s.organizar_plan(&peticion).await },

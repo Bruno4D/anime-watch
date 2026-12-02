@@ -21,6 +21,10 @@ const INTERVALO: Duration = Duration::from_secs(15 * 60);
 const MAXIMO_POR_REVISION: usize = 6;
 
 pub async fn trabajar(estado: Arc<Estado>) {
+    // Sin la interfaz web de qBittorrent no se sabe qué está ya en camino.
+    if !estado.qbit.interfaz_web() {
+        return;
+    }
     // Dar tiempo a que termine el primer escaneo y se identifique la biblioteca.
     tokio::time::sleep(Duration::from_secs(30)).await;
     loop {

@@ -114,6 +114,7 @@ async fn biblioteca(State(estado): State<Arc<Estado>>) -> Result<Json<Biblioteca
         emparejando: estado.emparejando.load(Ordering::Relaxed),
         ffprobe,
         seguimientos: estado.bd.seguimientos()?,
+        qbit_interfaz_web: estado.qbit.interfaz_web(),
     }))
 }
 
@@ -158,6 +159,9 @@ async fn nyaa_comprobar(
 async fn descargas(
     State(estado): State<Arc<Estado>>,
 ) -> Result<Json<Vec<aw_comun::api::Descarga>>, ErrorApi> {
+    if !estado.qbit.interfaz_web() {
+        return Ok(Json(Vec::new()));
+    }
     let mut ts: Vec<_> = estado
         .qbit
         .torrents()
@@ -192,6 +196,9 @@ async fn seguir(
 ) -> Result<StatusCode, ErrorApi> {
     if s.grupo.trim().is_empty() || s.consulta.trim().is_empty() {
         return Ok(StatusCode::BAD_REQUEST);
+    }
+    if !estado.qbit.interfaz_web() {
+        return Err(anyhow::anyhow!(crate::qbit::SIN_INTERFAZ_WEB).into());
     }
     estado.bd.guardar_seguimiento(&s)?;
     tracing::info!(
@@ -269,6 +276,10 @@ async fn organizar_plan(
     State(estado): State<Arc<Estado>>,
     Json(p): Json<aw_comun::api::PeticionOrganizar>,
 ) -> Result<Json<aw_comun::api::PlanOrganizar>, ErrorApi> {
+    // Sin ver los torrents se moverían archivos a medio descargar.
+    if !estado.qbit.interfaz_web() {
+        return Err(anyhow::anyhow!(crate::qbit::SIN_INTERFAZ_WEB).into());
+    }
     Ok(Json(crate::organizar::plan(&estado, &p.titulos).await?))
 }
 
@@ -276,6 +287,9 @@ async fn organizar(
     State(estado): State<Arc<Estado>>,
     Json(p): Json<aw_comun::api::PeticionOrganizar>,
 ) -> Result<Json<aw_comun::api::ResultadoOrganizar>, ErrorApi> {
+    if !estado.qbit.interfaz_web() {
+        return Err(anyhow::anyhow!(crate::qbit::SIN_INTERFAZ_WEB).into());
+    }
     Ok(Json(crate::organizar::ejecutar(&estado, &p.titulos).await?))
 }
 

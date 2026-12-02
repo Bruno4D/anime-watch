@@ -62,13 +62,19 @@ pub(super) fn dibujar_torrents(f: &mut Frame, app: &mut App, area: Rect) {
         return;
     }
     let num_descargas = app.torrents.descargas.len().min(5) as u16;
-    let alto_descargas = if num_descargas == 0 && app.torrents.error_descargas.is_none() {
+    let alto_descargas = if !app.qbit_interfaz_web {
+        0
+    } else if num_descargas == 0 && app.torrents.error_descargas.is_none() {
         3
     } else {
         num_descargas.max(1) + 2
     };
     let num_auto = app.seguimientos.len().min(4) as u16;
-    let alto_auto = if num_auto == 0 { 0 } else { num_auto + 2 };
+    let alto_auto = if num_auto == 0 || !app.qbit_interfaz_web {
+        0
+    } else {
+        num_auto + 2
+    };
     let [busqueda, tabla, detalle, descargas, auto] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(5),
@@ -81,7 +87,9 @@ pub(super) fn dibujar_torrents(f: &mut Frame, app: &mut App, area: Rect) {
     dibujar_busqueda(f, app, busqueda);
     dibujar_resultados(f, app, tabla);
     dibujar_detalle_torrent(f, app, detalle);
-    dibujar_descargas(f, app, descargas);
+    if alto_descargas > 0 {
+        dibujar_descargas(f, app, descargas);
+    }
     if alto_auto > 0 {
         dibujar_automaticas(f, app, auto);
     }

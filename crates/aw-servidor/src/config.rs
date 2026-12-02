@@ -36,6 +36,11 @@ pub struct ConfigQbit {
     /// Carpeta donde qBittorrent guarda las descargas; por defecto, la de la biblioteca.
     /// Cada serie va a una subcarpeta con su título.
     pub carpeta: Option<PathBuf>,
+    /// `false`: qBittorrent no tiene la interfaz web; los torrents se le pasan abriendo el
+    /// programa (`qbittorrent --save-path=… <url>`), y lo que necesita ver los torrents
+    /// (descargas automáticas, lista de descargas, organizar) queda desactivado.
+    #[serde(default = "si")]
+    pub interfaz_web: bool,
 }
 
 impl Default for ConfigQbit {
@@ -45,8 +50,13 @@ impl Default for ConfigQbit {
             usuario: None,
             contraseña: None,
             carpeta: None,
+            interfaz_web: true,
         }
     }
+}
+
+fn si() -> bool {
+    true
 }
 
 fn por_defecto_qbit() -> String {

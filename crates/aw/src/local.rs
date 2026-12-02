@@ -148,6 +148,7 @@ async fn preparar(
             usuario: q.usuario.clone(),
             contraseña: q.contraseña.clone(),
             carpeta: q.carpeta.as_deref().map(expandir),
+            interfaz_web: q.interfaz_web.unwrap_or(true),
         },
     })?;
     let escucha = tokio::net::TcpListener::bind("127.0.0.1:0")

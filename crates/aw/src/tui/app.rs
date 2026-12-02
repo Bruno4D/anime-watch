@@ -265,6 +265,9 @@ pub struct App {
     pub ffprobe: Option<bool>,
     /// Anime con descarga automática (según el servidor).
     pub seguimientos: Vec<Seguimiento>,
+    /// ¿Ve el servidor los torrents de qBittorrent? Sin interfaz web no hay descargas
+    /// automáticas, lista de descargas ni organizar.
+    pub qbit_interfaz_web: bool,
     /// Archivos cuyos subtítulos ya se conocían (para avisar solo de lo nuevo).
     subs_vistos: Option<HashSet<String>>,
     pub vista_biblioteca: VistaBiblioteca,
@@ -329,6 +332,7 @@ impl App {
             emparejando: 0,
             ffprobe: None,
             seguimientos: Vec::new(),
+            qbit_interfaz_web: true,
             subs_vistos: None,
             vista_biblioteca: VistaBiblioteca::SinIdentificar,
             tabla_biblioteca: TableState::default(),
@@ -1324,6 +1328,7 @@ mod tests {
             emparejando: 0,
             ffprobe: Some(true),
             seguimientos: vec![],
+            qbit_interfaz_web: true,
         };
         // Primera carga: aún sin analizar.
         app.recibir(Mensaje::Biblioteca(Ok(biblioteca(None))));

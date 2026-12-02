@@ -890,11 +890,17 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
             (Seccion::Lista | Seccion::Torrents, true) => {
                 " Esc volver · +/- episodio · e estado · s nota · ? ayuda"
             }
-            (Seccion::Biblioteca, _) => {
+            (Seccion::Biblioteca, _) if app.qbit_interfaz_web => {
                 " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · espacio marcar · d borrar · D borrar anime · o organizar · ? ayuda"
             }
-            (Seccion::Torrents, _) => {
+            (Seccion::Biblioteca, _) => {
+                " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · espacio marcar · d borrar · D borrar anime · ? ayuda"
+            }
+            (Seccion::Torrents, _) if app.qbit_interfaz_web => {
                 " Tab sección · / nueva búsqueda · e editar · Intro descargar · i info · o orden · f grupos · s automática · c comprobar · a ver en nyaa · ? ayuda"
+            }
+            (Seccion::Torrents, _) => {
+                " Tab sección · / nueva búsqueda · e editar · Intro descargar · i info · o orden · f grupos · c comprobar · a ver en nyaa · ? ayuda"
             }
         };
         Line::from(Span::styled(ayuda, Style::new().dark_gray()))

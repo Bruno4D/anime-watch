@@ -38,8 +38,21 @@ client_id = "12345"
   en otra máquina; `aw` se conecta por la red (ver [Servidor](#servidor)).
 - **Local** (`[local]`): no hace falta ninguna otra máquina. `aw` arranca el mismo servidor
   dentro de sí mismo, escuchando solo en `127.0.0.1` (puerto libre y token nuevo en cada
-  arranque), y todo funciona igual. Necesitas qBittorrent con la interfaz web activada en tu PC
-  (y `ffprobe` para comprobar los subtítulos).
+  arranque), y todo funciona igual. Necesitas qBittorrent en tu PC (y `ffprobe` para comprobar
+  los subtítulos).
+
+  aw habla con qBittorrent por su interfaz web. Si no está activada, `aw configurar` se ofrece a
+  activarla: escribe en `~/.config/qBittorrent/qBittorrent.conf` (o el de Flatpak) que escuche
+  solo en `127.0.0.1:8080` sin pedir contraseña desde este PC, guarda antes una copia en
+  `qBittorrent.conf.antes-de-aw` y abre qBittorrent. Si ya la tenías activada, respeta su
+  dirección y su puerto y solo quita la contraseña para este PC. Ten en cuenta que, así, cualquier
+  programa de tu usuario puede manejar qBittorrent.
+
+  **Sin interfaz web** (si dices que no): al descargar, aw le pasa el torrent a qBittorrent
+  (`qbittorrent --save-path=… --category=anime`, abriéndolo si está cerrado) y ya está. Como no
+  puede ver los torrents, no hay descargas automáticas, lista de descargas ni organizar, y un
+  episodio a medio bajar aparece como disponible. En la config queda `interfaz_web = false`
+  en `[local.qbittorrent]`; vuelve a ejecutar `aw configurar` para activarla.
 
 `aw configurar` elige el modo, comprueba la conexión con el servidor o con qBittorrent y lo
 escribe en la configuración sin tocar el resto. Puedes volver a ejecutarlo cuando quieras.

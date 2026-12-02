@@ -12,6 +12,10 @@ use crate::tui::campo::Campo;
 const COMPROBAR_AUTOMATICOS: usize = 8;
 /// Espera antes de comprobar el resultado seleccionado al moverse por la lista.
 const ESPERA_COMPROBAR: Duration = Duration::from_millis(300);
+/// Lo que no se puede hacer sin la interfaz web de qBittorrent.
+pub const SIN_INTERFAZ_WEB: &str =
+    "Necesita la interfaz web de qBittorrent: actívala con `aw configurar`";
+
 /// Cada cuánto se refrescan las descargas mientras se ve la sección.
 const INTERVALO_DESCARGAS: Duration = Duration::from_secs(3);
 
@@ -317,6 +321,9 @@ impl App {
     }
 
     pub(super) fn refrescar_descargas(&mut self) {
+        if !self.qbit_interfaz_web {
+            return;
+        }
         if self.al_servidor(|s| async move { s.descargas().await }, Mensaje::Descargas) {
             self.torrents.proximas_descargas = Some(Instant::now() + INTERVALO_DESCARGAS);
         }
@@ -468,6 +475,9 @@ impl App {
     /// `s`: activar, cambiar o quitar la descarga automática del anime buscado, con el grupo
     /// y la resolución del torrent seleccionado.
     fn preparar_seguir(&mut self) {
+        if !self.qbit_interfaz_web {
+            return self.avisar_error(SIN_INTERFAZ_WEB.into());
+        }
         let Some(o) = self.torrents.objetivo.clone() else {
             return self.avisar_error(
                 "Para la descarga automática, busca el anime desde la Lista o la ficha (b)".into(),
@@ -663,7 +673,11 @@ impl App {
     pub(super) fn descargado_recibido(&mut self, r: Result<(), String>) {
         match r {
             Ok(()) => {
-                self.avisar("Descarga añadida a qBittorrent".into());
+                self.avisar(if self.qbit_interfaz_web {
+                    "Descarga añadida a qBittorrent".into()
+                } else {
+                    "Torrent enviado a qBittorrent".into()
+                });
                 self.refrescar_descargas();
                 self.refrescar_biblioteca();
             }
