@@ -1,4 +1,4 @@
-//! Reproducción con mpv y seguimiento del progreso por su IPC (socket Unix, o tubería con
+//! mpv: se lanza con la URL y se sigue la posición por su IPC (socket Unix, o tubería con
 //! nombre en Windows).
 
 use std::path::PathBuf;
@@ -10,23 +10,27 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
-use crate::config::ConfigReproductor;
+use super::{FuturoReproduccion, Peticion, Reproductor};
 
-/// Qué reproducir.
-pub struct Peticion {
-    pub url: String,
-    pub token: String,
-    pub titulo: String,
+pub struct Mpv {
+    /// Ejecutable.
+    pub programa: String,
+    /// Argumentos extra (p. ej. `--fullscreen`).
+    pub argumentos: Vec<String>,
 }
 
-/// Eventos que se envían a la interfaz.
-#[derive(Debug)]
-pub enum Evento {
-    /// Se ha superado el umbral: el episodio cuenta como visto.
-    Visto,
-    /// mpv se ha cerrado.
-    Cerrado,
-    Error(String),
+impl Reproductor for Mpv {
+    fn nombre(&self) -> &str {
+        "mpv"
+    }
+
+    fn reproducir<'a>(
+        &'a self,
+        peticion: Peticion,
+        posicion: &'a (dyn Fn(f64) + Send + Sync),
+    ) -> FuturoReproduccion<'a> {
+        Box::pin(self.reproducir_(peticion, posicion))
+    }
 }
 
 /// Dónde escucha mpv (socket o tubería) y dónde va su archivo de opciones.
@@ -59,84 +63,75 @@ async fn conectar(
     tokio::net::windows::named_pipe::ClientOptions::new().open(ipc)
 }
 
-/// Lanza mpv y llama a `avisar` con cada evento. Termina cuando mpv se cierra.
-pub async fn reproducir(config: &ConfigReproductor, peticion: Peticion, avisar: impl Fn(Evento)) {
-    if let Err(e) = reproducir_(config, peticion, &avisar).await {
-        avisar(Evento::Error(format!("{e:#}")));
-    }
-    avisar(Evento::Cerrado);
-}
+impl Mpv {
+    async fn reproducir_(
+        &self,
+        peticion: Peticion,
+        posicion: &(dyn Fn(f64) + Send + Sync),
+    ) -> Result<()> {
+        let (socket, ruta_opciones) = rutas_ipc();
+        // El token va en un archivo de opciones privado y no en la línea de órdenes, que
+        // cualquier usuario del equipo puede ver con `ps`.
+        let opciones = ArchivoOpciones::crear(&ruta_opciones, &peticion.token)?;
+        let mut hijo = Command::new(&self.programa)
+            .arg(format!("--input-ipc-server={}", socket.display()))
+            .arg(format!("--include={}", opciones.0.display()))
+            .arg(format!("--force-media-title={}", peticion.titulo))
+            // mpv decodifica por software si no se le dice otra cosa; por hardware gasta mucha menos
+            // CPU y batería. auto-safe usa el hardware solo donde va bien.
+            // Solo si el mpv.conf del usuario no elige ya (lo de la línea de órdenes manda), y antes
+            // de `argumentos` para que se pueda cambiar desde [reproductor].
+            .args((!hwdec_en_mpv_conf()).then_some("--hwdec=auto-safe"))
+            .args(&self.argumentos)
+            .arg("--")
+            .arg(&peticion.url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .with_context(|| {
+                format!(
+                    "no se pudo ejecutar «{}»; ¿está instalado mpv?",
+                    self.programa
+                )
+            })?;
 
-async fn reproducir_(
-    config: &ConfigReproductor,
-    peticion: Peticion,
-    avisar: &impl Fn(Evento),
-) -> Result<()> {
-    let (socket, ruta_opciones) = rutas_ipc();
-    // El token va en un archivo de opciones privado y no en la línea de órdenes, que
-    // cualquier usuario del equipo puede ver con `ps`.
-    let opciones = ArchivoOpciones::crear(&ruta_opciones, &peticion.token)?;
-    let mut hijo = Command::new(&config.mpv)
-        .arg(format!("--input-ipc-server={}", socket.display()))
-        .arg(format!("--include={}", opciones.0.display()))
-        .arg(format!("--force-media-title={}", peticion.titulo))
-        // mpv decodifica por software si no se le dice otra cosa; por hardware gasta mucha menos
-        // CPU y batería. auto-safe usa el hardware solo donde va bien.
-        // Solo si el mpv.conf del usuario no elige ya (lo de la línea de órdenes manda), y antes
-        // de `argumentos` para que se pueda cambiar desde [reproductor].
-        .args((!hwdec_en_mpv_conf()).then_some("--hwdec=auto-safe"))
-        .args(&config.argumentos)
-        .arg("--")
-        .arg(&peticion.url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .with_context(|| format!("no se pudo ejecutar «{}»; ¿está instalado mpv?", config.mpv))?;
+        // Esperar a que mpv cree el socket.
+        let mut conexion = None;
+        for _ in 0..50 {
+            if let Ok(c) = conectar(&socket).await {
+                conexion = Some(c);
+                break;
+            }
+            if let Ok(Some(estado)) = hijo.try_wait() {
+                anyhow::bail!("mpv se cerró al arrancar ({estado})");
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let Some(conexion) = conexion else {
+            let _ = hijo.wait().await;
+            anyhow::bail!("no se pudo conectar con mpv");
+        };
 
-    // Esperar a que mpv cree el socket.
-    let mut conexion = None;
-    for _ in 0..50 {
-        if let Ok(c) = conectar(&socket).await {
-            conexion = Some(c);
-            break;
+        // Con el socket abierto, mpv ya ha leído sus opciones: el archivo sobra.
+        drop(opciones);
+        let (lectura, mut escritura) = tokio::io::split(conexion);
+        escritura
+            .write_all(b"{\"command\":[\"observe_property\",1,\"percent-pos\"]}\n")
+            .await?;
+
+        let mut lineas = BufReader::new(lectura).lines();
+        while let Ok(Some(linea)) = lineas.next_line().await {
+            if let Some(pos) = porcentaje(&linea) {
+                posicion(pos);
+            }
         }
-        if let Ok(Some(estado)) = hijo.try_wait() {
-            anyhow::bail!("mpv se cerró al arrancar ({estado})");
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let Some(conexion) = conexion else {
         let _ = hijo.wait().await;
-        anyhow::bail!("no se pudo conectar con mpv");
-    };
-
-    // Con el socket abierto, mpv ya ha leído sus opciones: el archivo sobra.
-    drop(opciones);
-    let (lectura, mut escritura) = tokio::io::split(conexion);
-    escritura
-        .write_all(b"{\"command\":[\"observe_property\",1,\"percent-pos\"]}\n")
-        .await?;
-
-    let umbral = config.umbral_visto.clamp(0.0, 1.0) * 100.0;
-    let mut visto = false;
-    let mut lineas = BufReader::new(lectura).lines();
-    while let Ok(Some(linea)) = lineas.next_line().await {
-        if visto {
-            continue;
+        if cfg!(unix) {
+            let _ = std::fs::remove_file(&socket);
         }
-        if let Some(pos) = porcentaje(&linea)
-            && pos >= umbral
-        {
-            visto = true;
-            avisar(Evento::Visto);
-        }
+        Ok(())
     }
-    let _ = hijo.wait().await;
-    if cfg!(unix) {
-        let _ = std::fs::remove_file(&socket);
-    }
-    Ok(())
 }
 
 /// ¿Elige el `mpv.conf` del usuario cómo decodificar (`hwdec=…`)?

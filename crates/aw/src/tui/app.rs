@@ -16,7 +16,7 @@ use ratatui_image::picker::Picker;
 use ratatui_image::protocol::Protocol;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::config::{self, Config, ConfigReproductor, Sesion};
+use crate::config::{self, Config, Sesion};
 use crate::lista;
 use crate::reproductor;
 use crate::servidor::{self, Descargados, Servidor};
@@ -293,7 +293,9 @@ pub struct App {
     busquedas: u64,
 
     // Reproducción
-    config_reproductor: ConfigReproductor,
+    reproductor: std::sync::Arc<dyn reproductor::Reproductor>,
+    /// Fracción a partir de la cual un episodio cuenta como visto.
+    umbral_visto: f64,
     pub reproduciendo: Option<(u64, u32)>,
 
     pendientes: HashMap<u64, Pendiente>,
@@ -357,7 +359,8 @@ impl App {
             cargando_biblioteca: false,
             proxima_biblioteca: Instant::now(),
             busquedas: 0,
-            config_reproductor: config.reproductor,
+            reproductor: reproductor::desde_config(&config.reproductor),
+            umbral_visto: config.reproductor.umbral_visto,
             reproduciendo: None,
             pendientes: HashMap::new(),
             enviando: 0,

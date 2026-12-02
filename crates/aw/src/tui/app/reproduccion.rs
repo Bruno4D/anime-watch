@@ -44,10 +44,10 @@ impl App {
             token: servidor.token().to_string(),
             titulo: format!("{titulo} — {ep}"),
         };
-        let config = self.config_reproductor.clone();
+        let (rep, umbral) = (self.reproductor.clone(), self.umbral_visto);
         let tx = self.tx.clone();
         tokio::spawn(async move {
-            reproductor::reproducir(&config, peticion, |evento| {
+            reproductor::reproducir(&*rep, umbral, peticion, |evento| {
                 let _ = tx.send(Mensaje::Reproductor {
                     media_id,
                     episodio: ep,
@@ -63,7 +63,7 @@ impl App {
         match evento {
             Evento::Visto => self.marcar_visto(media_id, episodio),
             Evento::Cerrado => self.reproduciendo = None,
-            Evento::Error(e) => self.avisar_error(format!("mpv: {e}")),
+            Evento::Error(e) => self.avisar_error(e),
         }
     }
 
