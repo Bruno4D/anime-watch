@@ -89,6 +89,7 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
             Row::new(vec![
                 Cell::from(Line::from(titulo)),
                 Cell::from(Line::from(entradas::texto_progreso(e)).alignment(Alignment::Right)),
+                Cell::from(texto_emitido(e, tenue)),
                 Cell::from(texto_servidor(app, e)),
                 Cell::from(Line::from(entradas::texto_puntuacion(e)).alignment(Alignment::Right)),
                 Cell::from(formato.to_string()),
@@ -101,6 +102,7 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
     let cabecera = Row::new(vec![
         Cell::from("   Título"),
         Cell::from(Line::from("Progreso").alignment(Alignment::Right)),
+        Cell::from(Line::from("Emitido").alignment(Alignment::Right)),
         Cell::from("Servidor"),
         Cell::from(Line::from("Nota").alignment(Alignment::Right)),
         Cell::from("Tipo"),
@@ -142,6 +144,7 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
         [
             Constraint::Fill(1),
             Constraint::Length(9),
+            Constraint::Length(7),
             Constraint::Length(ANCHO_SERVIDOR),
             Constraint::Length(5),
             Constraint::Length(9),
@@ -169,6 +172,19 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 const ANCHO_SERVIDOR: u16 = 12;
+
+/// Último episodio emitido de lo que está en emisión: en amarillo si no lo has visto.
+fn texto_emitido(e: &Entrada, tenue: Style) -> Line<'static> {
+    let Some(n) = entradas::ultimo_emitido(e.media.proximo.as_ref()) else {
+        return Line::default();
+    };
+    let estilo = if n > e.progreso {
+        Style::new().fg(COLOR_DISPONIBLE)
+    } else {
+        tenue
+    };
+    Line::from(Span::styled(format!("ep {n}"), estilo)).alignment(Alignment::Right)
+}
 
 /// Episodios que hay en el servidor («1-5, 7» o «12 eps» si no cabe). En verde si está el
 /// siguiente por ver; vacío si no hay ninguno.
@@ -211,6 +227,9 @@ pub(super) fn dibujar_detalle(f: &mut Frame, app: &App, area: Rect) {
         texto_episodios(e.media.episodios),
         textos::emision(e.media.emision.as_deref().unwrap_or("")).to_string(),
     ];
+    if let Some(n) = entradas::ultimo_emitido(e.media.proximo.as_ref()) {
+        info.push(format!("emitido hasta el ep {n}"));
+    }
     if let Some(n) = entradas::episodios_disponibles(e).filter(|&n| n > 0) {
         info.push(format!("{n} sin ver"));
     }

@@ -185,7 +185,8 @@ Completado · Abandonado. Color del título:
 
 - **verde**: el siguiente episodio ya está en el servidor (la columna «Servidor» muestra qué
   episodios hay, p. ej. `6-8,10,12`; en verde si está el siguiente)
-- **amarillo**: hay episodios emitidos sin ver
+- **amarillo**: hay episodios emitidos sin ver (la columna «Emitido» dice hasta qué episodio ha
+  salido lo que está en emisión, en amarillo si no lo has visto)
 - **magenta**: lo estás reviendo
 
 A la izquierda del título, un círculo indica la emisión: verde en emisión · azul finalizado ·

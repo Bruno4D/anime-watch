@@ -173,6 +173,9 @@ pub(super) fn lineas_datos(ficha: &Ficha) -> Vec<Line<'static>> {
     if let Some(p) = ficha.popularity {
         v.push(dato("Popularidad", p.to_string()));
     }
+    if let Some(n) = crate::entradas::ultimo_emitido(ficha.proximo.as_ref()) {
+        v.push(dato("Emitido", format!("hasta el ep {n}")));
+    }
     if let Some(p) = &ficha.proximo {
         v.push(dato("Próximo", format!("ep {}", p.episodio)));
     }

@@ -1,7 +1,7 @@
 //! Lógica sobre las entradas de tu lista que no depende de la interfaz (progreso, emisión, búsqueda…).
 
 use aw_comun::ahora;
-use aw_comun::anilist::{Cambios, Entrada, Estado};
+use aw_comun::anilist::{Cambios, Entrada, Estado, ProximoEpisodio};
 
 /// Aplica un nuevo progreso a la entrada (localmente) y devuelve los cambios a enviar a AniList,
 /// incluyendo cambios de estado automáticos:
@@ -143,6 +143,14 @@ pub fn emision_de(status: Option<&str>) -> Emision {
     }
 }
 
+/// Último episodio emitido de algo en emisión (el anterior al próximo). None si no se emite
+/// ahora o aún no ha salido ninguno.
+pub fn ultimo_emitido(proximo: Option<&ProximoEpisodio>) -> Option<u32> {
+    proximo
+        .map(|p| p.episodio.saturating_sub(1))
+        .filter(|&n| n > 0)
+}
+
 /// Cuántos episodios ya emitidos quedan por ver (si se sabe).
 pub fn episodios_disponibles(e: &Entrada) -> Option<u32> {
     let emitidos = match (&e.media.proximo, e.media.episodios) {
@@ -174,6 +182,18 @@ fn duracion_corta(segundos: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ultimo_emitido_de_lo_que_se_emite() {
+        let p = |episodio| ProximoEpisodio {
+            episodio,
+            emision: 0,
+        };
+        assert_eq!(ultimo_emitido(Some(&p(6))), Some(5));
+        // Aún no ha salido el primero.
+        assert_eq!(ultimo_emitido(Some(&p(1))), None);
+        assert_eq!(ultimo_emitido(None), None);
+    }
     use aw_comun::anilist::{Media, Titulo};
 
     fn entrada(estado: Estado, progreso: u32, episodios: Option<u32>) -> Entrada {
