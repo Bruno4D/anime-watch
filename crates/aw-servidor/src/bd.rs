@@ -241,7 +241,7 @@ impl Bd {
     pub fn comprobacion(
         &self,
         id: u64,
-    ) -> Result<Option<(Option<aw_comun::nyaa::Comprobacion>, i64)>> {
+    ) -> Result<Option<(Option<aw_comun::subs::Comprobacion>, i64)>> {
         let fila: Option<(String, i64)> = self
             .con()
             .query_row(
@@ -256,7 +256,7 @@ impl Bd {
     pub fn guardar_comprobacion(
         &self,
         id: u64,
-        c: &Option<aw_comun::nyaa::Comprobacion>,
+        c: &Option<aw_comun::subs::Comprobacion>,
     ) -> Result<()> {
         self.con().execute(
             "INSERT INTO comprobaciones (id, json, fecha) VALUES (?1, ?2, ?3)
@@ -566,7 +566,7 @@ impl Bd {
         Ok(filas.collect::<Result<_, _>>()?)
     }
 
-    pub fn guardar_pistas(&self, a: &EnDisco, c: &aw_comun::nyaa::Comprobacion) -> Result<()> {
+    pub fn guardar_pistas(&self, a: &EnDisco, c: &aw_comun::subs::Comprobacion) -> Result<()> {
         self.con().execute(
             "INSERT INTO pistas (ruta, tamano, modificado, json) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(ruta) DO UPDATE SET tamano = ?2, modificado = ?3, json = ?4",

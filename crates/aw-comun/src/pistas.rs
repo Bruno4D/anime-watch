@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::nyaa::{Comprobacion, Subs};
+use crate::subs::{Comprobacion, Subs};
 
 /// Pista de subtítulos tal como la describe ffprobe (o un archivo de subtítulos externo).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

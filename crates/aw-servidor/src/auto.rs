@@ -9,7 +9,8 @@ use std::time::Duration;
 use anyhow::Result;
 use aw_comun::api::{Archivo, PeticionDescarga, Seguimiento};
 use aw_comun::nombre::{self, normalizar};
-use aw_comun::nyaa::{self, Resultado, Subs};
+use aw_comun::nyaa::{self, Resultado};
+use aw_comun::subs::Subs;
 use tracing::{info, warn};
 
 use crate::Estado;
@@ -214,7 +215,7 @@ fn texto_estado(descargados: &[u32], sin_castellano: &[(u32, Subs)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aw_comun::nyaa::Comprobacion;
+    use aw_comun::subs::Comprobacion;
 
     fn resultado(id: u64, titulo: &str, seeders: u32) -> Resultado {
         Resultado {

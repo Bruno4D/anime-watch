@@ -7,52 +7,12 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::nombre::{self, Analisis};
+use crate::subs::{Comprobacion, Subs};
 
 pub const BASE: &str = "https://nyaa.si";
 
 /// Categorías de anime de nyaa.
 pub const CAT_ANIME: &str = "1_0";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Subs {
-    /// Español de España.
-    Castellano,
-    /// Español, pero no se sabe de qué variante.
-    Espanol,
-    /// Por el título parece que hay español (Multi-Sub…), sin confirmar.
-    Probable,
-    /// No se sabe.
-    Desconocido,
-    /// Solo español latinoamericano.
-    Latino,
-    /// Sin subtítulos en español.
-    No,
-}
-
-impl Subs {
-    /// Puntuación para ordenar: mayor = mejor para alguien que quiere castellano.
-    pub fn puntos(self) -> u8 {
-        match self {
-            Subs::Castellano => 5,
-            Subs::Espanol => 4,
-            Subs::Probable => 3,
-            Subs::Desconocido => 2,
-            Subs::Latino => 1,
-            Subs::No => 0,
-        }
-    }
-}
-
-/// Resultado de comprobar los subtítulos de un torrent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Comprobacion {
-    pub subs: Subs,
-    /// true si sale de la página del torrent (descripción o lista de archivos), no solo del título.
-    pub confirmado: bool,
-    /// Líneas de la descripción o archivos que lo justifican (para mostrar).
-    pub detalle: Vec<String>,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Resultado {

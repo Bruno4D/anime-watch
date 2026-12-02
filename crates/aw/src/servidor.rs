@@ -9,7 +9,8 @@ use aw_comun::api::{
     PeticionOrganizar, PlanOrganizar, ResultadoBorrar, ResultadoOrganizar, Seguimiento, Vincular,
     codificar_ruta,
 };
-use aw_comun::nyaa::{Comprobacion, Resultado};
+use aw_comun::nyaa::Resultado;
+use aw_comun::subs::Comprobacion;
 use serde::de::DeserializeOwned;
 
 /// Tiempo máximo de lo que depende de nyaa.si o qBittorrent.

@@ -191,7 +191,7 @@ impl App {
     /// Avisa si un episodio recién descargado ha resultado no tener castellano (según sus
     /// pistas reales). Solo de lo que se analiza mientras aw está abierto y es reciente.
     fn avisar_sin_castellano(&mut self) {
-        use aw_comun::nyaa::Subs;
+        use aw_comun::subs::Subs;
         let con_subs = self
             .archivos
             .iter()

@@ -5,7 +5,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use aw_comun::nyaa::{self, Comprobacion, Resultado};
+use aw_comun::nyaa::{self, Resultado};
+use aw_comun::subs::Comprobacion;
 
 use crate::bd::Bd;
 

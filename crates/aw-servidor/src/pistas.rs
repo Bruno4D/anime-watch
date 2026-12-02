@@ -92,7 +92,7 @@ fn es_falta_ffprobe(e: &anyhow::Error) -> bool {
         .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
-async fn analizar(ruta: &Path) -> Result<aw_comun::nyaa::Comprobacion> {
+async fn analizar(ruta: &Path) -> Result<aw_comun::subs::Comprobacion> {
     let salida = tokio::time::timeout(
         Duration::from_secs(60),
         Command::new("ffprobe")
@@ -143,7 +143,7 @@ fn externos(ruta: &Path) -> Vec<Pista> {
 
 /// Para las pruebas: analizar un archivo concreto.
 #[cfg(test)]
-pub async fn analizar_para_pruebas(ruta: &Path) -> Result<aw_comun::nyaa::Comprobacion> {
+pub async fn analizar_para_pruebas(ruta: &Path) -> Result<aw_comun::subs::Comprobacion> {
     analizar(ruta).await
 }
 
@@ -195,10 +195,10 @@ mod tests {
         assert!(ok);
         // Solo latino dentro del mkv…
         let c = analizar_para_pruebas(&mkv).await.unwrap();
-        assert_eq!(c.subs, aw_comun::nyaa::Subs::Latino);
+        assert_eq!(c.subs, aw_comun::subs::Subs::Latino);
         // …pero con un .es.ass suelto genérico al lado, pasa a contar como castellano.
         std::fs::write(dir.path().join("Ep 01.es.ass"), "x").unwrap();
         let c = analizar_para_pruebas(&mkv).await.unwrap();
-        assert_eq!(c.subs, aw_comun::nyaa::Subs::Castellano);
+        assert_eq!(c.subs, aw_comun::subs::Subs::Castellano);
     }
 }

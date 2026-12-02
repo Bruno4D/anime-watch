@@ -2,7 +2,8 @@
 //! descarga en qBittorrent (a una carpeta por serie) y descargas en curso.
 
 use aw_comun::api::{Descarga, PeticionDescarga, Seguimiento};
-use aw_comun::nyaa::{Comprobacion, Resultado, Subs};
+use aw_comun::nyaa::Resultado;
+use aw_comun::subs::{Comprobacion, Subs};
 
 use super::*;
 use crate::config::ConfigDescargas;

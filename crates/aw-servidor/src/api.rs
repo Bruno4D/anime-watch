@@ -150,7 +150,7 @@ async fn nyaa_comprobar(
     State(estado): State<Arc<Estado>>,
     Path(id): Path<u64>,
     Query(o): Query<OpcionesComprobar>,
-) -> Result<Json<Option<aw_comun::nyaa::Comprobacion>>, ErrorApi> {
+) -> Result<Json<Option<aw_comun::subs::Comprobacion>>, ErrorApi> {
     Ok(Json(
         estado.buscador.comprobar(&estado.bd, id, o.forzar).await?,
     ))

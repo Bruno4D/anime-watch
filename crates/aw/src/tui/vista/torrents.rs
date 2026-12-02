@@ -1,6 +1,6 @@
 //! Dibujo de la sección «Torrents» y del diálogo de descarga.
 
-use aw_comun::nyaa::Subs;
+use aw_comun::subs::Subs;
 
 use super::*;
 use crate::servidor::texto_tamaño;

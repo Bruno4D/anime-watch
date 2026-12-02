@@ -42,7 +42,7 @@ pub struct Archivo {
     /// Subtítulos que tiene de verdad el archivo (leídos con ffprobe); None si aún no se ha
     /// analizado.
     #[serde(default)]
-    pub subs: Option<crate::nyaa::Comprobacion>,
+    pub subs: Option<crate::subs::Comprobacion>,
 }
 
 /// Carpeta de una ruta relativa con `/` («» si está en la raíz).

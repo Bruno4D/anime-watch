@@ -66,7 +66,7 @@ pub enum Mensaje {
     /// Resultados de nyaa (con su número de petición).
     Nyaa(u64, Result<Vec<nyaa::Resultado>, String>),
     /// Comprobación de subtítulos de un torrent de nyaa (por id).
-    Comprobado(u64, Result<Option<nyaa::Comprobacion>, String>),
+    Comprobado(u64, Result<Option<aw_comun::subs::Comprobacion>, String>),
     Descargas(Result<Vec<Descarga>, String>),
     Descargado(Result<(), String>),
     /// Respuesta al activar o desactivar una descarga automática (texto del aviso).
@@ -1366,7 +1366,7 @@ mod tests {
 
     #[test]
     fn avisa_si_llega_un_episodio_sin_castellano() {
-        use aw_comun::nyaa::{Comprobacion, Subs};
+        use aw_comun::subs::{Comprobacion, Subs};
         let mut app = app_con_servidor();
         let biblioteca = |subs: Option<Subs>| Biblioteca {
             archivos: vec![Archivo {
