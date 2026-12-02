@@ -108,6 +108,18 @@ pub struct Media {
     pub synonyms: Vec<String>,
 }
 
+/// Un episodio en el calendario de emisiones.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Programado {
+    #[serde(rename = "mediaId")]
+    pub media_id: u64,
+    #[serde(rename = "episode")]
+    pub episodio: u32,
+    /// Marca de tiempo Unix.
+    #[serde(rename = "airingAt")]
+    pub emision: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Entrada {
     /// Id de la entrada de lista (no del anime).
@@ -741,6 +753,59 @@ impl Cliente {
         );
         let r: R = self.consulta(&query, Value::Object(vars)).await?;
         Ok(r.entrada)
+    }
+
+    /// Episodios de esos anime que se emiten entre `desde` (incluido) y `hasta` (excluido),
+    /// por orden de emisión.
+    pub async fn programacion(
+        &self,
+        ids: &[u64],
+        desde: i64,
+        hasta: i64,
+    ) -> Resultado<Vec<Programado>> {
+        #[derive(Deserialize)]
+        struct R {
+            #[serde(rename = "Page")]
+            pagina: P,
+        }
+        #[derive(Deserialize)]
+        struct P {
+            #[serde(rename = "pageInfo")]
+            info: InfoPagina,
+            #[serde(rename = "airingSchedules")]
+            programados: Vec<Programado>,
+        }
+        #[derive(Deserialize)]
+        struct InfoPagina {
+            #[serde(rename = "hasNextPage")]
+            hay_mas: bool,
+        }
+        const QUERY: &str = r#"query($ids: [Int], $a: Int, $b: Int, $p: Int) {
+            Page(page: $p, perPage: 50) {
+                pageInfo { hasNextPage }
+                airingSchedules(mediaId_in: $ids, airingAt_greater: $a, airingAt_lesser: $b, sort: TIME) {
+                    mediaId episode airingAt
+                }
+            }
+        }"#;
+        let mut todos = Vec::new();
+        if ids.is_empty() {
+            return Ok(todos);
+        }
+        // `airingAt_greater` no incluye el valor dado.
+        for p in 1..=10 {
+            let r: R = self
+                .consulta(
+                    QUERY,
+                    json!({ "ids": ids, "a": desde - 1, "b": hasta, "p": p }),
+                )
+                .await?;
+            todos.extend(r.pagina.programados);
+            if !r.pagina.info.hay_mas {
+                break;
+            }
+        }
+        Ok(todos)
     }
 
     /// Quita de tu lista una entrada (por su id de entrada, no del anime).

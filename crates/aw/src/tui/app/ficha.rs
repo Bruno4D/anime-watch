@@ -1,4 +1,4 @@
-//! Ficha de un anime. La Lista, Torrents y Buscar tienen cada una la suya.
+//! Ficha de un anime. La Lista, Torrents, Buscar y Calendario tienen cada una la suya.
 
 use super::*;
 
@@ -16,6 +16,7 @@ impl App {
         match self.seccion {
             Seccion::Torrents => self.torrents.ficha.as_ref(),
             Seccion::Buscar => self.buscar.ficha.as_ref(),
+            Seccion::Calendario => self.calendario.ficha.as_ref(),
             _ => self.lista.ficha.as_ref(),
         }
     }
@@ -24,6 +25,7 @@ impl App {
         match self.seccion {
             Seccion::Torrents => &mut self.torrents.ficha,
             Seccion::Buscar => &mut self.buscar.ficha,
+            Seccion::Calendario => &mut self.calendario.ficha,
             _ => &mut self.lista.ficha,
         }
     }

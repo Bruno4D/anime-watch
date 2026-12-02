@@ -23,6 +23,7 @@ use aw_comun::api::PlanOrganizar;
 
 mod biblioteca;
 mod buscar;
+mod calendario;
 mod ficha;
 mod lista;
 mod teclas;
@@ -64,13 +65,16 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
 
     dibujar_nav(f, app, nav);
     match app.seccion {
-        Seccion::Lista | Seccion::Torrents | Seccion::Buscar if app.ficha().is_some() => {
+        Seccion::Lista | Seccion::Torrents | Seccion::Buscar | Seccion::Calendario
+            if app.ficha().is_some() =>
+        {
             ficha::dibujar_ficha(f, app, cuerpo)
         }
         Seccion::Lista => lista::dibujar_lista(f, app, cuerpo),
         Seccion::Biblioteca => biblioteca::dibujar_biblioteca(f, app, cuerpo),
         Seccion::Torrents => torrents::dibujar_torrents(f, app, cuerpo),
         Seccion::Buscar => buscar::dibujar_buscar(f, app, cuerpo),
+        Seccion::Calendario => calendario::dibujar_calendario(f, app, cuerpo),
     }
     dibujar_barra(f, app, barra);
 

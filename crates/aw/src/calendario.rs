@@ -1,0 +1,160 @@
+//! Fechas del calendario de emisiones, en la hora local: semanas de lunes a domingo, nombre
+//! del día y hora.
+
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{Span, Timestamp, ZonedDateTime};
+
+const DIAS: [&str; 7] = [
+    "lunes",
+    "martes",
+    "miércoles",
+    "jueves",
+    "viernes",
+    "sábado",
+    "domingo",
+];
+const MESES: [&str; 12] = [
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+];
+
+/// Zona horaria con la que se dibuja el calendario.
+pub struct Reloj {
+    tz: TimeZone,
+}
+
+impl Default for Reloj {
+    fn default() -> Self {
+        Self {
+            tz: TimeZone::system(),
+        }
+    }
+}
+
+/// Una semana, de lunes 00:00 a lunes 00:00 (marcas Unix).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Semana {
+    pub desde: i64,
+    pub hasta: i64,
+}
+
+impl Reloj {
+    #[cfg(test)]
+    pub fn con_zona(nombre: &str) -> Self {
+        Self {
+            tz: TimeZone::get(nombre).unwrap(),
+        }
+    }
+
+    fn local(&self, ts: i64) -> ZonedDateTime {
+        Timestamp::from_second(ts)
+            .unwrap_or(Timestamp::UNIX_EPOCH)
+            .to_zoned_datetime(self.tz.clone())
+    }
+
+    fn fecha(&self, ts: i64) -> Date {
+        self.local(ts).date()
+    }
+
+    fn medianoche(&self, d: Date) -> i64 {
+        d.to_zoned_datetime(self.tz.clone())
+            .map_or(0, |z| z.timestamp().as_second())
+    }
+
+    /// La semana de `ahora` movida `semanas` semanas (0 = esta, -1 = la anterior…).
+    pub fn semana(&self, ahora: i64, semanas: i32) -> Semana {
+        let hoy = self.fecha(ahora);
+        let atras = i64::from(hoy.weekday().to_monday_zero_offset()) - 7 * i64::from(semanas);
+        let lunes = hoy.checked_sub(Span::new().days(atras)).unwrap_or(hoy);
+        let siguiente = lunes.checked_add(Span::new().days(7)).unwrap_or(lunes);
+        Semana {
+            desde: self.medianoche(lunes),
+            hasta: self.medianoche(siguiente),
+        }
+    }
+
+    /// Día (para agrupar): días desde 1970 en la hora local.
+    pub fn dia(&self, ts: i64) -> i64 {
+        let d = self.fecha(ts);
+        // Cualquier número que crezca de uno en uno sirve.
+        d.since(Date::constant(1970, 1, 1))
+            .map_or(0, |s| i64::from(s.get_days()))
+    }
+
+    /// «hoy · miércoles 3», «mañana · jueves 4», «viernes 5».
+    pub fn nombre_dia(&self, ts: i64, ahora: i64) -> String {
+        let d = self.fecha(ts);
+        let nombre = format!(
+            "{} {}",
+            DIAS[d.weekday().to_monday_zero_offset() as usize],
+            d.day()
+        );
+        match self.dia(ts) - self.dia(ahora) {
+            0 => format!("hoy · {nombre}"),
+            1 => format!("mañana · {nombre}"),
+            -1 => format!("ayer · {nombre}"),
+            _ => nombre,
+        }
+    }
+
+    /// «17:30».
+    pub fn hora(&self, ts: i64) -> String {
+        let z = self.local(ts);
+        format!("{:02}:{:02}", z.hour(), z.minute())
+    }
+
+    /// «del 1 al 7 de diciembre», «del 29 de diciembre al 4 de enero».
+    pub fn texto_semana(&self, s: Semana) -> String {
+        let (a, b) = (self.fecha(s.desde), self.fecha(s.hasta - 1));
+        let mes = |d: Date| MESES[d.month() as usize - 1];
+        if a.month() == b.month() {
+            format!("del {} al {} de {}", a.day(), b.day(), mes(b))
+        } else {
+            format!("del {} de {} al {} de {}", a.day(), mes(a), b.day(), mes(b))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Miércoles 2026-12-02 18:00 en Madrid (17:00 UTC).
+    const AHORA: i64 = 1_796_230_800;
+
+    #[test]
+    fn semanas_de_lunes_a_lunes() {
+        let r = Reloj::con_zona("Europe/Madrid");
+        let s = r.semana(AHORA, 0);
+        // Lunes 30 de noviembre 00:00 en Madrid = 23:00 UTC del domingo.
+        assert_eq!(s.desde, 1_796_166_000 - 86400 * 2);
+        assert_eq!(s.hasta - s.desde, 7 * 86400);
+        assert_eq!(r.texto_semana(s), "del 30 de noviembre al 6 de diciembre");
+        let siguiente = r.semana(AHORA, 1);
+        assert_eq!(siguiente.desde, s.hasta);
+        assert_eq!(r.texto_semana(siguiente), "del 7 al 13 de diciembre");
+    }
+
+    #[test]
+    fn nombres_de_dias_y_horas() {
+        let r = Reloj::con_zona("Europe/Madrid");
+        assert_eq!(r.nombre_dia(AHORA, AHORA), "hoy · miércoles 2");
+        assert_eq!(r.nombre_dia(AHORA + 86400, AHORA), "mañana · jueves 3");
+        assert_eq!(r.nombre_dia(AHORA - 86400, AHORA), "ayer · martes 1");
+        assert_eq!(r.nombre_dia(AHORA + 3 * 86400, AHORA), "sábado 5");
+        assert_eq!(r.hora(AHORA), "18:00");
+        // Las 23:30 de Madrid ya son otro día en UTC, pero no aquí.
+        assert_eq!(r.dia(AHORA + 5 * 3600 + 1800), r.dia(AHORA));
+    }
+}

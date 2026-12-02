@@ -27,6 +27,7 @@ use crate::tui::campo::{Campo, Edicion};
 mod biblioteca;
 mod borrado;
 mod buscar;
+mod calendario;
 mod ficha;
 mod lista;
 #[cfg(test)]
@@ -40,6 +41,7 @@ pub use buscar::{
     EditorFiltros, FilaFiltro, Selector, VistaBuscar, descripcion_orden, elegida, nombre_orden,
     nombre_temporada,
 };
+pub use calendario::{SituacionEpisodio, VistaCalendario};
 pub use ficha::VistaFicha;
 pub use lista::{Grupo, Orden, VistaLista};
 pub use torrents::{
@@ -82,6 +84,8 @@ pub enum Mensaje {
     InfoTorrent(String, Result<Option<u64>, String>),
     PlanOrganizar(Result<PlanOrganizar, String>),
     Organizado(Result<ResultadoOrganizar, String>),
+    /// Emisiones de la semana para el calendario (con su número de petición).
+    Calendario(u64, Result<Vec<anilist::Programado>, String>),
 }
 
 /// Estado de la conexión con aw-servidor.
@@ -99,14 +103,16 @@ pub enum Seccion {
     Biblioteca,
     Torrents,
     Buscar,
+    Calendario,
 }
 
 impl Seccion {
-    pub const TODAS: [Seccion; 4] = [
+    pub const TODAS: [Seccion; 5] = [
         Seccion::Lista,
         Seccion::Biblioteca,
         Seccion::Torrents,
         Seccion::Buscar,
+        Seccion::Calendario,
     ];
 
     pub fn nombre(self) -> &'static str {
@@ -115,6 +121,7 @@ impl Seccion {
             Seccion::Biblioteca => "Biblioteca",
             Seccion::Torrents => "Torrents",
             Seccion::Buscar => "Buscar",
+            Seccion::Calendario => "Calendario",
         }
     }
 }
@@ -168,6 +175,7 @@ pub struct App {
     // Torrents
     pub torrents: VistaTorrents,
     pub buscar: VistaBuscar,
+    pub calendario: VistaCalendario,
     config_descargas: config::ConfigDescargas,
     pub modo: Modo,
 
@@ -231,6 +239,7 @@ impl App {
             biblioteca: VistaBiblioteca::default(),
             torrents: VistaTorrents::default(),
             buscar: VistaBuscar::default(),
+            calendario: VistaCalendario::default(),
             config_descargas: config.descargas,
             modo: Modo::Normal,
             fichas: HashMap::new(),
@@ -443,6 +452,9 @@ impl App {
                 let id_sel = self.seleccionada().map(|e| e.media.id);
                 self.mi_lista.recibida(entradas);
                 self.reseleccionar(id_sel);
+                if matches!(self.calendario.datos, Some(Carga::Cargando)) {
+                    self.pedir_calendario();
+                }
             }
             Mensaje::Lista(Err(e)) => {
                 self.mi_lista.cargando = false;
@@ -499,6 +511,7 @@ impl App {
             Mensaje::InfoTorrent(texto, r) => self.info_torrent_recibida(texto, r),
             Mensaje::PlanOrganizar(r) => self.plan_organizar_recibido(r),
             Mensaje::Organizado(r) => self.organizado_recibido(r),
+            Mensaje::Calendario(n, r) => self.calendario_recibido(n, r),
         }
     }
 
@@ -529,6 +542,9 @@ impl App {
         match self.ficha() {
             Some(f) => Some(f.media_id),
             None if self.seccion == Seccion::Buscar => self.buscar.seleccionado().map(|r| r.id),
+            None if self.seccion == Seccion::Calendario => {
+                self.calendario.seleccionado().map(|p| p.media_id)
+            }
             None => self.seleccionada().map(|e| e.media.id),
         }
     }
@@ -640,8 +656,10 @@ impl App {
 
     fn ir_a(&mut self, seccion: Seccion) {
         self.seccion = seccion;
-        if seccion == Seccion::Buscar {
-            self.entrar_en_buscar();
+        match seccion {
+            Seccion::Buscar => self.entrar_en_buscar(),
+            Seccion::Calendario => self.entrar_en_calendario(),
+            _ => {}
         }
     }
 
@@ -721,19 +739,22 @@ impl App {
         match t.code {
             KeyCode::Tab => return self.cambiar_seccion(1),
             KeyCode::BackTab => return self.cambiar_seccion(-1),
-            KeyCode::F(n @ 1..=4) => return self.ir_a(Seccion::TODAS[n as usize - 1]),
+            KeyCode::F(n @ 1..=5) => return self.ir_a(Seccion::TODAS[n as usize - 1]),
             KeyCode::Char('?') => return self.modo = Modo::Ayuda,
             KeyCode::Char('u') => return self.deshacer(),
             _ => {}
         }
         match self.seccion {
-            Seccion::Lista | Seccion::Torrents | Seccion::Buscar if self.ficha().is_some() => {
+            Seccion::Lista | Seccion::Torrents | Seccion::Buscar | Seccion::Calendario
+                if self.ficha().is_some() =>
+            {
                 self.tecla_ficha(t)
             }
             Seccion::Lista => self.tecla_lista(t),
             Seccion::Biblioteca => self.tecla_biblioteca(t),
             Seccion::Torrents => self.tecla_torrents(t),
             Seccion::Buscar => self.tecla_buscar(t),
+            Seccion::Calendario => self.tecla_calendario(t),
         }
     }
 

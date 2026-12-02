@@ -154,6 +154,27 @@ pub(super) fn de_la_seccion(app: &App) -> (&'static str, Vec<Tecla>) {
             v.push(t("r", "repetir la búsqueda", None));
             ("Buscar", v)
         }
+        Seccion::Calendario => (
+            "Calendario",
+            vec![
+                t(
+                    "←/→  h/l",
+                    "semana anterior / siguiente",
+                    Some("←/→ semana"),
+                ),
+                t("t", "volver a esta semana", Some("t hoy")),
+                MOVERSE,
+                t("Intro  i", "ver la ficha", Some("Intro ficha")),
+                t("b", "buscar torrents de ese episodio", Some("b torrents")),
+                t(
+                    "p",
+                    "reproducir ese episodio (si está en el servidor)",
+                    Some("p reproducir"),
+                ),
+                t("a", "abrir en AniList", None),
+                t("r", "recargar", None),
+            ],
+        ),
     }
 }
 
@@ -197,7 +218,7 @@ pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App) {
     let mut lineas: Vec<Line> = teclas.iter().map(|t| fila(t.teclas, t.ayuda)).collect();
     lineas.push(Line::default());
     lineas.push(super::ficha::encabezado(" En todas las secciones"));
-    lineas.push(fila("Tab  F1-F4", "cambiar de sección"));
+    lineas.push(fila("Tab  F1-F5", "cambiar de sección"));
     lineas.push(fila(
         "u",
         "deshacer el último cambio de episodio, estado o nota",

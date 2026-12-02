@@ -175,8 +175,8 @@ token = "el token de /etc/aw-servidor/config.toml"
 
 ## Interfaz
 
-Barra superior con secciones: **Lista**, **Biblioteca**, **Torrents** y **Buscar**.
-`Tab` o `F1`-`F4` para cambiar. A la derecha, el estado de la conexión con el servidor.
+Barra superior con secciones: **Lista**, **Biblioteca**, **Torrents**, **Buscar** y
+**Calendario**. `Tab` o `F1`-`F5` para cambiar. A la derecha, el estado de la conexión con el servidor.
 
 ### Lista
 
@@ -336,6 +336,16 @@ salen los que tienen **todos**.
 
 `Intro` abre la ficha, `e` añade el anime a tu lista (o cambia su estado), `b` busca sus torrents
 y `r` repite la búsqueda.
+
+### Calendario
+
+Lo que se emite cada semana (de lunes a domingo) de lo que estás viendo y de lo pendiente que
+esté en emisión, por día y con tu hora local: «hoy · miércoles 3 · 17:30 · Frieren · 8».
+En **verde** lo que ya está en el servidor, en **amarillo** lo emitido sin descargar y en gris
+lo que ya has visto.
+
+`←/→` cambian de semana y `t` vuelve a la actual. `Intro` abre la ficha, `b` busca los torrents
+de ese episodio, `p` lo reproduce si está en el servidor y `r` recarga.
 
 ## Escribir
 
