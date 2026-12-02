@@ -4,8 +4,11 @@
 //! (para agrupar pulsaciones seguidas de `+`) y, si fallan, se reintentan. Lo que quede sin
 //! enviar al salir se guarda en disco y se envía la próxima vez. `MiLista` decide qué enviar y
 //! cuándo; quien la usa hace las peticiones y le devuelve las respuestas.
+//!
+//! También recuerda cómo estaba cada anime antes de los últimos cambios de esta sesión, para
+//! deshacerlos: deshacer es un cambio más, que se envía igual.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use aw_comun::anilist::{self, Cambios, Entrada, Estado};
@@ -16,6 +19,8 @@ use crate::{config, entradas};
 const ESPERA_ENVIO: Duration = Duration::from_millis(1200);
 /// Espera antes de reintentar un envío fallido.
 const ESPERA_REINTENTO: Duration = Duration::from_secs(20);
+/// Cuántos cambios se pueden deshacer.
+const MAX_DESHACER: usize = 20;
 
 struct Pendiente {
     cambios: Cambios,
@@ -30,6 +35,34 @@ pub enum Guardado {
     Reintento(anilist::Error),
     /// AniList lo rechazó: hay que volver a cargar la lista para ver qué quedó.
     Rechazado(anilist::Error),
+    /// Se guardó algo que mientras tanto se deshizo (añadirlo a la lista): hay que quitar
+    /// de AniList esta entrada (id de entrada).
+    Quitar(u64),
+}
+
+/// Cómo estaba un anime antes de un cambio.
+struct Antes {
+    media_id: u64,
+    /// Progreso, estado y nota; None si no estaba en tu lista.
+    valores: Option<(u32, Estado, f64)>,
+}
+
+/// Qué se deshizo.
+pub enum Deshecho {
+    /// Vuelve a como estaba (ya aplicado y encolado).
+    Valores {
+        titulo: String,
+        progreso: u32,
+        total: Option<u32>,
+        estado: Estado,
+    },
+    /// No estaba en tu lista: se quita. Con `borrar`, hay que quitar ya esa entrada de
+    /// AniList (id de entrada); sin él, se quitará cuando AniList confirme el envío.
+    Quitado {
+        media_id: u64,
+        titulo: Option<String>,
+        borrar: Option<u64>,
+    },
 }
 
 /// Resultado de un cambio local, para avisar al usuario.
@@ -47,6 +80,11 @@ pub struct MiLista {
     pub enviando: usize,
     /// Cargando la lista entera.
     pub cargando: bool,
+    /// Cómo estaba todo antes de los últimos cambios (el último, al final).
+    historial: Vec<Antes>,
+    /// Añadidos a la lista que se han deshecho: si AniList confirma el envío, hay que
+    /// quitarlos.
+    por_quitar: HashSet<u64>,
 }
 
 impl MiLista {
@@ -130,6 +168,9 @@ impl MiLista {
     ) -> Guardado {
         self.enviando = self.enviando.saturating_sub(1);
         let e = match r {
+            Ok(entrada) if self.por_quitar.contains(&media_id) => {
+                return Guardado::Quitar(entrada.id);
+            }
             Ok(entrada) => {
                 // Si mientras tanto hubo más cambios locales, se conserva la versión local.
                 if !self.pendientes.contains_key(&media_id) {
@@ -145,6 +186,10 @@ impl MiLista {
         };
         if matches!(e, anilist::Error::NoAutorizado | anilist::Error::Api(_)) {
             return Guardado::Rechazado(e);
+        }
+        if self.por_quitar.contains(&media_id) {
+            // Ya no hace falta: se deshizo.
+            return Guardado::Hecho;
         }
         let espera = match e {
             anilist::Error::Limite(s) => Duration::from_secs(s),
@@ -188,6 +233,7 @@ impl MiLista {
     }
 
     fn encolar(&mut self, media_id: u64, cambios: Cambios) {
+        self.por_quitar.remove(&media_id);
         let previos = self
             .pendientes
             .remove(&media_id)
@@ -199,19 +245,84 @@ impl MiLista {
             .insert(media_id, Pendiente { cambios, enviar_en });
     }
 
+    // ---------- deshacer ----------
+
+    /// Cómo está ahora un anime, para poder volver ahí.
+    fn foto(&self, media_id: u64) -> Antes {
+        Antes {
+            media_id,
+            valores: self
+                .entrada(media_id)
+                .map(|e| (e.progreso, e.estado, e.puntuacion)),
+        }
+    }
+
+    fn apuntar(&mut self, antes: Antes) {
+        if self.historial.len() >= MAX_DESHACER {
+            self.historial.remove(0);
+        }
+        self.historial.push(antes);
+    }
+
+    /// Deshace el último cambio. None si no queda nada que deshacer.
+    pub fn deshacer(&mut self) -> Option<Deshecho> {
+        loop {
+            let antes = self.historial.pop()?;
+            let id = antes.media_id;
+            let Some((progreso, estado, puntuacion)) = antes.valores else {
+                // No estaba: se quita.
+                self.pendientes.remove(&id);
+                self.por_quitar.insert(id);
+                let (titulo, borrar) = match self.entradas.iter().position(|e| e.media.id == id) {
+                    Some(i) => {
+                        let e = self.entradas.remove(i);
+                        (Some(e.media.titulo.preferido), Some(e.id))
+                    }
+                    None => (None, None),
+                };
+                return Some(Deshecho::Quitado {
+                    media_id: id,
+                    titulo,
+                    borrar,
+                });
+            };
+            // Si ya no está (p. ej. lo quitaste en la web y se recargó), se pasa al anterior.
+            let Some(e) = self.entrada_mut(id) else {
+                continue;
+            };
+            let cambios = Cambios {
+                progreso: (e.progreso != progreso).then_some(progreso),
+                estado: (e.estado != estado).then_some(estado),
+                puntuacion: (e.puntuacion != puntuacion).then_some(puntuacion.round() as u32),
+            };
+            (e.progreso, e.estado, e.puntuacion) = (progreso, estado, puntuacion);
+            let deshecho = Deshecho::Valores {
+                titulo: e.media.titulo.preferido.clone(),
+                progreso,
+                total: e.media.episodios,
+                estado,
+            };
+            if cambios != Cambios::default() {
+                self.encolar(id, cambios);
+            }
+            return Some(deshecho);
+        }
+    }
+
     // ---------- cambios ----------
 
     /// Suma `delta` episodios (con los cambios de estado automáticos). None si no está en la
     /// lista o no cambia nada.
     pub fn sumar_progreso(&mut self, media_id: u64, delta: i64) -> Option<Cambio> {
+        let antes = self.foto(media_id);
         let e = self.entrada_mut(media_id)?;
-        let antes = e.estado;
         let cambios = entradas::cambiar_progreso(e, i64::from(e.progreso) + delta)?;
         let cambio = Cambio {
             titulo: e.media.titulo.preferido.clone(),
-            estado: (e.estado != antes).then_some(e.estado),
+            estado: (e.estado != antes.valores?.1).then_some(e.estado),
         };
         self.encolar(media_id, cambios);
+        self.apuntar(antes);
         Some(cambio)
     }
 
@@ -223,6 +334,7 @@ impl MiLista {
         estado: Estado,
         episodios: Option<u32>,
     ) -> Option<()> {
+        let antes = self.foto(media_id);
         let mut cambios = Cambios {
             estado: Some(estado),
             ..Default::default()
@@ -246,12 +358,17 @@ impl MiLista {
             cambios.progreso = Some(total);
         }
         self.encolar(media_id, cambios);
+        self.apuntar(antes);
         Some(())
     }
 
     /// Pone la nota (0-100). None si no está en la lista.
     pub fn puntuar(&mut self, media_id: u64, valor: u32) -> Option<()> {
+        let antes = self.foto(media_id);
         let e = self.entrada_mut(media_id)?;
+        if e.puntuacion == f64::from(valor) {
+            return Some(());
+        }
         e.puntuacion = f64::from(valor);
         self.encolar(
             media_id,
@@ -260,12 +377,14 @@ impl MiLista {
                 ..Default::default()
             },
         );
+        self.apuntar(antes);
         Some(())
     }
 
     /// Marca visto el episodio `episodio` si el progreso iba por debajo. Volver a ver el 1
     /// de algo completado lo pasa a «Reviendo». None si no cambia nada.
     pub fn marcar_visto(&mut self, media_id: u64, episodio: u32) -> Option<Cambio> {
+        let antes = self.foto(media_id);
         let e = self.entrada_mut(media_id)?;
         let reviendo = e.estado == Estado::Completed && episodio == 1;
         if e.progreso >= episodio && !reviendo {
@@ -287,6 +406,7 @@ impl MiLista {
             estado: Some(e.estado),
         };
         self.encolar(media_id, cambios);
+        self.apuntar(antes);
         Some(cambio)
     }
 }
@@ -390,6 +510,81 @@ mod tests {
         // Mismo estado: nada que hacer.
         let mut l = mi_lista();
         assert!(l.cambiar_estado(1, Estado::Current, None).is_none());
+    }
+
+    #[test]
+    fn deshace_en_orden_y_lo_envia() {
+        let mut l = mi_lista();
+        l.sumar_progreso(1, 1).unwrap();
+        l.puntuar(1, 80).unwrap();
+        l.sumar_progreso(1, 2).unwrap(); // 3/3: Completado
+        let _ = l.por_enviar(mas_tarde(), true);
+        let Some(Deshecho::Valores {
+            progreso, estado, ..
+        }) = l.deshacer()
+        else {
+            panic!()
+        };
+        assert_eq!((progreso, estado), (1, Estado::Current));
+        // Se envía el valor antiguo como un cambio más.
+        let (_, c) = l.por_enviar(mas_tarde(), true).remove(0);
+        assert_eq!(c.progreso, Some(1));
+        assert_eq!(c.estado, Some(Estado::Current));
+        assert_eq!(c.puntuacion, None);
+        l.deshacer().unwrap();
+        assert_eq!(l.entradas[0].puntuacion, 0.0);
+        l.deshacer().unwrap();
+        assert_eq!(
+            (l.entradas[0].progreso, l.entradas[0].estado),
+            (0, Estado::Current)
+        );
+        assert!(l.deshacer().is_none());
+    }
+
+    #[test]
+    fn la_pila_es_corta() {
+        let mut l = mi_lista();
+        l.entradas[0].media.episodios = None;
+        for _ in 0..30 {
+            l.sumar_progreso(1, 1).unwrap();
+        }
+        while l.deshacer().is_some() {}
+        assert_eq!(l.entradas[0].progreso, 10);
+    }
+
+    #[test]
+    fn deshacer_añadir_quita_de_la_lista() {
+        // Sin enviar aún: basta con no enviarlo.
+        let mut l = mi_lista();
+        l.cambiar_estado(2, Estado::Planning, None).unwrap();
+        let Some(Deshecho::Quitado { borrar, .. }) = l.deshacer() else {
+            panic!()
+        };
+        assert_eq!(borrar, None);
+        assert!(l.al_dia());
+
+        // Ya confirmado: hay que borrar la entrada.
+        let mut l = mi_lista();
+        l.cambiar_estado(2, Estado::Planning, None).unwrap();
+        let (id, c) = l.por_enviar(mas_tarde(), true).remove(0);
+        let mut e = entrada(2, "Dos");
+        e.id = 77;
+        l.guardado(id, c, Ok(e));
+        let Some(Deshecho::Quitado { borrar, .. }) = l.deshacer() else {
+            panic!()
+        };
+        assert_eq!(borrar, Some(77));
+        assert!(l.entrada(2).is_none());
+
+        // Enviándose: se quita cuando AniList confirme.
+        let mut l = mi_lista();
+        l.cambiar_estado(2, Estado::Planning, None).unwrap();
+        let (id, c) = l.por_enviar(mas_tarde(), true).remove(0);
+        l.deshacer().unwrap();
+        let mut e = entrada(2, "Dos");
+        e.id = 78;
+        assert!(matches!(l.guardado(id, c, Ok(e)), Guardado::Quitar(78)));
+        assert!(l.entrada(2).is_none());
     }
 
     #[test]

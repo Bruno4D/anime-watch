@@ -742,6 +742,16 @@ impl Cliente {
         let r: R = self.consulta(&query, Value::Object(vars)).await?;
         Ok(r.entrada)
     }
+
+    /// Quita de tu lista una entrada (por su id de entrada, no del anime).
+    pub async fn borrar_entrada(&self, entrada_id: u64) -> Resultado<()> {
+        self.consulta::<Value>(
+            "mutation($id: Int) { DeleteMediaListEntry(id: $id) { deleted } }",
+            json!({ "id": entrada_id }),
+        )
+        .await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

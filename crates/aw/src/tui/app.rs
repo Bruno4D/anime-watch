@@ -21,7 +21,7 @@ use crate::entradas;
 use crate::posiciones::Posiciones;
 use crate::reproductor;
 use crate::servidor::{self, Descargados, Servidor};
-use crate::sincro::{Guardado, MiLista};
+use crate::sincro::{Deshecho, Guardado, MiLista};
 use crate::tui::campo::{Campo, Edicion};
 
 mod biblioteca;
@@ -52,6 +52,8 @@ const ESPERA_SALIDA: Duration = Duration::from_secs(8);
 pub enum Mensaje {
     Lista(Result<Vec<Entrada>, anilist::Error>),
     Guardado(u64, Cambios, Box<Result<Entrada, anilist::Error>>),
+    /// Respuesta a quitar una entrada de tu lista en AniList (al deshacer «añadir»).
+    Quitado(Result<(), anilist::Error>),
     Ficha(u64, Box<Result<Ficha, anilist::Error>>),
     Portada(u64, Result<DynamicImage, String>),
     Biblioteca(Result<Biblioteca, String>),
@@ -342,6 +344,16 @@ impl App {
         });
     }
 
+    /// Quita una entrada de tu lista en AniList.
+    fn quitar_entrada(&mut self, entrada_id: u64) {
+        let cliente = self.cliente.clone();
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let r = cliente.borrar_entrada(entrada_id).await;
+            let _ = tx.send(Mensaje::Quitado(r));
+        });
+    }
+
     /// Lanza una petición a aw-servidor y manda su resultado a la interfaz como `mensaje`.
     /// Devuelve false (sin hacer nada) si no hay servidor configurado.
     fn al_servidor<T, F>(
@@ -437,6 +449,11 @@ impl App {
                 self.avisar_error(format!("No se pudo cargar la lista: {e}"));
             }
             Mensaje::Guardado(id, cambios, r) => self.guardado(id, cambios, *r),
+            Mensaje::Quitado(Ok(())) => {}
+            Mensaje::Quitado(Err(e)) => {
+                self.avisar_error(format!("No se pudo quitar de tu lista en AniList: {e}"));
+                self.refrescar();
+            }
             Mensaje::Ficha(id, r) => match *r {
                 Ok(ficha) => {
                     let url = ficha
@@ -489,6 +506,7 @@ impl App {
         let id_sel = self.seleccionada().map(|e| e.media.id);
         match self.mi_lista.guardado(id, cambios, r) {
             Guardado::Hecho => self.reseleccionar(id_sel),
+            Guardado::Quitar(entrada) => self.quitar_entrada(entrada),
             Guardado::Rechazado(e) => {
                 self.avisar_error(format!("AniList rechazó el cambio: {e}"));
                 self.refrescar();
@@ -574,6 +592,41 @@ impl App {
         if let Some(id) = self.objetivo().map(|i| self.mi_lista.entradas[i].media.id) {
             self.mi_lista.puntuar(id, valor);
         }
+    }
+
+    /// Deshace el último cambio de episodio, estado o nota.
+    fn deshacer(&mut self) {
+        let id_sel = self.seleccionada().map(|e| e.media.id);
+        let texto = match self.mi_lista.deshacer() {
+            None => return self.avisar_error("No hay nada que deshacer".into()),
+            Some(Deshecho::Valores {
+                titulo,
+                progreso,
+                total,
+                estado,
+            }) => {
+                let total = total.map_or("?".into(), |t| t.to_string());
+                format!(
+                    "Deshecho: «{titulo}» vuelve a {progreso}/{total} · {}",
+                    estado.nombre()
+                )
+            }
+            Some(Deshecho::Quitado {
+                media_id,
+                titulo,
+                borrar,
+            }) => {
+                if let Some(entrada) = borrar {
+                    self.quitar_entrada(entrada);
+                }
+                let titulo = titulo
+                    .or_else(|| self.datos_anime(media_id).map(|d| d.titulo))
+                    .unwrap_or_else(|| format!("anime {media_id}"));
+                format!("Deshecho: «{titulo}» se quita de tu lista")
+            }
+        };
+        self.avisar(texto);
+        self.reseleccionar(id_sel);
     }
 
     fn cambiar_seccion(&mut self, delta: isize) {
@@ -670,6 +723,7 @@ impl App {
             KeyCode::BackTab => return self.cambiar_seccion(-1),
             KeyCode::F(n @ 1..=4) => return self.ir_a(Seccion::TODAS[n as usize - 1]),
             KeyCode::Char('?') => return self.modo = Modo::Ayuda,
+            KeyCode::Char('u') => return self.deshacer(),
             _ => {}
         }
         match self.seccion {

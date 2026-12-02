@@ -198,6 +198,10 @@ pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App) {
     lineas.push(Line::default());
     lineas.push(super::ficha::encabezado(" En todas las secciones"));
     lineas.push(fila("Tab  F1-F4", "cambiar de sección"));
+    lineas.push(fila(
+        "u",
+        "deshacer el último cambio de episodio, estado o nota",
+    ));
     lineas.push(fila("q", "salir"));
     lineas.push(fila(
         "←/→  Inicio/Fin",

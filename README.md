@@ -207,6 +207,10 @@ Teclas: `←/→` listas · `↑/↓` moverse · `+`/`-` episodio · `p` reprodu
 `/` filtrar (en todas las pestañas) · `o` elegir orden (título, emisión, próximo episodio,
 actualizado, nota) · `a` abrir en AniList · `r` recargar · `?` ayuda · `q` salir
 
+`u` (en cualquier sección) deshace el último cambio de episodio, estado o nota de esta sesión,
+también lo marcado como visto desde mpv; varias veces, los anteriores (hasta 20). Deshacer
+«añadir a tu lista» lo quita de tu lista en AniList.
+
 Los cambios se agrupan y se envían a AniList al cabo de ~1 s. Si no hay conexión se
 reintentan, y al salir se guardan en `~/.cache/aw/pendientes.json` para enviarlos la
 próxima vez.
