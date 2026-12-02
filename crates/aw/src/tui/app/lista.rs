@@ -96,11 +96,19 @@ pub struct VistaLista {
 }
 
 impl App {
+    /// Con texto en el filtro se busca en todas las pestañas, no solo en la elegida.
+    pub fn filtrando(&self) -> bool {
+        !self.lista.filtro.trim().is_empty()
+    }
+
+    /// Entradas de esa pestaña (que coinciden con el filtro, si lo hay).
     pub fn cuenta(&self, grupo: Grupo) -> usize {
+        let filtro = self.lista.filtro.to_lowercase();
         self.mi_lista
             .entradas
             .iter()
             .filter(|e| grupo.contiene(e.estado))
+            .filter(|e| filtro.is_empty() || entradas::coincide(e, &filtro))
             .count()
     }
 
@@ -112,7 +120,7 @@ impl App {
             .entradas
             .iter()
             .enumerate()
-            .filter(|(_, e)| self.lista.grupo.contiene(e.estado))
+            .filter(|(_, e)| !filtro.is_empty() || self.lista.grupo.contiene(e.estado))
             .filter(|(_, e)| filtro.is_empty() || entradas::coincide(e, &filtro))
             .map(|(i, _)| i)
             .collect();
@@ -188,7 +196,6 @@ impl App {
                 self.lista.filtro.clear();
                 self.ajustar_seleccion();
             }
-            KeyCode::Esc => self.salir(),
             KeyCode::Right | KeyCode::Char('l') => self.cambiar_grupo(self.indice_grupo() + 1),
             KeyCode::Left | KeyCode::Char('h') => {
                 self.cambiar_grupo(self.indice_grupo() + Grupo::TODOS.len() - 1)
@@ -224,7 +231,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::super::pruebas::{self, app_con, pulsar};
+    use super::super::pruebas::{self, app_con, pantalla, pulsar};
     use super::*;
     use aw_comun::anilist::ProximoEpisodio;
 
@@ -281,5 +288,31 @@ mod tests {
         pulsar(&mut app, KeyCode::Down);
         pulsar(&mut app, KeyCode::Esc);
         assert!(app.lista.orden == Orden::Proximo);
+    }
+
+    #[test]
+    fn el_filtro_busca_en_todas_las_pestañas() {
+        let mut app = app();
+        app.mi_lista.entradas[0].estado = Estado::Completed;
+        assert_eq!(titulos(&app), ["Alfa", "Beta", "Gamma"]);
+        pulsar(&mut app, KeyCode::Char('/'));
+        for c in "zeta".chars() {
+            pulsar(&mut app, KeyCode::Char(c));
+        }
+        // «Zeta» está en Completado y se encuentra desde Viendo.
+        assert_eq!(titulos(&app), ["Zeta"]);
+        assert_eq!(app.cuenta(Grupo::Completado), 1);
+        assert_eq!(app.cuenta(Grupo::Viendo), 0);
+        let p = pantalla(&mut app, 120, 30);
+        assert!(
+            p.contains("Todas las listas") && p.contains("Zeta  Completado"),
+            "{p}"
+        );
+        // Esc quita el filtro (y no sale de aw).
+        pulsar(&mut app, KeyCode::Enter);
+        pulsar(&mut app, KeyCode::Esc);
+        assert_eq!(titulos(&app), ["Alfa", "Beta", "Gamma"]);
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(!app.saliendo());
     }
 }

@@ -712,7 +712,6 @@ impl App {
         match t.code {
             KeyCode::Char('q') => self.salir(),
             KeyCode::Esc if self.torrents.objetivo.is_some() => self.torrents.objetivo = None,
-            KeyCode::Esc => self.salir(),
             KeyCode::Char('/') => self.torrents.empezar_a_escribir(true),
             KeyCode::Char('e') => self.torrents.empezar_a_escribir(false),
             KeyCode::Char('i') => self.info_torrent(),

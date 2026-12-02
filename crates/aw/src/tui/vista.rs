@@ -25,6 +25,7 @@ mod biblioteca;
 mod buscar;
 mod ficha;
 mod lista;
+mod teclas;
 mod torrents;
 use crate::entradas::{self, Emision};
 use crate::textos;
@@ -125,7 +126,7 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
             torrents::dibujar_confirmar_descarga(f, c, comprobando)
         }
         Modo::Filtros(_) => buscar::dibujar_filtros(f, app),
-        Modo::Ayuda => dibujar_ayuda(f),
+        Modo::Ayuda => teclas::dibujar_ayuda(f, app),
         Modo::Normal | Modo::Filtro => {}
     }
 }
@@ -336,30 +337,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
             Style::new().fg(color),
         ))
     } else {
-        let ayuda = match (app.seccion, app.ficha().is_some()) {
-            (Seccion::Lista, false) => {
-                " Tab sección · ←/→ lista · Intro ficha · +/- episodio · e estado · s nota · ? ayuda"
-            }
-            (Seccion::Lista | Seccion::Torrents | Seccion::Buscar, true) => {
-                " Esc volver · +/- episodio · e estado · s nota · ? ayuda"
-            }
-            (Seccion::Biblioteca, _) if app.qbit_interfaz_web => {
-                " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · espacio marcar · d borrar · D borrar anime · o organizar · ? ayuda"
-            }
-            (Seccion::Biblioteca, _) => {
-                " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · espacio marcar · d borrar · D borrar anime · ? ayuda"
-            }
-            (Seccion::Torrents, _) if app.qbit_interfaz_web => {
-                " Tab sección · / nueva búsqueda · e editar · Intro descargar · i info · o orden · f grupos · s automática · c comprobar · a ver en nyaa · ? ayuda"
-            }
-            (Seccion::Torrents, _) => {
-                " Tab sección · / nueva búsqueda · e editar · Intro descargar · i info · o orden · f grupos · c comprobar · a ver en nyaa · ? ayuda"
-            }
-            (Seccion::Buscar, false) => {
-                " Tab sección · / buscar · f filtros · Intro ficha · e añadir · b torrents · ? ayuda"
-            }
-        };
-        Line::from(Span::styled(ayuda, Style::new().dark_gray()))
+        teclas::barra(app, izq.width)
     };
     f.render_widget(Paragraph::new(izquierda), izq);
 
@@ -485,104 +463,6 @@ fn dibujar_confirmacion(f: &mut Frame, c: &Confirmacion) {
             .right_aligned(),
         );
     dibujar_dialogo(f, bloque, lineas, 100, alto, false);
-}
-
-fn dibujar_ayuda(f: &mut Frame) {
-    let teclas = [
-        ("Tab  F1-F4", "cambiar de sección"),
-        ("←/→  h/l  1-5", "cambiar de lista"),
-        ("↑/↓  j/k", "moverse"),
-        ("g / G", "inicio / final"),
-        (
-            "Intro  i",
-            "ver ficha / vincular archivo · Torrents: i ficha del anime",
-        ),
-        ("p", "reproducir el siguiente episodio"),
-        ("b", "buscar torrents del siguiente episodio"),
-        (
-            "x  X",
-            "borrar del servidor los episodios vistos / el anime entero",
-        ),
-        ("espacio  *", "biblioteca: marcar uno / todos"),
-        (
-            "d  Supr  D",
-            "biblioteca: borrar marcados / el anime entero",
-        ),
-        ("o", "biblioteca: organizar en una carpeta por anime"),
-        ("+  /  -", "episodio siguiente / anterior"),
-        (
-            "e",
-            "cambiar estado / añadir a tu lista · Torrents: editar la búsqueda",
-        ),
-        ("s", "puntuar (0-10) · Torrents: descarga automática"),
-        (
-            "/",
-            "filtrar · Torrents: búsqueda nueva · Buscar: buscar anime",
-        ),
-        (
-            "←/→  Inicio/Fin",
-            "al escribir: mover el cursor (Ctrl+W/U borra)",
-        ),
-        ("o", "elegir orden (también en Torrents)"),
-        ("f", "Torrents: tus grupos preferidos · Buscar: filtros"),
-        ("t", "Buscar: filtrar por temporada"),
-        ("a", "abrir en AniList"),
-        ("r", "recargar desde AniList"),
-        ("q  Esc", "volver / salir"),
-    ];
-    let mut lineas: Vec<Line> = teclas
-        .iter()
-        .map(|(k, d)| {
-            Line::from(vec![
-                Span::styled(format!(" {k:<16}"), Style::new().fg(ACENTO).bold()),
-                Span::raw(*d),
-            ])
-        })
-        .collect();
-    lineas.push(Line::default());
-    lineas.push(Line::from(vec![
-        Span::raw(" Títulos: "),
-        Span::styled("verde", Style::new().fg(COLOR_DESCARGADO)),
-        Span::raw(" siguiente episodio descargado"),
-    ]));
-    lineas.push(Line::from(vec![
-        Span::raw("          "),
-        Span::styled("amarillo", Style::new().fg(COLOR_DISPONIBLE)),
-        Span::raw(" episodios emitidos sin ver"),
-    ]));
-    lineas.push(Line::from(vec![
-        Span::raw("          "),
-        Span::styled("magenta", Style::new().fg(COLOR_REVIENDO)),
-        Span::raw(" reviendo"),
-    ]));
-    lineas.push(Line::default());
-    lineas.push(Line::from(vec![
-        Span::raw(" Emisión: "),
-        indicador(Emision::Emitiendo),
-        Span::raw("en emisión  "),
-        indicador(Emision::Finalizado),
-        Span::raw("finalizado"),
-    ]));
-    lineas.push(Line::from(vec![
-        Span::raw("          "),
-        indicador(Emision::PorEstrenar),
-        Span::raw("por estrenar  "),
-        indicador(Emision::Cancelado),
-        Span::raw("cancelado"),
-    ]));
-    lineas.push(Line::from(Span::styled(
-        " * cambio pendiente de enviar a AniList",
-        Style::new().fg(Color::Yellow),
-    )));
-    let area = centrado(f.area(), 86, lineas.len() as u16 + 2);
-    f.render_widget(Clear, area);
-    f.render_widget(
-        Paragraph::new(lineas).block(
-            bloque(" Ayuda ")
-                .title_bottom(Line::from(" cualquier tecla para cerrar ").right_aligned()),
-        ),
-        area,
-    );
 }
 
 #[cfg(test)]

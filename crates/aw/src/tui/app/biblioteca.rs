@@ -463,7 +463,7 @@ impl App {
                 self.biblioteca.filtro.clear();
                 self.ajustar_seleccion_biblioteca();
             }
-            KeyCode::Char('q') | KeyCode::Esc => self.salir(),
+            KeyCode::Char('q') => self.salir(),
             KeyCode::Char('/') => self.modo = Modo::Filtro,
             KeyCode::Char(' ') => self.alternar_marca(),
             KeyCode::Char('*') => self.alternar_marca_todos(),

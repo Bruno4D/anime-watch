@@ -601,11 +601,16 @@ impl App {
             }
             return;
         }
+        // «r» repite la búsqueda (como en Torrents) en vez de recargar tu lista.
+        if t.code == KeyCode::Char('r') {
+            self.buscar.buscado = None;
+            return self.lanzar_busqueda();
+        }
         if self.tecla_entrada(t) {
             return;
         }
         match t.code {
-            KeyCode::Char('q') | KeyCode::Esc => self.salir(),
+            KeyCode::Char('q') => self.salir(),
             KeyCode::Char('/') => self.buscar.editando = true,
             KeyCode::Char('f') => self.abrir_filtros(FilaFiltro::Orden),
             KeyCode::Char('o') => self.abrir_filtros(FilaFiltro::Orden),
