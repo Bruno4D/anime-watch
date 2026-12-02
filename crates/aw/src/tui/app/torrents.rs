@@ -212,25 +212,24 @@ impl VistaTorrents {
 
 impl App {
     /// Desde la Lista o la ficha: buscar torrents del siguiente episodio del anime.
+    /// Si no está en tu lista (Buscar, relacionados), se busca desde el episodio 1.
     pub(super) fn buscar_torrents_de(&mut self) {
-        let Some(i) = self.objetivo() else {
-            return self.avisar_error("Este anime no está en tu lista".into());
+        let Some(media_id) = self.media_objetivo() else {
+            return;
         };
-        let e = &self.entradas[i];
+        let Some(datos) = self.datos_anime(media_id) else {
+            return self.avisar_error("Aún no se sabe qué anime es; espera a que cargue".into());
+        };
+        let progreso = self.entrada(media_id).map_or(0, |e| e.progreso);
         // En nyaa casi todo usa el título en romaji.
-        let consulta = e
-            .media
-            .titulo
-            .romaji
-            .clone()
-            .unwrap_or_else(|| e.media.titulo.preferido.clone());
-        let episodio = match e.media.episodios {
-            Some(total) if e.progreso >= total => None,
-            _ => Some(e.progreso + 1),
+        let consulta = datos.romaji.unwrap_or_else(|| datos.titulo.clone());
+        let episodio = match datos.episodios {
+            Some(total) if progreso >= total => None,
+            _ => Some(progreso + 1),
         };
         self.torrents.objetivo = Some(Objetivo {
-            media_id: e.media.id,
-            titulo: e.media.titulo.preferido.clone(),
+            media_id,
+            titulo: datos.titulo,
             episodio,
         });
         self.torrents.consulta = Campo::new(consulta);
@@ -1103,6 +1102,7 @@ mod tests {
             episodes: None,
             season_year: None,
             status: None,
+            nota_media: None,
         };
         let rs = [r(1, "Dark Machine"), r(2, "Dark Machine the Animation")];
         assert_eq!(elegir_resultado("Dark Machine the Animation", &rs), Some(2));

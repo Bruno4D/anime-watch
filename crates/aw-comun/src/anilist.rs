@@ -251,6 +251,9 @@ pub struct ResultadoBusqueda {
     #[serde(rename = "seasonYear")]
     pub season_year: Option<i32>,
     pub status: Option<String>,
+    /// Nota media en AniList (0-100).
+    #[serde(rename = "averageScore", default)]
+    pub nota_media: Option<u32>,
 }
 
 impl ResultadoBusqueda {
@@ -421,7 +424,7 @@ impl Cliente {
         }
         const QUERY: &str = r#"query($q: String, $n: Int) { Page(perPage: $n) {
             media(search: $q, type: ANIME, sort: SEARCH_MATCH) {
-                id synonyms format episodes seasonYear status
+                id synonyms format episodes seasonYear status averageScore
                 title { userPreferred romaji english native }
             }
         } }"#;

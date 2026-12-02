@@ -22,6 +22,7 @@ use super::app::{
 use aw_comun::api::PlanOrganizar;
 
 mod biblioteca;
+mod buscar;
 mod torrents;
 use crate::lista::{self, Emision};
 use crate::textos;
@@ -60,24 +61,31 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
 
     dibujar_nav(f, app, nav);
     match app.seccion {
-        Seccion::Lista | Seccion::Torrents if app.ficha().is_some() => {
+        Seccion::Lista | Seccion::Torrents | Seccion::Buscar if app.ficha().is_some() => {
             dibujar_ficha(f, app, cuerpo)
         }
         Seccion::Lista => dibujar_lista(f, app, cuerpo),
         Seccion::Biblioteca => biblioteca::dibujar_biblioteca(f, app, cuerpo),
         Seccion::Torrents => torrents::dibujar_torrents(f, app, cuerpo),
+        Seccion::Buscar => buscar::dibujar_buscar(f, app, cuerpo),
     }
     dibujar_barra(f, app, barra);
 
+    let en_lista = app.objetivo_en_lista();
     match &mut app.modo {
         Modo::Estado(estado) => {
+            let titulo = if en_lista {
+                " Cambiar estado "
+            } else {
+                " Añadir a tu lista "
+            };
             let area = centrado(f.area(), 26, Estado::TODOS.len() as u16 + 2);
             let items: Vec<ListItem> = Estado::TODOS
                 .iter()
                 .map(|e| ListItem::new(e.nombre()))
                 .collect();
             let lista = List::new(items)
-                .block(bloque(" Cambiar estado "))
+                .block(bloque(titulo))
                 .highlight_style(Style::new().bg(ACENTO).fg(Color::Black))
                 .highlight_symbol("› ");
             f.render_widget(Clear, area);
@@ -735,10 +743,14 @@ fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> {
             ));
             Line::from(spans)
         }
-        None => Line::from(Span::styled(
-            "No está en tu lista",
-            Style::new().dark_gray(),
+        None if app.sin_guardar(ficha.id) => Line::from(Span::styled(
+            "Añadiendo a tu lista…",
+            Style::new().fg(Color::Yellow),
         )),
+        None => Line::from(vec![
+            Span::styled("No está en tu lista", Style::new().dark_gray()),
+            Span::styled("   (e añadir · b torrents)", Style::new().dark_gray()),
+        ]),
     };
     v.push(mi_lista);
     if let Some(d) = app.texto_descargados(ficha.id) {
@@ -887,7 +899,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
             (Seccion::Lista, false) => {
                 " Tab sección · ←/→ lista · Intro ficha · +/- episodio · e estado · s nota · ? ayuda"
             }
-            (Seccion::Lista | Seccion::Torrents, true) => {
+            (Seccion::Lista | Seccion::Torrents | Seccion::Buscar, true) => {
                 " Esc volver · +/- episodio · e estado · s nota · ? ayuda"
             }
             (Seccion::Biblioteca, _) if app.qbit_interfaz_web => {
@@ -901,6 +913,9 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
             }
             (Seccion::Torrents, _) => {
                 " Tab sección · / nueva búsqueda · e editar · Intro descargar · i info · o orden · f grupos · c comprobar · a ver en nyaa · ? ayuda"
+            }
+            (Seccion::Buscar, false) => {
+                " Tab sección · / buscar · Intro ficha · e añadir/estado · b torrents · a AniList · ? ayuda"
             }
         };
         Line::from(Span::styled(ayuda, Style::new().dark_gray()))
@@ -1033,7 +1048,7 @@ fn dibujar_confirmacion(f: &mut Frame, c: &Confirmacion) {
 
 fn dibujar_ayuda(f: &mut Frame) {
     let teclas = [
-        ("Tab  F1/F2/F3", "cambiar de sección"),
+        ("Tab  F1-F4", "cambiar de sección"),
         ("←/→  h/l  1-5", "cambiar de lista"),
         ("↑/↓  j/k", "moverse"),
         ("g / G", "inicio / final"),
@@ -1054,9 +1069,15 @@ fn dibujar_ayuda(f: &mut Frame) {
         ),
         ("o", "biblioteca: organizar en una carpeta por anime"),
         ("+  /  -", "episodio siguiente / anterior"),
-        ("e", "cambiar estado · Torrents: editar la búsqueda"),
+        (
+            "e",
+            "cambiar estado / añadir a tu lista · Torrents: editar la búsqueda",
+        ),
         ("s", "puntuar (0-10) · Torrents: descarga automática"),
-        ("/", "filtrar · Torrents: búsqueda nueva"),
+        (
+            "/",
+            "filtrar · Torrents: búsqueda nueva · Buscar: buscar anime",
+        ),
         (
             "←/→  Inicio/Fin",
             "al escribir: mover el cursor (Ctrl+W/U borra)",
@@ -1111,7 +1132,7 @@ fn dibujar_ayuda(f: &mut Frame) {
         " * cambio pendiente de enviar a AniList",
         Style::new().fg(Color::Yellow),
     )));
-    let area = centrado(f.area(), 58, lineas.len() as u16 + 2);
+    let area = centrado(f.area(), 86, lineas.len() as u16 + 2);
     f.render_widget(Clear, area);
     f.render_widget(
         Paragraph::new(lineas).block(

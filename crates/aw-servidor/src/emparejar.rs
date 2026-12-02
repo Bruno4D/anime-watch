@@ -185,6 +185,7 @@ mod tests {
             episodes: None,
             season_year: None,
             status: None,
+            nota_media: None,
         }
     }
 

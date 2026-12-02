@@ -128,7 +128,12 @@ pub enum Emision {
 }
 
 pub fn emision(e: &Entrada) -> Emision {
-    match e.media.emision.as_deref() {
+    emision_de(e.media.emision.as_deref())
+}
+
+/// Emisión según el `status` de AniList.
+pub fn emision_de(status: Option<&str>) -> Emision {
+    match status {
         // Un anime en pausa (hiatus) sigue sin terminar: se trata como en emisión.
         Some("RELEASING" | "HIATUS") => Emision::Emitiendo,
         Some("NOT_YET_RELEASED") => Emision::PorEstrenar,

@@ -24,6 +24,7 @@ use crate::tui::campo::{Campo, Edicion};
 
 mod biblioteca;
 mod borrado;
+mod buscar;
 #[cfg(test)]
 pub(crate) mod pruebas;
 mod reproduccion;
@@ -31,6 +32,7 @@ mod torrents;
 
 pub use biblioteca::{PasoVinculo, Vinculo, VistaBiblioteca};
 pub use borrado::Confirmacion;
+pub use buscar::VistaBuscar;
 pub use torrents::{
     ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, OrdenTorrents, VistaTorrents, etiqueta_subs,
 };
@@ -57,6 +59,8 @@ pub enum Mensaje {
         evento: reproductor::Evento,
     },
     Borrado(Result<ResultadoBorrar, String>),
+    /// Resultados de la sección «Buscar» (con su número de petición).
+    Busqueda(u64, Result<Vec<ResultadoBusqueda>, String>),
     /// Resultados de nyaa (con su número de petición).
     Nyaa(u64, Result<Vec<nyaa::Resultado>, String>),
     /// Comprobación de subtítulos de un torrent de nyaa (por id).
@@ -85,16 +89,23 @@ pub enum Seccion {
     Lista,
     Biblioteca,
     Torrents,
+    Buscar,
 }
 
 impl Seccion {
-    pub const TODAS: [Seccion; 3] = [Seccion::Lista, Seccion::Biblioteca, Seccion::Torrents];
+    pub const TODAS: [Seccion; 4] = [
+        Seccion::Lista,
+        Seccion::Biblioteca,
+        Seccion::Torrents,
+        Seccion::Buscar,
+    ];
 
     pub fn nombre(self) -> &'static str {
         match self {
             Seccion::Lista => "Lista",
             Seccion::Biblioteca => "Biblioteca",
             Seccion::Torrents => "Torrents",
+            Seccion::Buscar => "Buscar",
         }
     }
 }
@@ -243,13 +254,15 @@ pub struct App {
 
     // Torrents
     pub torrents: VistaTorrents,
+    pub buscar: VistaBuscar,
     config_descargas: config::ConfigDescargas,
     pub orden: Orden,
     pub modo: Modo,
 
-    /// Ficha abierta en la Lista y en Torrents (cada sección tiene la suya).
+    /// Ficha abierta en la Lista, en Torrents y en Buscar (cada sección tiene la suya).
     ficha_lista: Option<VistaFicha>,
     pub(super) ficha_torrents: Option<VistaFicha>,
+    ficha_buscar: Option<VistaFicha>,
     pub fichas: HashMap<u64, Carga<Ficha>>,
     pub portadas: HashMap<u64, Carga<Portada>>,
     pub picker: Picker,
@@ -313,11 +326,13 @@ impl App {
             filtro_biblioteca: Campo::default(),
             marcados: Default::default(),
             torrents: VistaTorrents::default(),
+            buscar: VistaBuscar::default(),
             config_descargas: config.descargas,
             orden: Orden::Titulo,
             modo: Modo::Normal,
             ficha_lista: None,
             ficha_torrents: None,
+            ficha_buscar: None,
             fichas: HashMap::new(),
             portadas: HashMap::new(),
             picker,
@@ -576,6 +591,7 @@ impl App {
         }
         self.tick_vincular(ahora);
         self.tick_torrents(ahora);
+        self.tick_buscar(ahora);
     }
 
     pub fn recibir(&mut self, msg: Mensaje) {
@@ -634,6 +650,7 @@ impl App {
                 evento,
             } => self.evento_reproductor(media_id, episodio, evento),
             Mensaje::Borrado(r) => self.borrado_recibido(r),
+            Mensaje::Busqueda(n, r) => self.busqueda_recibida(n, r),
             Mensaje::Nyaa(n, r) => self.nyaa_recibido(n, r),
             Mensaje::Comprobado(id, r) => self.comprobado_recibido(id, r),
             Mensaje::Descargas(r) => self.descargas_recibidas(r),
@@ -651,8 +668,10 @@ impl App {
             return;
         }
         let id_sel = self.seleccionada().map(|e| e.media.id);
-        if let Some(e) = self.entradas.iter_mut().find(|e| e.media.id == id) {
-            *e = entrada;
+        match self.entradas.iter_mut().find(|e| e.media.id == id) {
+            Some(e) => *e = entrada,
+            // Recién añadido desde Buscar (o desde la ficha de algo que no estaba en tu lista).
+            None => self.entradas.push(entrada),
         }
         self.reseleccionar(id_sel);
     }
@@ -714,13 +733,25 @@ impl App {
             .insert(media_id, Pendiente { cambios, enviar_en });
     }
 
-    /// Anime sobre el que actúan las teclas: el de la ficha abierta o el seleccionado.
+    /// Anime sobre el que actúan las teclas: el de la ficha abierta, el resultado de búsqueda
+    /// seleccionado o el seleccionado en la lista. Puede no estar en tu lista.
+    fn media_objetivo(&self) -> Option<u64> {
+        match self.ficha() {
+            Some(f) => Some(f.media_id),
+            None if self.seccion == Seccion::Buscar => self.buscar.seleccionado().map(|r| r.id),
+            None => self.seleccionada().map(|e| e.media.id),
+        }
+    }
+
+    /// Posición en `entradas` del anime sobre el que actúan las teclas, si está en tu lista.
     fn objetivo(&self) -> Option<usize> {
-        let id = match self.ficha() {
-            Some(f) => f.media_id,
-            None => self.seleccionada()?.media.id,
-        };
+        let id = self.media_objetivo()?;
         self.entradas.iter().position(|e| e.media.id == id)
+    }
+
+    /// ¿Está en tu lista el anime sobre el que actúan las teclas?
+    pub fn objetivo_en_lista(&self) -> bool {
+        self.objetivo().is_some()
     }
 
     fn sumar_progreso(&mut self, delta: i64) {
@@ -743,7 +774,9 @@ impl App {
     }
 
     fn cambiar_estado(&mut self, estado: Estado) {
-        let Some(i) = self.objetivo() else { return };
+        let Some(i) = self.objetivo() else {
+            return self.añadir_a_lista(estado);
+        };
         let entrada = &mut self.entradas[i];
         if entrada.estado == estado {
             return;
@@ -789,6 +822,7 @@ impl App {
     pub fn ficha(&self) -> Option<&VistaFicha> {
         match self.seccion {
             Seccion::Torrents => self.ficha_torrents.as_ref(),
+            Seccion::Buscar => self.ficha_buscar.as_ref(),
             _ => self.ficha_lista.as_ref(),
         }
     }
@@ -796,6 +830,7 @@ impl App {
     pub fn ficha_mut(&mut self) -> &mut Option<VistaFicha> {
         match self.seccion {
             Seccion::Torrents => &mut self.ficha_torrents,
+            Seccion::Buscar => &mut self.ficha_buscar,
             _ => &mut self.ficha_lista,
         }
     }
@@ -891,7 +926,14 @@ impl App {
             .iter()
             .position(|&s| s == self.seccion)
             .unwrap_or(0) as isize;
-        self.seccion = Seccion::TODAS[(actual + delta).rem_euclid(n) as usize];
+        self.ir_a(Seccion::TODAS[(actual + delta).rem_euclid(n) as usize]);
+    }
+
+    fn ir_a(&mut self, seccion: Seccion) {
+        self.seccion = seccion;
+        if seccion == Seccion::Buscar {
+            self.entrar_en_buscar();
+        }
     }
 
     // ---------- avisos ----------
@@ -958,23 +1000,29 @@ impl App {
     }
 
     fn tecla_normal(&mut self, t: KeyEvent) {
-        // Escribiendo la búsqueda de torrents, todas las teclas son texto.
+        // Escribiendo una búsqueda, todas las teclas son texto.
         if self.seccion == Seccion::Torrents && self.torrents.editando {
             return self.tecla_torrents(t);
+        }
+        if self.seccion == Seccion::Buscar && self.buscar.editando && self.ficha().is_none() {
+            return self.tecla_buscar(t);
         }
         // Teclas globales
         match t.code {
             KeyCode::Tab => return self.cambiar_seccion(1),
             KeyCode::BackTab => return self.cambiar_seccion(-1),
-            KeyCode::F(n @ 1..=3) => return self.seccion = Seccion::TODAS[n as usize - 1],
+            KeyCode::F(n @ 1..=4) => return self.ir_a(Seccion::TODAS[n as usize - 1]),
             KeyCode::Char('?') => return self.modo = Modo::Ayuda,
             _ => {}
         }
         match self.seccion {
-            Seccion::Lista | Seccion::Torrents if self.ficha().is_some() => self.tecla_ficha(t),
+            Seccion::Lista | Seccion::Torrents | Seccion::Buscar if self.ficha().is_some() => {
+                self.tecla_ficha(t)
+            }
             Seccion::Lista => self.tecla_lista(t),
             Seccion::Biblioteca => self.tecla_biblioteca(t),
             Seccion::Torrents => self.tecla_torrents(t),
+            Seccion::Buscar => self.tecla_buscar(t),
         }
     }
 
@@ -984,8 +1032,12 @@ impl App {
             KeyCode::Char('+') | KeyCode::Char('=') => self.sumar_progreso(1),
             KeyCode::Char('-') => self.sumar_progreso(-1),
             KeyCode::Char('e') => {
-                if let Some(i) = self.objetivo() {
-                    let estado = self.entradas[i].estado;
+                // Si no está en tu lista, el menú sirve para añadirlo (por defecto, Pendiente).
+                let estado = match self.objetivo() {
+                    Some(i) => Some(self.entradas[i].estado),
+                    None => self.media_objetivo().map(|_| Estado::Planning),
+                };
+                if let Some(estado) = estado {
                     let pos = Estado::TODOS.iter().position(|&s| s == estado);
                     self.modo = Modo::Estado(ListState::default().with_selected(pos));
                 }
@@ -998,12 +1050,8 @@ impl App {
                 }
             }
             KeyCode::Char('a') => {
-                let url = match self.ficha() {
-                    Some(f) => Some(format!("https://anilist.co/anime/{}", f.media_id)),
-                    None => self.seleccionada().map(|e| e.media.url.clone()),
-                };
-                if let Some(url) = url {
-                    crate::abrir_url(&url);
+                if let Some(id) = self.media_objetivo() {
+                    crate::abrir_url(&format!("https://anilist.co/anime/{id}"));
                 }
             }
             KeyCode::Char('r') => {
