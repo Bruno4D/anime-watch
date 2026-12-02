@@ -79,6 +79,8 @@ fn dibujar_campo(f: &mut Frame, app: &App, area: Rect) {
         "   buscando…"
     } else if b.editando {
         "   Intro: ver resultados · ↑/↓: moverse · Esc: dejar de escribir"
+    } else if b.consulta.is_empty() {
+        "/ buscar por nombre"
     } else {
         "   / editar la búsqueda"
     };
@@ -185,7 +187,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
         } else if b.buscando {
             "Buscando…".into()
         } else if b.consulta.trim().is_empty() {
-            "Escribe el nombre de un anime para buscarlo en AniList.".into()
+            "Pulsa / para buscar un anime por nombre.".into()
         } else {
             "Sin resultados.".into()
         };

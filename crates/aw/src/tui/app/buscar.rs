@@ -228,11 +228,8 @@ impl App {
     /// mientras, se ve lo que está en tendencia.
     pub(super) fn entrar_en_buscar(&mut self) {
         let b = &mut self.buscar;
-        if b.consulta.is_empty() && b.resultados.is_empty() && b.ficha.is_none() {
-            b.editando = true;
-            if b.buscado.is_none() {
-                b.buscar_en = Some(Instant::now());
-            }
+        if b.buscado.is_none() && b.buscar_en.is_none() {
+            b.buscar_en = Some(Instant::now());
         }
     }
 
@@ -666,6 +663,7 @@ mod tests {
         let mut app = app_con(Config::default());
         app.mi_lista.entradas = vec![entrada(2, "Dos")];
         pulsar(&mut app, KeyCode::F(4));
+        pulsar(&mut app, KeyCode::Char('/'));
         for c in "algo".chars() {
             pulsar(&mut app, KeyCode::Char(c));
         }
@@ -697,14 +695,14 @@ mod tests {
     async fn al_entrar_se_ve_la_tendencia() {
         let mut app = app_con(Config::default());
         pulsar(&mut app, KeyCode::F(4));
-        assert!(app.buscar.editando);
+        // Las teclas siguen siendo atajos hasta pulsar «/».
+        assert!(!app.buscar.editando);
         app.tick();
         assert!(app.buscar.buscando);
         assert_eq!(app.buscar.buscado, Some(Filtros::default()));
         // Volver a entrar no repite la búsqueda.
         responder(&mut app, pagina(vec![resultado(1, "Uno")], false));
         let n = app.buscar.peticion;
-        pulsar(&mut app, KeyCode::Esc);
         pulsar(&mut app, KeyCode::F(1));
         pulsar(&mut app, KeyCode::F(4));
         app.tick();
@@ -718,7 +716,6 @@ mod tests {
         app.tick();
         let primeros: Vec<_> = (1..=10).map(|i| resultado(i, "x")).collect();
         responder(&mut app, pagina(primeros, true));
-        pulsar(&mut app, KeyCode::Esc);
         pulsar(&mut app, KeyCode::Char('j'));
         assert!(!app.buscar.buscando, "aún lejos del final");
         pulsar(&mut app, KeyCode::Char('G'));
@@ -913,6 +910,10 @@ mod tests {
     fn escribir_no_activa_atajos() {
         let mut app = app_con(Config::default());
         pulsar(&mut app, KeyCode::F(4));
+        // Sin «/», «j» mueve por los resultados en vez de escribir.
+        pulsar(&mut app, KeyCode::Char('j'));
+        assert!(app.buscar.consulta.is_empty());
+        pulsar(&mut app, KeyCode::Char('/'));
         assert!(app.buscar.editando);
         pulsar(&mut app, KeyCode::Char('q'));
         pulsar(&mut app, KeyCode::Char('f'));
