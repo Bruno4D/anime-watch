@@ -307,7 +307,7 @@ AllowedIPs = 10.8.0.0/24          # solo el tráfico hacia el servidor va por el
 PersistentKeepalive = 25
 ```
 
-**3. En el router**: redirige el puerto **UDP 51820** a `192.168.0.128`. Si tu IP pública cambia,
+**3. En el router**: redirige el puerto **UDP 51820** a la IP del servidor en tu red (p. ej. `192.168.1.10`). Si tu IP pública cambia,
 usa un DNS dinámico (DuckDNS, el del propio router…) en `Endpoint`.
 
 **4. Conectarse**: `sudo wg-quick up casa` (y `down` para desconectar). Comprueba con

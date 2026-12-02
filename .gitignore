@@ -1,1 +1,7 @@
 /target
+# Configuraciones reales (pueden llevar tokens o contraseñas)
+config.toml
+!despliegue/config.ejemplo.toml
+*.key
+*.conf
+.env
