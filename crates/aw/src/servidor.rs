@@ -15,6 +15,9 @@ use serde::de::DeserializeOwned;
 
 /// Tiempo máximo de lo que depende de nyaa.si o qBittorrent.
 const ESPERA_NYAA: Duration = Duration::from_secs(40);
+/// Tiempo máximo para comprobar la cabecera del vídeo de un torrent (el servidor se rinde a
+/// los 4 minutos, más lo que espere su turno).
+const ESPERA_CABECERA: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone)]
 pub struct Servidor {
@@ -139,6 +142,23 @@ impl Servidor {
         let extra = if forzar { "?forzar=true" } else { "" };
         self.get(&format!("/nyaa/comprobar/{id}{extra}"), Some(ESPERA_NYAA))
             .await
+    }
+
+    /// Como [`Servidor::nyaa_comprobar`] (forzando), pero si la página no confirma
+    /// castellano el servidor baja el principio del vídeo y lee sus pistas.
+    pub async fn nyaa_comprobar_cabecera(
+        &self,
+        id: u64,
+        hash: &str,
+    ) -> Result<Option<Comprobacion>> {
+        if !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            anyhow::bail!("infohash no válido");
+        }
+        self.get(
+            &format!("/nyaa/comprobar/{id}?forzar=true&cabecera=true&hash={hash}"),
+            Some(ESPERA_CABECERA),
+        )
+        .await
     }
 
     pub async fn descargas(&self) -> Result<Vec<Descarga>> {

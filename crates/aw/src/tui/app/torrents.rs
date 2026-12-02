@@ -309,6 +309,51 @@ impl App {
         }
     }
 
+    /// `c`: vuelve a leer la página y, si no confirma castellano (y se puede), mira la
+    /// cabecera del vídeo bajando su principio en el servidor.
+    fn comprobar_a_fondo(&mut self) {
+        let Some(r) = self.torrents.seleccionado() else {
+            return;
+        };
+        let (id, hash) = (r.id, r.info_hash.to_ascii_lowercase());
+        if !self.qbit_interfaz_web || hash.is_empty() {
+            return self.comprobar_torrent_con(id, true);
+        }
+        let pedida = self.al_servidor(
+            move |s| async move { s.nyaa_comprobar_cabecera(id, &hash).await },
+            move |r| Mensaje::Cabecera(id, r),
+        );
+        if pedida {
+            self.torrents.comprobaciones.insert(id, Carga::Cargando);
+            self.avisar(
+                "Comprobando… si la página no confirma castellano, el servidor baja el principio \
+                 del vídeo para leer sus pistas (puede tardar unos minutos)"
+                    .into(),
+            );
+        }
+    }
+
+    pub(super) fn cabecera_recibida(&mut self, id: u64, r: Result<Option<Comprobacion>, String>) {
+        match r {
+            Ok(c) => {
+                if let Some(c) = &c
+                    && c.detalle
+                        .first()
+                        .is_some_and(|d| d.starts_with("pistas del vídeo"))
+                {
+                    self.avisar(format!("Cabecera del vídeo leída: {}", etiqueta_subs(c).0));
+                }
+                self.comprobado_recibido(id, Ok(c));
+            }
+            Err(e) => {
+                self.avisar_error(format!("No se pudo leer la cabecera del vídeo: {e}"));
+                // Volver a lo que dice la página.
+                self.torrents.comprobaciones.remove(&id);
+                self.comprobar_torrent(id);
+            }
+        }
+    }
+
     pub(super) fn comprobado_recibido(&mut self, id: u64, r: Result<Option<Comprobacion>, String>) {
         let carga = match r {
             Ok(c) => Carga::Lista(c),
@@ -721,12 +766,9 @@ impl App {
             KeyCode::Char('i') => self.info_torrent(),
             _ if let Some(d) = desplazamiento(&t) => self.mover_torrents(d),
             KeyCode::Enter | KeyCode::Char('d') => self.preparar_descarga(),
-            KeyCode::Char('c') => {
-                if let Some(id) = self.torrents.seleccionado().map(|r| r.id) {
-                    // Volver a leer la página (p. ej. si falló o no decía nada).
-                    self.comprobar_torrent_con(id, true);
-                }
-            }
+            // Volver a leer la página (p. ej. si falló o no decía nada) y, si hace falta, la
+            // cabecera del vídeo.
+            KeyCode::Char('c') => self.comprobar_a_fondo(),
             KeyCode::Char('a') => {
                 if let Some(url) = self.torrents.seleccionado().map(Resultado::url_vista) {
                     crate::abrir_url(&url);

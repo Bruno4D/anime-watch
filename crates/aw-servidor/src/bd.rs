@@ -120,6 +120,11 @@ impl Bd {
                  json TEXT NOT NULL,
                  fecha INTEGER NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS cabeceras (
+                 hash TEXT PRIMARY KEY,
+                 json TEXT NOT NULL,
+                 fecha INTEGER NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS pistas (
                  ruta TEXT PRIMARY KEY,
                  tamano INTEGER NOT NULL,
@@ -262,6 +267,36 @@ impl Bd {
             "INSERT INTO comprobaciones (id, json, fecha) VALUES (?1, ?2, ?3)
              ON CONFLICT(id) DO UPDATE SET json = ?2, fecha = ?3",
             params![id, serde_json::to_string(c)?, ahora()],
+        )?;
+        Ok(())
+    }
+
+    /// Lo que se sacó de la cabecera del vídeo de un torrent (por infohash) y cuándo: las
+    /// pistas o, si no se pudo, por qué.
+    pub fn cabecera(
+        &self,
+        hash: &str,
+    ) -> Result<Option<(Result<aw_comun::subs::Comprobacion, String>, i64)>> {
+        let fila: Option<(String, i64)> = self
+            .con()
+            .query_row(
+                "SELECT json, fecha FROM cabeceras WHERE hash = ?1",
+                [hash],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(fila.and_then(|(j, fecha)| Some((serde_json::from_str(&j).ok()?, fecha))))
+    }
+
+    pub fn guardar_cabecera(
+        &self,
+        hash: &str,
+        r: &Result<aw_comun::subs::Comprobacion, String>,
+    ) -> Result<()> {
+        self.con().execute(
+            "INSERT INTO cabeceras (hash, json, fecha) VALUES (?1, ?2, ?3)
+             ON CONFLICT(hash) DO UPDATE SET json = ?2, fecha = ?3",
+            params![hash, serde_json::to_string(r)?, ahora()],
         )?;
         Ok(())
     }

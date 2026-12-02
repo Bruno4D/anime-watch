@@ -7,6 +7,7 @@ mod auto;
 mod bd;
 mod borrado;
 mod buscador;
+mod cabecera;
 mod config;
 mod disco;
 mod emparejar;
@@ -39,6 +40,8 @@ pub struct Estado {
     pub ffprobe: std::sync::atomic::AtomicU8,
     /// Pide una revisión de las descargas automáticas ya.
     pub aviso_auto: tokio::sync::Notify,
+    /// Turno para comprobar cabeceras de vídeo (de una en una).
+    pub cabeceras: tokio::sync::Mutex<()>,
 }
 
 impl Estado {
@@ -129,6 +132,7 @@ impl Servicio {
             aviso_pistas: tokio::sync::Notify::new(),
             ffprobe: std::sync::atomic::AtomicU8::new(pistas::FFPROBE_DESCONOCIDO),
             aviso_auto: tokio::sync::Notify::new(),
+            cabeceras: tokio::sync::Mutex::new(()),
         });
         Ok(Servicio {
             estado,

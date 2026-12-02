@@ -20,6 +20,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::Estado;
 use crate::bd::Regla;
+use crate::cabecera;
 
 pub fn rutas(estado: Arc<Estado>) -> Router {
     let api = Router::new()
@@ -144,6 +145,11 @@ struct OpcionesComprobar {
     /// Volver a leer la página aunque ya se hubiera comprobado.
     #[serde(default)]
     forzar: bool,
+    /// Si la página no confirma castellano, leer la cabecera del vídeo (bajando su
+    /// principio con qBittorrent). Necesita el infohash.
+    #[serde(default)]
+    cabecera: bool,
+    hash: Option<String>,
 }
 
 async fn nyaa_comprobar(
@@ -151,9 +157,19 @@ async fn nyaa_comprobar(
     Path(id): Path<u64>,
     Query(o): Query<OpcionesComprobar>,
 ) -> Result<Json<Option<aw_comun::subs::Comprobacion>>, ErrorApi> {
-    Ok(Json(
-        estado.buscador.comprobar(&estado.bd, id, o.forzar).await?,
-    ))
+    let pagina = estado.buscador.comprobar(&estado.bd, id, o.forzar).await?;
+    let confirmada = pagina
+        .as_ref()
+        .is_some_and(|c| c.subs == aw_comun::subs::Subs::Castellano && c.confirmado);
+    if !o.cabecera || confirmada {
+        return Ok(Json(pagina));
+    }
+    let Some(hash) = o.hash.as_deref().filter(|h| cabecera::hash_valido(h)) else {
+        return Err(anyhow::anyhow!("falta el infohash del torrent").into());
+    };
+    Ok(Json(Some(
+        cabecera::comprobar(&estado, id, hash, o.forzar).await?,
+    )))
 }
 
 async fn descargas(
@@ -167,6 +183,8 @@ async fn descargas(
         .torrents()
         .await?
         .iter()
+        // Las pruebas de cabecera no son descargas.
+        .filter(|t| t.category != cabecera::CATEGORIA)
         .map(|t| t.a_descarga())
         .collect();
     ts.sort_by_key(|d| std::cmp::Reverse(d.añadido));

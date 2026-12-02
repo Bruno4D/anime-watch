@@ -271,8 +271,10 @@ Búsqueda en nyaa.si y descarga con el qBittorrent del servidor.
     «Spanish (CR_Spanish)» y «Spanish (CR_Spanish(Latin_America))»), `CAST?` solo por el título;
   - `MULTI?` probable (multi-sub sin confirmar), `?` no se sabe, `LAT` solo latino, `✗` sin español.
   Los 8 primeros resultados y el que selecciones se comprueban solos, y al pulsar `Intro` se
-  comprueba antes de confirmar; `c` vuelve a comprobar. El resultado solo cambia la etiqueta:
-  los torrents no se mueven de sitio mientras se comprueban.
+  comprueba antes de confirmar. El resultado solo cambia la etiqueta: los torrents no se mueven
+  de sitio mientras se comprueban.
+- `c` vuelve a leer la página y, si no confirma castellano, mira la **cabecera del vídeo** (ver
+  más abajo); puede tardar unos minutos.
 - `o` elige el orden: **fecha** (lo más nuevo primero, por defecto), **recomendado** (el episodio
   buscado, después castellano, después tus grupos y resolución preferidos de `[descargas]` en la
   config y por último semillas), **semillas** o **tamaño** (más pequeño primero).
@@ -294,6 +296,22 @@ resolucion = "1080p"
 El servidor necesita acceso a la web de qBittorrent: ver `[qbittorrent]` en
 `despliegue/config.ejemplo.toml`.
 
+### Comprobación de subtítulos antes de descargar (cabecera del vídeo)
+
+Hay grupos que no dicen en la página de nyaa qué subtítulos llevan. Para salir de dudas, el
+servidor añade el torrent a qBittorrent **en pausa**, en la categoría `aw-comprobar` y en la
+carpeta oculta `.aw-comprobar/` (el escáner no entra), deja solo el primer `.mkv`, lo baja en
+orden y, en cuanto tiene el principio (normalmente 1 MiB; hasta 64 MiB si el archivo lleva
+fuentes delante), lee sus pistas con `ffprobe`. Después **quita el torrent y lo bajado**. Los
+`.ass`/`.srt` sueltos del torrent junto al vídeo también cuentan.
+
+- Lo usan las descargas automáticas cuando la página no confirma castellano (hasta 2 torrents
+  por anime en cada revisión) y `c` en Torrents.
+- El resultado se guarda por infohash; si no se pudo (p. ej. sin semillas: se rinde a los
+  4 minutos), se reintenta pasadas 6 horas o con `c`.
+- Una comprobación cada vez. El torrent de prueba no sale en la lista de descargas.
+- Necesita la interfaz web de qBittorrent y ffmpeg en el servidor.
+
 ### Comprobación de subtítulos tras descargar
 
 Cuando llega un episodio, el servidor lee sus pistas de subtítulos reales con `ffprobe` (y los
@@ -311,8 +329,9 @@ Biblioteca lo indica).
 Para no tener que buscar cada episodio nuevo: busca el anime desde la Lista (`b`), elige un
 torrent del grupo que quieras (mejor uno con `✔ CAST`) y pulsa `s`. Desde entonces el servidor
 revisa nyaa cada 15 minutos y descarga cada episodio nuevo de **ese grupo y esa resolución**, pero
-**solo si la página del torrent confirma subtítulos en castellano**; si sale sin castellano (o solo
-latino), no lo descarga y lo indica. Funciona aunque tu PC esté apagado.
+**solo si se confirman subtítulos en castellano** en la página del torrent o, si la página no
+dice nada, en la cabecera del vídeo (ver arriba); si sale sin castellano (o solo latino), no lo
+descarga y lo indica. Funciona aunque tu PC esté apagado.
 
 - Empieza en el episodio del torrent elegido, y nunca antes del siguiente que te toca ver, así que
   no vuelve a bajar lo que ya viste y borraste. Lo que ya está en el servidor o en qBittorrent no

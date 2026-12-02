@@ -122,7 +122,7 @@ pub(super) fn de_la_seccion(app: &App) -> (&'static str, Vec<Tecla>) {
                 t("i", "ficha del anime del torrent", Some("i ficha")),
                 t(
                     "c",
-                    "volver a comprobar los subtítulos",
+                    "volver a comprobar los subtítulos (y, si hace falta, la cabecera del vídeo)",
                     Some("c comprobar"),
                 ),
             ];

@@ -76,6 +76,8 @@ pub enum Mensaje {
     Nyaa(u64, Result<Vec<nyaa::Resultado>, String>),
     /// Comprobación de subtítulos de un torrent de nyaa (por id).
     Comprobado(u64, Result<Option<aw_comun::subs::Comprobacion>, String>),
+    /// Lo mismo, pero mirando también la cabecera del vídeo (por id).
+    Cabecera(u64, Result<Option<aw_comun::subs::Comprobacion>, String>),
     Descargas(Result<Vec<Descarga>, String>),
     Descargado(Result<(), String>),
     /// Respuesta al activar o desactivar una descarga automática (texto del aviso).
@@ -505,6 +507,7 @@ impl App {
             Mensaje::Catalogo(r) => self.catalogo_recibido(r),
             Mensaje::Nyaa(n, r) => self.nyaa_recibido(n, r),
             Mensaje::Comprobado(id, r) => self.comprobado_recibido(id, r),
+            Mensaje::Cabecera(id, r) => self.cabecera_recibida(id, r),
             Mensaje::Descargas(r) => self.descargas_recibidas(r),
             Mensaje::Descargado(r) => self.descargado_recibido(r),
             Mensaje::Seguido(r) => self.seguido_recibido(r),

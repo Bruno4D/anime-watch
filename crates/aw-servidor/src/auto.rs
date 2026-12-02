@@ -1,6 +1,6 @@
 //! Descargas automáticas: cada cierto tiempo busca en nyaa los episodios nuevos de los anime
 //! seguidos y descarga los del grupo elegido que tengan castellano confirmado en la página del
-//! torrent.
+//! torrent o, si la página no lo dice, en la cabecera del vídeo (ver `cabecera`).
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -14,12 +14,16 @@ use aw_comun::subs::Subs;
 use tracing::{info, warn};
 
 use crate::Estado;
+use crate::cabecera;
 use crate::qbit::{Torrent, nombre_carpeta};
 
 /// Cada cuánto se revisan los anime seguidos.
 const INTERVALO: Duration = Duration::from_secs(15 * 60);
 /// Máximo de episodios por anime en cada revisión (por si se sigue desde muy atrás).
 const MAXIMO_POR_REVISION: usize = 6;
+/// Máximo de cabeceras de vídeo que se comprueban por anime en cada revisión (cada una
+/// puede tardar minutos).
+const MAXIMO_CABECERAS: usize = 2;
 
 pub async fn trabajar(estado: Arc<Estado>) {
     // Sin la interfaz web de qBittorrent no se sabe qué está ya en camino.
@@ -45,7 +49,10 @@ async fn pasada(estado: &Estado) -> Result<()> {
         return Ok(());
     }
     let torrents = match estado.qbit.torrents().await {
-        Ok(t) => t,
+        Ok(mut t) => {
+            t.retain(|t| t.category != crate::cabecera::CATEGORIA);
+            t
+        }
         Err(e) => {
             // Sin qBittorrent no se puede descargar ni saber qué está en curso.
             let texto = format!("qBittorrent no responde: {e}");
@@ -149,24 +156,47 @@ async fn revisar(
         .await?;
     let mut descargados = Vec::new();
     let mut sin_castellano = Vec::new();
+    let mut cabeceras = 0;
     for (ep, opciones) in candidatos(s, &resultados, &ya) {
         if descargados.len() >= MAXIMO_POR_REVISION {
             break;
         }
         let mut elegido = None;
         let mut mejor_rechazo = None;
+        let mut por_cabecera = Vec::new();
         for r in opciones {
             let c = estado
                 .buscador
                 .comprobar(&estado.bd, r.id, false)
                 .await?
                 .unwrap_or_else(|| r.comprobacion.clone());
-            // Solo con castellano confirmado en la página del torrent.
+            // Solo con castellano confirmado en la página del torrent…
             if c.subs == Subs::Castellano && c.confirmado {
                 elegido = Some(r);
                 break;
             }
             mejor_rechazo.get_or_insert(c.subs);
+            // …o en la cabecera del vídeo, si la página no deja claro que no lo hay.
+            let descartado = c.confirmado && matches!(c.subs, Subs::Latino | Subs::No);
+            if !descartado && cabecera::hash_valido(&r.info_hash) {
+                por_cabecera.push(r);
+            }
+        }
+        if elegido.is_none() {
+            for r in por_cabecera {
+                if cabeceras >= MAXIMO_CABECERAS {
+                    break;
+                }
+                cabeceras += 1;
+                match cabecera::comprobar(estado, r.id, &r.info_hash, false).await {
+                    Ok(c) if c.subs == Subs::Castellano => {
+                        elegido = Some(r);
+                        break;
+                    }
+                    Ok(c) => mejor_rechazo = Some(c.subs),
+                    Err(e) => warn!("cabecera de «{}»: {e:#}", r.titulo),
+                }
+            }
         }
         let Some(r) = elegido else {
             sin_castellano.push((ep, mejor_rechazo.unwrap_or(Subs::Desconocido)));

@@ -42,6 +42,18 @@ pub struct Torrent {
     /// Ruta absoluta del archivo (torrent de un archivo) o de la carpeta raíz.
     #[serde(default)]
     pub content_path: String,
+    #[serde(default)]
+    pub category: String,
+}
+
+/// Un archivo dentro de un torrent (`torrents/files`), en el orden del torrent.
+#[derive(Debug, Deserialize)]
+pub struct ArchivoTorrent {
+    /// Ruta relativa a la carpeta de guardado (con la carpeta raíz del torrent, si la hay).
+    pub name: String,
+    pub size: u64,
+    /// Primera y última pieza del archivo.
+    pub piece_range: [u32; 2],
 }
 
 impl Torrent {
@@ -177,6 +189,133 @@ impl Qbit {
         self.peticion(|h| {
             h.post(&url)
                 .form(&[("hashes", lista.as_str()), ("deleteFiles", "false")])
+        })
+        .await?;
+        Ok(())
+    }
+
+    fn exigir_interfaz_web(&self) -> Result<()> {
+        if !self.interfaz_web {
+            bail!(SIN_INTERFAZ_WEB);
+        }
+        Ok(())
+    }
+
+    /// El torrent con ese hash, si está en qBittorrent.
+    pub async fn torrent(&self, hash: &str) -> Result<Option<Torrent>> {
+        self.exigir_interfaz_web()?;
+        let url = format!("{}/api/v2/torrents/info", self.url);
+        let resp = self
+            .peticion(|h| h.get(&url).query(&[("hashes", hash)]))
+            .await?;
+        let ts: Vec<Torrent> = resp.json().await?;
+        Ok(ts.into_iter().next())
+    }
+
+    /// Añade un torrent **en pausa** y con descarga secuencial (para bajar solo el principio
+    /// de un archivo), en `carpeta` y con la categoría `categoria`.
+    pub async fn añadir_en_pausa(
+        &self,
+        url_torrent: &str,
+        carpeta: &Path,
+        categoria: &str,
+    ) -> Result<()> {
+        self.exigir_interfaz_web()?;
+        let url = format!("{}/api/v2/torrents/add", self.url);
+        let carpeta = carpeta.to_string_lossy().to_string();
+        let resp = self
+            .peticion(|h| {
+                h.post(&url).form(&[
+                    ("urls", url_torrent),
+                    ("savepath", carpeta.as_str()),
+                    ("category", categoria),
+                    // `paused` hasta qBittorrent 4.6, `stopped` desde la 5.
+                    ("paused", "true"),
+                    ("stopped", "true"),
+                    ("sequentialDownload", "true"),
+                    ("autoTMM", "false"),
+                ])
+            })
+            .await?;
+        if resp.text().await.unwrap_or_default().trim() == "Fails." {
+            bail!("qBittorrent no pudo añadir el torrent");
+        }
+        Ok(())
+    }
+
+    /// Archivos de un torrent. None si qBittorrent aún no lo tiene (o no tiene sus datos).
+    pub async fn archivos(&self, hash: &str) -> Result<Option<Vec<ArchivoTorrent>>> {
+        self.exigir_interfaz_web()?;
+        let url = format!("{}/api/v2/torrents/files", self.url);
+        match self
+            .peticion(|h| h.get(&url).query(&[("hash", hash)]))
+            .await
+        {
+            Ok(resp) => {
+                let v: Vec<ArchivoTorrent> = resp.json().await?;
+                Ok((!v.is_empty()).then_some(v))
+            }
+            Err(e) if e.to_string().contains("404") => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Cambia la prioridad de esos archivos (por posición; 0 = no descargar).
+    pub async fn prioridad(&self, hash: &str, archivos: &[usize], prioridad: u8) -> Result<()> {
+        self.exigir_interfaz_web()?;
+        if archivos.is_empty() {
+            return Ok(());
+        }
+        let url = format!("{}/api/v2/torrents/filePrio", self.url);
+        let ids: Vec<String> = archivos.iter().map(usize::to_string).collect();
+        let ids = ids.join("|");
+        let prioridad = prioridad.to_string();
+        self.peticion(|h| {
+            h.post(&url).form(&[
+                ("hash", hash),
+                ("id", ids.as_str()),
+                ("priority", prioridad.as_str()),
+            ])
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// Reanuda un torrent en pausa.
+    pub async fn reanudar(&self, hash: &str) -> Result<()> {
+        self.exigir_interfaz_web()?;
+        // `start` desde qBittorrent 5; antes, `resume`.
+        let start = format!("{}/api/v2/torrents/start", self.url);
+        if self
+            .peticion(|h| h.post(&start).form(&[("hashes", hash)]))
+            .await
+            .is_ok()
+        {
+            return Ok(());
+        }
+        let resume = format!("{}/api/v2/torrents/resume", self.url);
+        self.peticion(|h| h.post(&resume).form(&[("hashes", hash)]))
+            .await?;
+        Ok(())
+    }
+
+    /// Estado de cada pieza: 0 sin bajar, 1 bajándose, 2 bajada.
+    pub async fn piezas(&self, hash: &str) -> Result<Vec<u8>> {
+        self.exigir_interfaz_web()?;
+        let url = format!("{}/api/v2/torrents/pieceStates", self.url);
+        let resp = self
+            .peticion(|h| h.get(&url).query(&[("hash", hash)]))
+            .await?;
+        Ok(resp.json().await?)
+    }
+
+    /// Quita un torrent de qBittorrent **y borra lo que haya bajado**.
+    pub async fn borrar_con_archivos(&self, hash: &str) -> Result<()> {
+        self.exigir_interfaz_web()?;
+        let url = format!("{}/api/v2/torrents/delete", self.url);
+        self.peticion(|h| {
+            h.post(&url)
+                .form(&[("hashes", hash), ("deleteFiles", "true")])
         })
         .await?;
         Ok(())
