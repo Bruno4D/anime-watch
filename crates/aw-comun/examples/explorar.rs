@@ -1,0 +1,61 @@
+//! Prueba manual: `cargo run -p aw-comun --example explorar`
+use aw_comun::anilist::{Cliente, Filtros, OrdenBusqueda, Temporada};
+
+#[tokio::main]
+async fn main() {
+    let c = Cliente::new(None);
+    let (t, a) = Temporada::actual();
+    let pruebas = [
+        ("tendencia", Filtros::default()),
+        (
+            "esta temporada, TV, por nota",
+            Filtros {
+                temporada: Some(t),
+                año: Some(a),
+                formato: Some("TV".into()),
+                orden: OrdenBusqueda::Nota,
+                ..Default::default()
+            },
+        ),
+        (
+            "acción + isekai, finalizado",
+            Filtros {
+                generos: vec!["Action".into()],
+                etiquetas: vec!["Isekai".into()],
+                emision: Some("FINISHED".into()),
+                orden: OrdenBusqueda::Popularidad,
+                ..Default::default()
+            },
+        ),
+        (
+            "texto «frieren»",
+            Filtros {
+                texto: "frieren".into(),
+                ..Default::default()
+            },
+        ),
+    ];
+    for (nombre, f) in pruebas {
+        match c.explorar(&f, 1, 5).await {
+            Ok(p) => {
+                println!("== {nombre} (hay más: {})", p.hay_mas);
+                for r in p.resultados {
+                    println!(
+                        "  {:>7} {:?} {:?} {:?}% {}",
+                        r.id, r.format, r.season_year, r.nota_media, r.titulo.preferido
+                    );
+                }
+            }
+            Err(e) => println!("== {nombre}: error: {e}"),
+        }
+    }
+    match c.catalogo().await {
+        Ok(cat) => println!(
+            "catálogo: {} géneros, {} etiquetas ({} adultas)",
+            cat.generos.len(),
+            cat.etiquetas.len(),
+            cat.etiquetas.iter().filter(|e| e.adulta).count()
+        ),
+        Err(e) => println!("catálogo: error: {e}"),
+    }
+}

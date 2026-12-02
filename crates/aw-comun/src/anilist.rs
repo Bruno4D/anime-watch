@@ -268,6 +268,124 @@ impl ResultadoBusqueda {
     }
 }
 
+/// Orden de los resultados al explorar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OrdenBusqueda {
+    /// Con texto, lo más parecido; sin texto, lo que está en tendencia.
+    #[default]
+    Relevancia,
+    Tendencia,
+    Popularidad,
+    Nota,
+    Recientes,
+}
+
+impl OrdenBusqueda {
+    pub const TODOS: [OrdenBusqueda; 5] = [
+        OrdenBusqueda::Relevancia,
+        OrdenBusqueda::Tendencia,
+        OrdenBusqueda::Popularidad,
+        OrdenBusqueda::Nota,
+        OrdenBusqueda::Recientes,
+    ];
+
+    fn sort(self, con_texto: bool) -> &'static str {
+        match self {
+            OrdenBusqueda::Relevancia if con_texto => "SEARCH_MATCH",
+            OrdenBusqueda::Relevancia | OrdenBusqueda::Tendencia => "TRENDING_DESC",
+            OrdenBusqueda::Popularidad => "POPULARITY_DESC",
+            OrdenBusqueda::Nota => "SCORE_DESC",
+            OrdenBusqueda::Recientes => "START_DATE_DESC",
+        }
+    }
+}
+
+/// Temporada de emisión (`MediaSeason`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Temporada {
+    Winter,
+    Spring,
+    Summer,
+    Fall,
+}
+
+impl Temporada {
+    pub const TODAS: [Temporada; 4] = [
+        Temporada::Winter,
+        Temporada::Spring,
+        Temporada::Summer,
+        Temporada::Fall,
+    ];
+
+    /// Temporada de un mes (1-12): invierno = enero-marzo, como en AniList.
+    pub fn de_mes(mes: u32) -> Temporada {
+        Temporada::TODAS[((mes.clamp(1, 12) - 1) / 3) as usize]
+    }
+
+    /// Temporada y año en curso.
+    pub fn actual() -> (Temporada, i32) {
+        let (año, mes) = año_y_mes(crate::ahora());
+        (Temporada::de_mes(mes), año)
+    }
+}
+
+/// Año y mes (UTC) de una marca de tiempo Unix.
+pub fn año_y_mes(ts: i64) -> (i32, u32) {
+    // Algoritmo «civil_from_days» de Howard Hinnant.
+    let z = ts.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let mes = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let año = (yoe + era * 400 + i64::from(mes <= 2)) as i32;
+    (año, mes)
+}
+
+/// Filtros para explorar anime en AniList. Lo que está a `None`/vacío no filtra.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Filtros {
+    pub texto: String,
+    pub orden: OrdenBusqueda,
+    pub temporada: Option<Temporada>,
+    pub año: Option<i32>,
+    /// TV, TV_SHORT, MOVIE, SPECIAL, OVA, ONA, MUSIC
+    pub formato: Option<String>,
+    /// RELEASING, FINISHED, NOT_YET_RELEASED, CANCELLED, HIATUS
+    pub emision: Option<String>,
+    /// Deben tener todos estos géneros.
+    pub generos: Vec<String>,
+    /// Deben tener todas estas etiquetas.
+    pub etiquetas: Vec<String>,
+    /// Quitar lo que ya está en la lista del usuario (necesita sesión).
+    pub ocultar_en_lista: bool,
+}
+
+/// Una página de resultados al explorar.
+#[derive(Debug, Clone)]
+pub struct PaginaBusqueda {
+    pub resultados: Vec<ResultadoBusqueda>,
+    pub hay_mas: bool,
+}
+
+/// Etiqueta de AniList (para elegir filtros).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EtiquetaCatalogo {
+    pub name: String,
+    pub category: Option<String>,
+    #[serde(rename = "isAdult", default)]
+    pub adulta: bool,
+}
+
+/// Géneros y etiquetas que existen en AniList.
+#[derive(Debug, Clone, Default)]
+pub struct Catalogo {
+    pub generos: Vec<String>,
+    pub etiquetas: Vec<EtiquetaCatalogo>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Usuario {
     pub id: u64,
@@ -288,6 +406,7 @@ pub struct Cambios {
 pub struct Cliente {
     http: reqwest::Client,
     token: Option<String>,
+    api: String,
 }
 
 const CAMPOS_ENTRADA: &str = r#"
@@ -306,13 +425,23 @@ impl Cliente {
             .timeout(Duration::from_secs(20))
             .build()
             .expect("no se pudo crear el cliente HTTP");
-        Self { http, token }
+        Self {
+            http,
+            token,
+            api: API_URL.into(),
+        }
+    }
+
+    /// Usa otra URL para la API (en los tests, una que no responde).
+    pub fn con_api(mut self, url: &str) -> Self {
+        self.api = url.into();
+        self
     }
 
     async fn consulta<T: DeserializeOwned>(&self, query: &str, variables: Value) -> Resultado<T> {
         let mut req = self
             .http
-            .post(API_URL)
+            .post(&self.api)
             .json(&json!({ "query": query, "variables": variables }));
         if let Some(t) = &self.token {
             req = req.bearer_auth(t);
@@ -434,6 +563,103 @@ impl Cliente {
         Ok(r.pagina.media)
     }
 
+    /// Explora anime con filtros (página `pagina`, desde 1).
+    pub async fn explorar(
+        &self,
+        f: &Filtros,
+        pagina: u32,
+        cuantos: u32,
+    ) -> Resultado<PaginaBusqueda> {
+        #[derive(Deserialize)]
+        struct R {
+            #[serde(rename = "Page")]
+            pagina: Pagina,
+        }
+        #[derive(Deserialize)]
+        struct Pagina {
+            #[serde(rename = "pageInfo")]
+            info: Info,
+            media: Vec<ResultadoBusqueda>,
+        }
+        #[derive(Deserialize)]
+        struct Info {
+            #[serde(rename = "hasNextPage")]
+            hay_mas: Option<bool>,
+        }
+        // Solo se declaran los filtros usados: así no hay que fiarse de cómo trata AniList
+        // los `null`.
+        let texto = f.texto.trim();
+        let mut decl = vec!["$p: Int", "$n: Int", "$o: [MediaSort]"];
+        let mut args = vec!["type: ANIME", "sort: $o"];
+        let mut vars = serde_json::Map::new();
+        vars.insert("p".into(), json!(pagina));
+        vars.insert("n".into(), json!(cuantos));
+        vars.insert("o".into(), json!([f.orden.sort(!texto.is_empty())]));
+        let mut añadir = |d: &'static str, a: &'static str, k: &str, v: Value| {
+            decl.push(d);
+            args.push(a);
+            vars.insert(k.into(), v);
+        };
+        if !texto.is_empty() {
+            añadir("$q: String", "search: $q", "q", json!(texto));
+        }
+        if let Some(t) = f.temporada {
+            añadir("$t: MediaSeason", "season: $t", "t", json!(t));
+        }
+        if let Some(a) = f.año {
+            añadir("$a: Int", "seasonYear: $a", "a", json!(a));
+        }
+        if let Some(x) = &f.formato {
+            añadir("$f: MediaFormat", "format: $f", "f", json!(x));
+        }
+        if let Some(x) = &f.emision {
+            añadir("$e: MediaStatus", "status: $e", "e", json!(x));
+        }
+        if !f.generos.is_empty() {
+            añadir("$g: [String]", "genre_in: $g", "g", json!(f.generos));
+        }
+        if !f.etiquetas.is_empty() {
+            añadir("$et: [String]", "tag_in: $et", "et", json!(f.etiquetas));
+        }
+        if f.ocultar_en_lista {
+            añadir("$l: Boolean", "onList: $l", "l", json!(false));
+        }
+        let query = format!(
+            "query({}) {{ Page(page: $p, perPage: $n) {{ pageInfo {{ hasNextPage }} media({}) {{
+                id synonyms format episodes seasonYear status averageScore
+                title {{ userPreferred romaji english native }}
+            }} }} }}",
+            decl.join(", "),
+            args.join(", ")
+        );
+        let r: R = self.consulta(&query, Value::Object(vars)).await?;
+        Ok(PaginaBusqueda {
+            resultados: r.pagina.media,
+            hay_mas: r.pagina.info.hay_mas.unwrap_or(false),
+        })
+    }
+
+    /// Todos los géneros y etiquetas de AniList.
+    pub async fn catalogo(&self) -> Resultado<Catalogo> {
+        #[derive(Deserialize)]
+        struct R {
+            #[serde(rename = "GenreCollection")]
+            generos: Vec<String>,
+            #[serde(rename = "MediaTagCollection")]
+            etiquetas: Vec<EtiquetaCatalogo>,
+        }
+        let r: R = self
+            .consulta(
+                "query { GenreCollection MediaTagCollection { name category isAdult } }",
+                json!({}),
+            )
+            .await?;
+        Ok(Catalogo {
+            generos: r.generos,
+            etiquetas: r.etiquetas,
+        })
+    }
+
     /// Datos mínimos de un anime para repartir episodios con numeración continua entre
     /// temporadas: número de episodios y secuela.
     pub async fn info_medio(&self, media_id: u64) -> Resultado<InfoMedio> {
@@ -515,5 +741,22 @@ impl Cliente {
         );
         let r: R = self.consulta(&query, Value::Object(vars)).await?;
         Ok(r.entrada)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn año_y_mes_de_una_fecha() {
+        assert_eq!(año_y_mes(0), (1970, 1));
+        // 2026-12-02 12:00 UTC
+        assert_eq!(año_y_mes(1_796_212_800), (2026, 12));
+        // 2024-02-29
+        assert_eq!(año_y_mes(1_709_164_800), (2024, 2));
+        assert_eq!(Temporada::de_mes(3), Temporada::Winter);
+        assert_eq!(Temporada::de_mes(4), Temporada::Spring);
+        assert_eq!(Temporada::de_mes(12), Temporada::Fall);
     }
 }

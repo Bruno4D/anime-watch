@@ -122,6 +122,7 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
             let comprobando = app.torrents.comprobando(c.resultado.id);
             torrents::dibujar_confirmar_descarga(f, c, comprobando)
         }
+        Modo::Filtros(_) => buscar::dibujar_filtros(f, app),
         Modo::Ayuda => dibujar_ayuda(f),
         Modo::Normal | Modo::Filtro => {}
     }
@@ -915,7 +916,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
                 " Tab sección · / nueva búsqueda · e editar · Intro descargar · i info · o orden · f grupos · c comprobar · a ver en nyaa · ? ayuda"
             }
             (Seccion::Buscar, false) => {
-                " Tab sección · / buscar · Intro ficha · e añadir/estado · b torrents · a AniList · ? ayuda"
+                " Tab sección · / buscar · f filtros · Intro ficha · e añadir · b torrents · ? ayuda"
             }
         };
         Line::from(Span::styled(ayuda, Style::new().dark_gray()))
@@ -1083,7 +1084,8 @@ fn dibujar_ayuda(f: &mut Frame) {
             "al escribir: mover el cursor (Ctrl+W/U borra)",
         ),
         ("o", "elegir orden (también en Torrents)"),
-        ("f", "Torrents: tus grupos preferidos"),
+        ("f", "Torrents: tus grupos preferidos · Buscar: filtros"),
+        ("t", "Buscar: filtrar por temporada"),
         ("a", "abrir en AniList"),
         ("r", "recargar desde AniList"),
         ("q  Esc", "volver / salir"),

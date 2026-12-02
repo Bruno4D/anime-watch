@@ -17,10 +17,13 @@ pub fn sesion() -> Sesion {
     }
 }
 
-/// App con esa configuración, sin nada cargado del disco.
+/// App con esa configuración, sin nada cargado del disco. Las peticiones a AniList van a una
+/// dirección que no responde.
 pub fn app_con(config: Config) -> App {
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-    App::new(sesion(), config, tx, Picker::halfblocks())
+    let mut app = App::new(sesion(), config, tx, Picker::halfblocks());
+    app.cliente = app.cliente.clone().con_api("http://127.0.0.1:9");
+    app
 }
 
 /// Configuración con un servidor al que las peticiones no llegan.

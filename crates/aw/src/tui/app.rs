@@ -32,7 +32,7 @@ mod torrents;
 
 pub use biblioteca::{PasoVinculo, Vinculo, VistaBiblioteca};
 pub use borrado::Confirmacion;
-pub use buscar::VistaBuscar;
+pub use buscar::{EditorFiltros, FilaFiltro, Selector, VistaBuscar};
 pub use torrents::{
     ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, OrdenTorrents, VistaTorrents, etiqueta_subs,
 };
@@ -59,8 +59,10 @@ pub enum Mensaje {
         evento: reproductor::Evento,
     },
     Borrado(Result<ResultadoBorrar, String>),
-    /// Resultados de la sección «Buscar» (con su número de petición).
-    Busqueda(u64, Result<Vec<ResultadoBusqueda>, String>),
+    /// Resultados de la sección «Buscar» (número de petición y página).
+    Busqueda(u64, u32, Result<anilist::PaginaBusqueda, String>),
+    /// Géneros y etiquetas de AniList para los filtros de «Buscar».
+    Catalogo(Result<anilist::Catalogo, String>),
     /// Resultados de nyaa (con su número de petición).
     Nyaa(u64, Result<Vec<nyaa::Resultado>, String>),
     /// Comprobación de subtítulos de un torrent de nyaa (por id).
@@ -164,6 +166,7 @@ pub enum Modo {
     Confirmar(Box<Confirmacion>),
     Descargar(Box<ConfirmarDescarga>),
     Seguir(Box<ConfirmarSeguir>),
+    Filtros(Box<EditorFiltros>),
     Ayuda,
 }
 
@@ -650,7 +653,8 @@ impl App {
                 evento,
             } => self.evento_reproductor(media_id, episodio, evento),
             Mensaje::Borrado(r) => self.borrado_recibido(r),
-            Mensaje::Busqueda(n, r) => self.busqueda_recibida(n, r),
+            Mensaje::Busqueda(n, p, r) => self.busqueda_recibida(n, p, r),
+            Mensaje::Catalogo(r) => self.catalogo_recibido(r),
             Mensaje::Nyaa(n, r) => self.nyaa_recibido(n, r),
             Mensaje::Comprobado(id, r) => self.comprobado_recibido(id, r),
             Mensaje::Descargas(r) => self.descargas_recibidas(r),
@@ -987,6 +991,7 @@ impl App {
             Modo::Confirmar(c) => self.tecla_confirmar(tecla, *c),
             Modo::Descargar(c) => self.tecla_descargar(tecla, *c),
             Modo::Seguir(c) => self.tecla_seguir(tecla, *c),
+            Modo::Filtros(ed) => self.tecla_filtros(tecla, ed),
         }
     }
 
