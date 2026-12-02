@@ -157,11 +157,13 @@ async fn configurar_local(actual: &Config) -> Result<Modo> {
 
     println!("\nPara descargar, aw usa tu qBittorrent a través de su interfaz web.");
     let qprevio = previo.map(|l| l.qbittorrent.clone()).unwrap_or_default();
-    let url_actual = qprevio.url.unwrap_or_else(|| QBIT_POR_DEFECTO.into());
-    let mut qbit_url = normalizar_url(&preguntar_o(
-        &format!("URL de qBittorrent [{url_actual}]: "),
-        &url_actual,
-    )?);
+    // Sin preguntar: la que ya hubiera, la de su configuración o la de por defecto. Otra
+    // (qBittorrent en otro equipo) se pone a mano en [local.qbittorrent] url.
+    let mut qbit_url = qprevio
+        .url
+        .or_else(|| qbit_local::buscar()?.url_interfaz_web())
+        .map(|u| normalizar_url(&u))
+        .unwrap_or_else(|| QBIT_POR_DEFECTO.into());
     let (mut usuario, mut contraseña) = (qprevio.usuario, qprevio.contraseña);
     let mut interfaz_web = true;
     // Solo se toca la configuración de qBittorrent si es el de este PC.
@@ -169,7 +171,7 @@ async fn configurar_local(actual: &Config) -> Result<Modo> {
         .iter()
         .any(|p| qbit_url.starts_with(p));
     let se_puede_autoconfigurar = url_local && qbit_local::buscar().is_some();
-    avance("Comprobando qBittorrent… ");
+    avance(&format!("Comprobando qBittorrent en {qbit_url}… "));
     match qbit_responde(&qbit_url, None).await {
         Ok(QbitAcceso::Libre) => {
             println!("✔ responde sin contraseña");
@@ -187,8 +189,25 @@ async fn configurar_local(actual: &Config) -> Result<Modo> {
                 None => (usuario, contraseña) = pedir_credenciales_qbit(&qbit_url, usuario).await?,
             }
         }
+        // La interfaz web está activada, pero qBittorrent está cerrado.
+        Err(_)
+            if let Some(qbit) = qbit_local::buscar().filter(|q| {
+                url_local && q.url_interfaz_web().as_deref() == Some(qbit_url.as_str())
+            }) =>
+        {
+            println!("✘ no responde: qBittorrent está cerrado");
+            if si_no("¿Lo abro?", true)?
+                && let Some(QbitAcceso::PideContraseña) = abrir_y_esperar(&qbit, &qbit_url).await?
+            {
+                (usuario, contraseña) = pedir_credenciales_qbit(&qbit_url, usuario).await?;
+            }
+        }
         Err(e) => {
-            println!("✘ {e:#}");
+            if url_local {
+                println!("✘ no responde (está cerrado o sin la interfaz web activada)");
+            } else {
+                println!("✘ {e:#}");
+            }
             let auto = se_puede_autoconfigurar
                 && si_no(
                     "¿Activo la interfaz web de qBittorrent? (solo accesible desde este PC, sin \
@@ -296,29 +315,32 @@ async fn autoconfigurar_qbit() -> Result<Option<String>> {
     }
     let url = qbit.activar_interfaz_web()?;
     println!("✔ Interfaz web activada en {}", qbit.conf.display());
+    if let Some(QbitAcceso::PideContraseña) = abrir_y_esperar(&qbit, &url).await? {
+        println!("  Revisa Herramientas → Opciones → Interfaz web de qBittorrent.");
+    }
+    Ok(Some(url))
+}
+
+/// Abre qBittorrent y espera (hasta 20 s) a que responda su interfaz web en `url`.
+async fn abrir_y_esperar(qbit: &qbit_local::Instalacion, url: &str) -> Result<Option<QbitAcceso>> {
     qbit.abrir()?;
     avance("Abriendo qBittorrent… ");
     for _ in 0..40 {
         tokio::time::sleep(Duration::from_millis(500)).await;
-        match qbit_responde(&url, None).await {
+        match qbit_responde(url, None).await {
             Ok(QbitAcceso::Libre) => {
                 println!("✔ responde en {url}");
-                return Ok(Some(url));
+                return Ok(Some(QbitAcceso::Libre));
             }
             Ok(QbitAcceso::PideContraseña) => {
-                println!(
-                    "✘ sigue pidiendo contraseña; revisa Herramientas → Opciones → Interfaz web"
-                );
-                return Ok(Some(url));
+                println!("✘ pide contraseña");
+                return Ok(Some(QbitAcceso::PideContraseña));
             }
             Err(_) => {}
         }
     }
-    println!(
-        "aún no responde (¿está pidiendo algo en su ventana?). Lo he dejado configurado en {url}; \
-         cuando arranque, aw lo usará."
-    );
-    Ok(Some(url))
+    println!("aún no responde (¿está pidiendo algo en su ventana?). Cuando arranque, aw lo usará.");
+    Ok(None)
 }
 
 enum QbitAcceso {
