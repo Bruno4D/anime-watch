@@ -286,7 +286,11 @@ impl App {
     }
 
     pub(super) fn comprobar_torrent(&mut self, id: u64) {
-        if self.torrents.comprobaciones.contains_key(&id) {
+        self.comprobar_torrent_con(id, false);
+    }
+
+    fn comprobar_torrent_con(&mut self, id: u64, forzar: bool) {
+        if !forzar && self.torrents.comprobaciones.contains_key(&id) {
             return;
         }
         let Some(servidor) = self.servidor.clone() else {
@@ -296,7 +300,7 @@ impl App {
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let r = servidor
-                .nyaa_comprobar(id)
+                .nyaa_comprobar(id, forzar)
                 .await
                 .map_err(|e| format!("{e:#}"));
             let _ = tx.send(Mensaje::Comprobado(id, r));
@@ -700,9 +704,8 @@ impl App {
             KeyCode::Enter | KeyCode::Char('d') => self.preparar_descarga(),
             KeyCode::Char('c') => {
                 if let Some(id) = self.torrents.seleccionado().map(|r| r.id) {
-                    // Volver a comprobar (p. ej. si falló).
-                    self.torrents.comprobaciones.remove(&id);
-                    self.comprobar_torrent(id);
+                    // Volver a leer la página (p. ej. si falló o no decía nada).
+                    self.comprobar_torrent_con(id, true);
                 }
             }
             KeyCode::Char('a') => {
@@ -1172,7 +1175,10 @@ mod real {
                 .anime_de_torrent(r)
                 .map(|e| format!("★ {} (vas por {})", e.media.titulo.preferido, e.progreso))
                 .unwrap_or_default();
-            println!("{:<90} {marca}", r.titulo.chars().take(88).collect::<String>());
+            println!(
+                "{:<90} {marca}",
+                r.titulo.chars().take(88).collect::<String>()
+            );
         }
         let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 30)).unwrap();
         t.draw(|f| crate::tui::vista::dibujar(f, &mut app)).unwrap();

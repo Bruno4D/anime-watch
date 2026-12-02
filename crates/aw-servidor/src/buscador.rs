@@ -9,6 +9,9 @@ use aw_comun::nyaa::{self, Comprobacion, Resultado};
 
 use crate::bd::Bd;
 
+/// Segundos durante los que se reutiliza «la página no dice nada».
+const CADUCIDAD_SIN_DATOS: i64 = 3600;
+
 /// Las búsquedas se reutilizan durante este tiempo.
 const CADUCIDAD_BUSQUEDA: Duration = Duration::from_secs(120);
 
@@ -66,12 +69,21 @@ impl Buscador {
     }
 
     /// Lee la página del torrent y comprueba los subtítulos. None si la página no dice nada.
-    /// El resultado se guarda en la base de datos: un torrent publicado no cambia.
-    pub async fn comprobar(&self, bd: &Bd, id: u64) -> Result<Option<Comprobacion>> {
-        if let Some(guardada) = bd.comprobacion(id)? {
+    /// Lo que se encuentra se guarda para siempre (un torrent publicado casi nunca cambia); que
+    /// la página no diga nada, solo un rato, por si el autor completa la descripción después.
+    /// Con `forzar` se vuelve a leer la página siempre.
+    pub async fn comprobar(&self, bd: &Bd, id: u64, forzar: bool) -> Result<Option<Comprobacion>> {
+        if !forzar
+            && let Some((guardada, fecha)) = bd.comprobacion(id)?
+            && (guardada.is_some() || crate::bd::ahora() - fecha < CADUCIDAD_SIN_DATOS)
+        {
             return Ok(guardada);
         }
         let html = self.descargar(&format!("{}/view/{id}", nyaa::BASE)).await?;
+        // Sin esto, una página de error (o comprimida sin descomprimir) pasaría por «no dice nada».
+        if !html.contains("torrent-description") {
+            bail!("nyaa.si no devolvió la página del torrent");
+        }
         let (descripcion, archivos) = nyaa::parsear_vista(&html);
         let c = nyaa::subs_por_pagina(&descripcion, &archivos);
         bd.guardar_comprobacion(id, &c)?;

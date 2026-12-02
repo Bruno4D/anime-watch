@@ -266,6 +266,8 @@ pub fn subs_por_titulo(titulo: &str, categoria: &str) -> Comprobacion {
         // «Multi» sin nombrar otro idioma: suele incluir español. (Con «VOSTFR», «ITA»…
         // el «MULTI» suele ser el audio y los subtítulos de ese otro idioma.)
         Subs::Probable
+    } else if solo_ingles(titulo) {
+        Subs::No
     } else if categoria == "1_4" {
         // RAW: sin subtítulos.
         Subs::No
@@ -278,11 +280,25 @@ pub fn subs_por_titulo(titulo: &str, categoria: &str) -> Comprobacion {
     } else {
         Subs::Desconocido
     };
+    let detalle = if subs == Subs::No && solo_ingles(titulo) {
+        vec!["grupo que solo publica subtítulos en inglés".to_string()]
+    } else {
+        Vec::new()
+    };
     Comprobacion {
         subs,
         confirmado: false,
-        detalle: Vec::new(),
+        detalle,
     }
+}
+
+/// Grupos conocidos que solo sacan subtítulos en inglés (y no lo dicen en la página).
+const GRUPOS_SOLO_INGLES: [&str; 4] = ["SubsPlease", "ASW", "Judas", "EMBER"];
+
+fn solo_ingles(titulo: &str) -> bool {
+    GRUPOS_SOLO_INGLES
+        .iter()
+        .any(|g| titulo.starts_with(&format!("[{g}]")))
 }
 
 re!(
@@ -303,7 +319,7 @@ re!(
 );
 re!(
     P_LATINO,
-    r"(?i)Latin[-_ ]?America|\blatino\b|\bes[-_]419\b|\blatam\b"
+    r"(?i)Latin[-_ ]?America|\blatin am\b|\blat[-_ ]?am\b|\blatino\b|\bes[-_]419\b|\b(?:spa|es)[-_]la\b"
 );
 re!(
     P_ESPANOL,
@@ -332,32 +348,43 @@ pub fn parsear_vista(html: &str) -> (String, Vec<String>) {
 /// Comprobación a partir de la página del torrent. None si la página no dice nada sobre
 /// los subtítulos (entonces vale la estimación por el título).
 pub fn subs_por_pagina(descripcion: &str, archivos: &[String]) -> Option<Comprobacion> {
-    let lineas: Vec<&str> = descripcion
+    let lineas = descripcion
         .lines()
-        .chain(archivos.iter().map(String::as_str))
-        .collect();
-    let con = |re: &Regex| -> Vec<String> {
-        lineas
-            .iter()
-            .filter(|l| re.is_match(l))
-            .map(|l| limpiar_linea(l))
-            .collect()
-    };
-    let castellano = con(&P_CASTELLANO);
-    let latino = con(&P_LATINO);
-    let espanol: Vec<String> = con(&P_ESPANOL);
-
-    let generico = espanol.iter().any(|l| !P_LATINO.is_match(l));
-    let (subs, mut detalle) = if !castellano.is_empty() {
+        .chain(archivos.iter().map(String::as_str));
+    // Cada idioma por separado aunque vengan varios en la misma línea
+    // («[ENG, SPA-LA, SPA, ARA]», «| Spanish (Spain) | Spanish | ASS |»).
+    let (mut hay_cast, mut hay_lat, mut hay_gen) = (false, false, false);
+    let (mut castellano, mut espanol) = (Vec::new(), Vec::new());
+    for l in lineas {
+        let (mut cast, mut esp) = (false, false);
+        for trozo in l.split([',', '|', '[', ']', ';']) {
+            if P_CASTELLANO.is_match(trozo) {
+                cast = true;
+            } else if P_LATINO.is_match(trozo) {
+                hay_lat = true;
+                esp = true;
+            } else if P_ESPANOL.is_match(trozo) {
+                hay_gen = true;
+                esp = true;
+            }
+        }
+        if cast {
+            hay_cast = true;
+            castellano.push(limpiar_linea(l));
+        } else if esp {
+            espanol.push(limpiar_linea(l));
+        }
+    }
+    let (subs, mut detalle) = if hay_cast {
         (Subs::Castellano, castellano)
-    } else if generico && !latino.is_empty() {
+    } else if hay_gen && hay_lat {
         // «Spanish (Latin_America_CR)» + «Spanish (CR)»: si hay una latina aparte, la
         // genérica es la de España (convención de Crunchyroll/Erai-raws).
         (Subs::Castellano, espanol)
-    } else if generico {
+    } else if hay_gen {
         (Subs::Espanol, espanol)
-    } else if !latino.is_empty() {
-        (Subs::Latino, latino)
+    } else if hay_lat {
+        (Subs::Latino, espanol)
     } else if P_SECCION_SUBS.is_match(descripcion) {
         // Hay una lista de subtítulos y el español no está.
         (Subs::No, Vec::new())
@@ -385,6 +412,33 @@ mod tests {
 
     const RSS: &str = include_str!("../tests/datos/nyaa_rss.xml");
     const VISTA_ERAI: &str = include_str!("../tests/datos/nyaa_vista_erai.html");
+
+    #[test]
+    fn grupos_que_solo_sacan_ingles() {
+        let c = subs_por_titulo(
+            "[ASW] Choujun! Choujou-senpai - 09v2 [1080p HEVC x265 10Bit][AAC]",
+            "1_2",
+        );
+        assert_eq!((c.subs, c.confirmado), (Subs::No, false));
+        assert!(!c.detalle.is_empty());
+        let c = subs_por_titulo("[ASWX] Otra cosa - 01", "1_2");
+        assert_eq!(c.subs, Subs::Desconocido);
+    }
+
+    #[test]
+    fn varios_idiomas_en_una_linea() {
+        let tabla = "|Subtitles|[ENG, SPA-LA, SPA, ARA, FRE, GER, ITA, POR-BR, RUS](https://x)|";
+        assert_eq!(subs_por_pagina(tabla, &[]).unwrap().subs, Subs::Castellano);
+        let texto = "Subs : French, English, German, Italian, Spanish, Latin Am Spanish, Brazil";
+        assert_eq!(subs_por_pagina(texto, &[]).unwrap().subs, Subs::Castellano);
+        let solo_lat = "Subtitles: [ENG, SPA-LA, POR-BR]";
+        assert_eq!(subs_por_pagina(solo_lat, &[]).unwrap().subs, Subs::Latino);
+        let tabla_md = "| Spanish (Spain) | Spanish | ASS | Yes | No |";
+        assert_eq!(
+            subs_por_pagina(tabla_md, &[]).unwrap().subs,
+            Subs::Castellano
+        );
+    }
 
     #[test]
     fn generico_junto_a_latino_es_castellano() {
@@ -470,7 +524,7 @@ mod tests {
         );
         assert_eq!(
             t("[SubsPlease] Frieren - 05 (1080p) [ABCD1234].mkv", "1_2"),
-            Subs::Desconocido
+            Subs::No
         );
         assert_eq!(t("[Raw] Frieren - 05 (BS11 1080p)", "1_4"), Subs::No);
         assert_eq!(

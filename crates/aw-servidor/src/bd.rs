@@ -235,14 +235,20 @@ impl Bd {
 
     /// Comprobación de subtítulos guardada de un torrent de nyaa: None si no se ha hecho,
     /// Some(None) si se hizo y la página no decía nada.
-    pub fn comprobacion(&self, id: u64) -> Result<Option<Option<aw_comun::nyaa::Comprobacion>>> {
-        let json: Option<String> = self
+    /// Comprobación guardada de un torrent y cuándo se hizo.
+    pub fn comprobacion(
+        &self,
+        id: u64,
+    ) -> Result<Option<(Option<aw_comun::nyaa::Comprobacion>, i64)>> {
+        let fila: Option<(String, i64)> = self
             .con()
-            .query_row("SELECT json FROM comprobaciones WHERE id = ?1", [id], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT json, fecha FROM comprobaciones WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .optional()?;
-        Ok(json.and_then(|j| serde_json::from_str(&j).ok()))
+        Ok(fila.and_then(|(j, fecha)| Some((serde_json::from_str(&j).ok()?, fecha))))
     }
 
     pub fn guardar_comprobacion(
@@ -630,7 +636,7 @@ fn pasar_a_secuela(archivo: &mut Archivo, medios: &HashMap<u64, InfoMedio>) {
 const VERSION_ANALISIS: &str = "3";
 
 /// Cambiar al modificar `nyaa::subs_por_pagina`: borra las comprobaciones guardadas.
-const VERSION_COMPROBACIONES: &str = "2";
+const VERSION_COMPROBACIONES: &str = "3";
 
 /// Resultado de analizar la ruta de un archivo.
 pub struct AnalisisRuta {

@@ -129,11 +129,21 @@ async fn nyaa_buscar(
     Ok(Json(estado.buscador.buscar(&c.q, categoria).await?))
 }
 
+#[derive(serde::Deserialize)]
+struct OpcionesComprobar {
+    /// Volver a leer la página aunque ya se hubiera comprobado.
+    #[serde(default)]
+    forzar: bool,
+}
+
 async fn nyaa_comprobar(
     State(estado): State<Arc<Estado>>,
     Path(id): Path<u64>,
+    Query(o): Query<OpcionesComprobar>,
 ) -> Result<Json<Option<aw_comun::nyaa::Comprobacion>>, ErrorApi> {
-    Ok(Json(estado.buscador.comprobar(&estado.bd, id).await?))
+    Ok(Json(
+        estado.buscador.comprobar(&estado.bd, id, o.forzar).await?,
+    ))
 }
 
 async fn descargas(

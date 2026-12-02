@@ -153,7 +153,7 @@ async fn revisar(
         for r in opciones {
             let c = estado
                 .buscador
-                .comprobar(&estado.bd, r.id)
+                .comprobar(&estado.bd, r.id, false)
                 .await?
                 .unwrap_or_else(|| r.comprobacion.clone());
             // Solo con castellano confirmado en la página del torrent.
@@ -348,7 +348,7 @@ mod tests {
         assert!(!c.is_empty(), "ningún candidato");
         for (ep, opciones) in c {
             let r = opciones[0];
-            let cmp = buscador.comprobar(&bd, r.id).await.unwrap();
+            let cmp = buscador.comprobar(&bd, r.id, false).await.unwrap();
             println!("ep {ep}: {} → {:?}", r.titulo, cmp);
         }
     }

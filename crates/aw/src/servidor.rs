@@ -85,8 +85,15 @@ impl Servidor {
         self.get_json(&format!("/api/nyaa/buscar?q={q}")).await
     }
 
-    pub async fn nyaa_comprobar(&self, id: u64) -> Result<Option<aw_comun::nyaa::Comprobacion>> {
-        self.get_json(&format!("/api/nyaa/comprobar/{id}")).await
+    /// Con `forzar`, el servidor vuelve a leer la página aunque ya la tuviera comprobada.
+    pub async fn nyaa_comprobar(
+        &self,
+        id: u64,
+        forzar: bool,
+    ) -> Result<Option<aw_comun::nyaa::Comprobacion>> {
+        let extra = if forzar { "?forzar=true" } else { "" };
+        self.get_json(&format!("/api/nyaa/comprobar/{id}{extra}"))
+            .await
     }
 
     pub async fn descargas(&self) -> Result<Vec<aw_comun::api::Descarga>> {
