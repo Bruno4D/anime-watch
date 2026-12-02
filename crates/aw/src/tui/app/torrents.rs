@@ -161,7 +161,7 @@ impl VistaTorrents {
                 .grupos_preferidos
                 .iter()
                 .position(|p| p.to_lowercase() == g)
-                .map_or(usize::MAX, |i| i)
+                .unwrap_or(usize::MAX)
         };
         let resolucion = |r: &Resultado| match (&prefs.resolucion, &r.analisis.resolucion) {
             (Some(p), Some(x)) => p.eq_ignore_ascii_case(x),
