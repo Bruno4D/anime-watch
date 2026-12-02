@@ -3,7 +3,7 @@
 use aw_comun::api::{Alcance, Origen};
 
 use super::*;
-use crate::tui::app::{PasoVinculo, VistaBiblioteca, etiqueta_subs};
+use crate::tui::app::{PasoVinculo, PestañaBiblioteca, etiqueta_subs};
 
 pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
     if !app.tiene_servidor() {
@@ -37,13 +37,13 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
 
     let [izq, der] =
         Layout::horizontal([Constraint::Min(0), Constraint::Length(46)]).areas(pestañas);
-    let titulos: Vec<Line> = VistaBiblioteca::TODAS
+    let titulos: Vec<Line> = PestañaBiblioteca::TODAS
         .iter()
         .map(|&v| Line::from(format!("{} {}", v.nombre(), app.cuenta_biblioteca(v))))
         .collect();
-    let indice = VistaBiblioteca::TODAS
+    let indice = PestañaBiblioteca::TODAS
         .iter()
-        .position(|&v| v == app.vista_biblioteca);
+        .position(|&v| v == app.biblioteca.pestaña);
     f.render_widget(
         Tabs::new(titulos)
             .select(indice)
@@ -51,17 +51,17 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
             .divider(Span::styled("·", Style::new().dark_gray())),
         izq,
     );
-    let estado = if !app.marcados.is_empty() {
+    let estado = if !app.biblioteca.marcados.is_empty() {
         let bytes: u64 = app
             .archivos
             .iter()
-            .filter(|a| app.marcados.contains(&a.ruta))
+            .filter(|a| app.biblioteca.marcados.contains(&a.ruta))
             .map(|a| a.tamaño)
             .sum();
         Some(Span::styled(
             format!(
                 "◆ {} marcado(s), {} · d borrar ",
-                app.marcados.len(),
+                app.biblioteca.marcados.len(),
                 crate::servidor::texto_tamaño(bytes)
             ),
             Style::new().fg(Color::Red),
@@ -84,7 +84,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
     }
 
     let visibles = app.archivos_visibles();
-    let seleccion = app.tabla_biblioteca.selected();
+    let seleccion = app.biblioteca.tabla.selected();
     let filas: Vec<Row> = visibles
         .iter()
         .enumerate()
@@ -122,7 +122,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
                 _ => "",
             };
             // Marcado para borrar: rombo rojo en lugar del icono y nombre en rojo.
-            let marcado = app.marcados.contains(&a.ruta);
+            let marcado = app.biblioteca.marcados.contains(&a.ruta);
             let (icono, color) = if marcado {
                 ("◆ ", Color::Red)
             } else {
@@ -184,9 +184,9 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
         Span::styled("·", Style::new().dark_gray()),
         Span::styled(" ignorado ", Style::new().dark_gray()),
     ]);
-    let mut titulo_tabla = format!(" {} ", app.vista_biblioteca.nombre());
-    if !app.filtro_biblioteca.is_empty() {
-        titulo_tabla.push_str(&format!("· filtro «{}» ", app.filtro_biblioteca));
+    let mut titulo_tabla = format!(" {} ", app.biblioteca.pestaña.nombre());
+    if !app.biblioteca.filtro.is_empty() {
+        titulo_tabla.push_str(&format!("· filtro «{}» ", app.biblioteca.filtro));
     }
     let tabla_w = Table::new(
         filas,
@@ -203,14 +203,14 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
     .column_spacing(2)
     .block(bloque(&titulo_tabla).title_bottom(leyenda))
     .row_highlight_style(estilo_seleccion());
-    f.render_stateful_widget(tabla_w, tabla, &mut app.tabla_biblioteca);
+    f.render_stateful_widget(tabla_w, tabla, &mut app.biblioteca.tabla);
 
     if vacio {
-        let texto = match (&app.estado_servidor, app.vista_biblioteca) {
+        let texto = match (&app.estado_servidor, app.biblioteca.pestaña) {
             (EstadoServidor::SinConexion(e), _) => format!("Sin conexión con el servidor: {e}"),
             (EstadoServidor::Conectando, _) => "Conectando con el servidor…".into(),
-            _ if !app.filtro_biblioteca.is_empty() => "Nada coincide con el filtro.".into(),
-            (_, VistaBiblioteca::SinIdentificar) => "Todo está identificado. ✓".into(),
+            _ if !app.biblioteca.filtro.is_empty() => "Nada coincide con el filtro.".into(),
+            (_, PestañaBiblioteca::SinIdentificar) => "Todo está identificado. ✓".into(),
             _ => "La biblioteca está vacía.".into(),
         };
         mensaje_centrado(f, tabla, &texto);
@@ -514,7 +514,7 @@ fn dibujar_vista_previa(
             },
         )
     };
-    super::dibujar_portada(f, picker, portadas, id, area_portada);
+    super::ficha::dibujar_portada(f, picker, portadas, id, area_portada);
 
     let t = &ficha.titulo;
     let mut lineas = vec![Line::from(Span::styled(

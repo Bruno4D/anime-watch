@@ -1,4 +1,4 @@
-//! Lógica sobre la lista que no depende de la interfaz.
+//! Lógica sobre las entradas de tu lista que no depende de la interfaz (progreso, emisión, búsqueda…).
 
 use aw_comun::ahora;
 use aw_comun::anilist::{Cambios, Entrada, Estado};

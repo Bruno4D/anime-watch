@@ -23,16 +23,16 @@ impl App {
     /// Biblioteca: marca o desmarca el archivo seleccionado y baja al siguiente.
     pub(super) fn alternar_marca(&mut self) {
         let visibles = self.archivos_visibles();
-        let Some(pos) = self.tabla_biblioteca.selected() else {
+        let Some(pos) = self.biblioteca.tabla.selected() else {
             return;
         };
         let Some(&i) = visibles.get(pos) else { return };
         let ruta = self.archivos[i].ruta.clone();
-        if !self.marcados.remove(&ruta) {
-            self.marcados.insert(ruta);
+        if !self.biblioteca.marcados.remove(&ruta) {
+            self.biblioteca.marcados.insert(ruta);
         }
         if pos + 1 < visibles.len() {
-            self.tabla_biblioteca.select(Some(pos + 1));
+            self.biblioteca.tabla.select(Some(pos + 1));
         }
     }
 
@@ -44,20 +44,21 @@ impl App {
             .into_iter()
             .map(|i| self.archivos[i].ruta.clone())
             .collect();
-        if rutas.iter().all(|r| self.marcados.contains(r)) {
+        if rutas.iter().all(|r| self.biblioteca.marcados.contains(r)) {
             for r in &rutas {
-                self.marcados.remove(r);
+                self.biblioteca.marcados.remove(r);
             }
         } else {
-            self.marcados.extend(rutas);
+            self.biblioteca.marcados.extend(rutas);
         }
     }
 
     /// Biblioteca: borrar los marcados o, si no hay ninguno, el seleccionado.
     pub(super) fn borrar_seleccion_biblioteca(&mut self) {
-        let rutas: Vec<String> = if self.marcados.is_empty() {
+        let rutas: Vec<String> = if self.biblioteca.marcados.is_empty() {
             let visibles = self.archivos_visibles();
-            self.tabla_biblioteca
+            self.biblioteca
+                .tabla
                 .selected()
                 .and_then(|p| visibles.get(p))
                 .map(|&i| vec![self.archivos[i].ruta.clone()])
@@ -66,7 +67,7 @@ impl App {
             // En el orden de la biblioteca, que es más fácil de revisar.
             self.archivos
                 .iter()
-                .filter(|a| self.marcados.contains(&a.ruta))
+                .filter(|a| self.biblioteca.marcados.contains(&a.ruta))
                 .map(|a| a.ruta.clone())
                 .collect()
         };
@@ -233,7 +234,7 @@ impl App {
         match r {
             Ok(r) => {
                 for ruta in &r.borrados {
-                    self.marcados.remove(ruta);
+                    self.biblioteca.marcados.remove(ruta);
                 }
                 match r.errores.first() {
                     None => self.avisar(format!(
@@ -335,7 +336,85 @@ impl App {
             }
             Err(e) => self.avisar_error(format!("No se pudo organizar: {e}")),
         }
-        self.marcados.clear();
+        self.biblioteca.marcados.clear();
         self.refrescar_biblioteca();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::pruebas::{app_con_servidor, archivo_de, pulsar};
+    use super::*;
+
+    #[test]
+    fn borrar_vistos_pide_confirmacion_y_se_puede_cancelar() {
+        let mut app = app_con_servidor();
+        pulsar(&mut app, KeyCode::Char('x'));
+        let Modo::Confirmar(c) = &app.modo else {
+            panic!("debería pedir confirmación")
+        };
+        // Solo los episodios ya vistos (progreso 2) de ese anime.
+        assert_eq!(c.rutas, ["Serie/01.mkv", "Serie/02.mkv"]);
+        assert!(c.titulo.contains("2.0 GB"), "{}", c.titulo);
+        // Cualquier tecla que no sea «s» cancela.
+        pulsar(&mut app, KeyCode::Enter);
+        assert!(matches!(app.modo, Modo::Normal));
+    }
+    #[test]
+    fn borrar_el_anime_entero() {
+        let mut app = app_con_servidor();
+        let ignorado = |ruta: &str| Archivo {
+            media_id: None,
+            episodio: None,
+            ignorado: true,
+            ..archivo_de(ruta, 0, 0)
+        };
+        app.archivos.extend([
+            ignorado("Serie/NCOP.mkv"),
+            // Carpeta compartida con otro anime: su extra no se toca.
+            archivo_de("Mezcla/Serie 04.mkv", 7, 4),
+            archivo_de("Mezcla/Otra 02.mkv", 8, 2),
+            ignorado("Mezcla/NCED.mkv"),
+            // En la raíz de la biblioteca: tampoco.
+            ignorado("Trailer.mkv"),
+            Archivo {
+                titulo_anime: Some("Serie".into()),
+                ..archivo_de("Serie 05.mkv", 7, 5)
+            },
+        ]);
+        pulsar(&mut app, KeyCode::Char('X'));
+        let Modo::Confirmar(c) = &app.modo else {
+            panic!("debería pedir confirmación")
+        };
+        assert_eq!(
+            c.rutas,
+            [
+                "Serie/01.mkv",
+                "Serie/02.mkv",
+                "Serie/03.mkv",
+                "Mezcla/Serie 04.mkv",
+                "Serie 05.mkv",
+                "Serie/NCOP.mkv"
+            ]
+        );
+        assert!(c.titulo.contains("TODO «Serie»"), "{}", c.titulo);
+        assert!(c.lineas[0].contains("1 extra"), "{:?}", c.lineas);
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(matches!(app.modo, Modo::Normal));
+
+        // Desde la Biblioteca, con «D» sobre un archivo del anime.
+        app.seccion = Seccion::Biblioteca;
+        app.biblioteca.pestaña = PestañaBiblioteca::Todos;
+        let pos = app
+            .archivos_visibles()
+            .iter()
+            .position(|&i| app.archivos[i].ruta == "Serie 05.mkv")
+            .unwrap();
+        app.biblioteca.tabla.select(Some(pos));
+        pulsar(&mut app, KeyCode::Char('D'));
+        let Modo::Confirmar(c) = &app.modo else {
+            panic!("debería pedir confirmación")
+        };
+        assert_eq!(c.rutas.len(), 6);
     }
 }

@@ -23,6 +23,7 @@ const EMISIONES: [&str; 5] = [
 
 #[derive(Default)]
 pub struct VistaBuscar {
+    pub(super) ficha: Option<VistaFicha>,
     pub consulta: Campo,
     pub editando: bool,
     /// Filtros elegidos (sin el texto, que está en `consulta`).
@@ -166,7 +167,7 @@ impl App {
     /// mientras, se ve lo que está en tendencia.
     pub(super) fn entrar_en_buscar(&mut self) {
         let b = &mut self.buscar;
-        if b.consulta.is_empty() && b.resultados.is_empty() && self.ficha_buscar.is_none() {
+        if b.consulta.is_empty() && b.resultados.is_empty() && b.ficha.is_none() {
             b.editando = true;
             if b.buscado.is_none() {
                 b.buscar_en = Some(Instant::now());

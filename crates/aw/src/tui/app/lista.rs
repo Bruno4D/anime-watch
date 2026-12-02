@@ -1,0 +1,285 @@
+//! Sección «Lista»: tu lista de AniList por pestañas (según el estado), con filtro y orden.
+
+use super::*;
+
+/// Pestañas dentro de «Lista». «Viendo» incluye lo que se está reviendo.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Grupo {
+    #[default]
+    Viendo,
+    Pendiente,
+    EnPausa,
+    Completado,
+    Abandonado,
+}
+
+impl Grupo {
+    pub const TODOS: [Grupo; 5] = [
+        Grupo::Viendo,
+        Grupo::Pendiente,
+        Grupo::EnPausa,
+        Grupo::Completado,
+        Grupo::Abandonado,
+    ];
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Grupo::Viendo => "Viendo",
+            Grupo::Pendiente => "Pendiente",
+            Grupo::EnPausa => "En pausa",
+            Grupo::Completado => "Completado",
+            Grupo::Abandonado => "Abandonado",
+        }
+    }
+
+    pub fn contiene(self, e: Estado) -> bool {
+        matches!(
+            (self, e),
+            (Grupo::Viendo, Estado::Current | Estado::Repeating)
+                | (Grupo::Pendiente, Estado::Planning)
+                | (Grupo::EnPausa, Estado::Paused)
+                | (Grupo::Completado, Estado::Completed)
+                | (Grupo::Abandonado, Estado::Dropped)
+        )
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Orden {
+    #[default]
+    Titulo,
+    Emision,
+    Proximo,
+    Actualizado,
+    Puntuacion,
+}
+
+impl Orden {
+    pub const TODOS: [Orden; 5] = [
+        Orden::Titulo,
+        Orden::Emision,
+        Orden::Proximo,
+        Orden::Actualizado,
+        Orden::Puntuacion,
+    ];
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Orden::Titulo => "título",
+            Orden::Emision => "emisión",
+            Orden::Proximo => "próximo episodio",
+            Orden::Actualizado => "actualizado",
+            Orden::Puntuacion => "nota",
+        }
+    }
+
+    /// Explicación corta para el menú.
+    pub fn descripcion(self) -> &'static str {
+        match self {
+            Orden::Titulo => "A → Z",
+            Orden::Emision => "en emisión → por estrenar → finalizado",
+            Orden::Proximo => "el que se emite antes, primero",
+            Orden::Actualizado => "cambiado más recientemente",
+            Orden::Puntuacion => "tu nota, de mayor a menor",
+        }
+    }
+}
+
+/// Estado de la sección «Lista».
+#[derive(Default)]
+pub struct VistaLista {
+    pub grupo: Grupo,
+    pub tabla: TableState,
+    pub filtro: Campo,
+    pub orden: Orden,
+    pub(super) ficha: Option<VistaFicha>,
+}
+
+impl App {
+    pub fn cuenta(&self, grupo: Grupo) -> usize {
+        self.mi_lista
+            .entradas
+            .iter()
+            .filter(|e| grupo.contiene(e.estado))
+            .count()
+    }
+
+    /// Índices (en `entradas`) de lo que se ve en la pestaña actual, filtrado y ordenado.
+    pub fn visibles(&self) -> Vec<usize> {
+        let filtro = self.lista.filtro.to_lowercase();
+        let mut v: Vec<usize> = self
+            .mi_lista
+            .entradas
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| self.lista.grupo.contiene(e.estado))
+            .filter(|(_, e)| filtro.is_empty() || entradas::coincide(e, &filtro))
+            .map(|(i, _)| i)
+            .collect();
+        let e = &self.mi_lista.entradas;
+        // Siempre se ordena primero por título, y el criterio elegido se aplica encima
+        // con un orden estable: así los empates quedan alfabéticos.
+        v.sort_by_cached_key(|&i| e[i].media.titulo.preferido.to_lowercase());
+        match self.lista.orden {
+            Orden::Titulo => {}
+            Orden::Emision => v.sort_by_key(|&i| entradas::emision(&e[i])),
+            Orden::Proximo => v.sort_by_key(|&i| {
+                // Sin fecha de próximo episodio: al final.
+                e[i].media.proximo.as_ref().map_or(i64::MAX, |p| p.emision)
+            }),
+            Orden::Actualizado => v.sort_by_key(|&i| std::cmp::Reverse(e[i].actualizado)),
+            Orden::Puntuacion => v.sort_by(|&a, &b| e[b].puntuacion.total_cmp(&e[a].puntuacion)),
+        }
+        v
+    }
+
+    pub fn seleccionada(&self) -> Option<&Entrada> {
+        let i = *self.visibles().get(self.lista.tabla.selected()?)?;
+        self.mi_lista.entradas.get(i)
+    }
+
+    // ---------- selección ----------
+
+    pub(super) fn ajustar_seleccion(&mut self) {
+        let n = self.visibles().len();
+        ajustar(&mut self.lista.tabla, n);
+    }
+
+    pub(super) fn reseleccionar(&mut self, media_id: Option<u64>) {
+        if let Some(id) = media_id {
+            let visibles = self.visibles();
+            let pos = visibles
+                .iter()
+                .position(|&i| self.mi_lista.entradas[i].media.id == id);
+            if pos.is_some() {
+                self.lista.tabla.select(pos);
+                return;
+            }
+        }
+        self.ajustar_seleccion();
+    }
+
+    pub(super) fn mover(&mut self, delta: isize) {
+        let n = self.visibles().len();
+        mover(&mut self.lista.tabla, n, delta);
+    }
+
+    pub(super) fn cambiar_grupo(&mut self, i: usize) {
+        self.lista.grupo = Grupo::TODOS[i % Grupo::TODOS.len()];
+        *self.lista.tabla.offset_mut() = 0;
+        self.lista.tabla.select(None);
+        self.ajustar_seleccion();
+    }
+
+    pub(super) fn indice_grupo(&self) -> usize {
+        Grupo::TODOS
+            .iter()
+            .position(|&g| g == self.lista.grupo)
+            .unwrap_or(0)
+    }
+
+    pub(super) fn tecla_lista(&mut self, t: KeyEvent) {
+        if self.tecla_entrada(t) {
+            return;
+        }
+        match t.code {
+            KeyCode::Char('q') => self.salir(),
+            KeyCode::Esc if !self.lista.filtro.is_empty() => {
+                self.lista.filtro.clear();
+                self.ajustar_seleccion();
+            }
+            KeyCode::Esc => self.salir(),
+            KeyCode::Right | KeyCode::Char('l') => self.cambiar_grupo(self.indice_grupo() + 1),
+            KeyCode::Left | KeyCode::Char('h') => {
+                self.cambiar_grupo(self.indice_grupo() + Grupo::TODOS.len() - 1)
+            }
+            KeyCode::Char(c @ '1'..='5') => self.cambiar_grupo(c as usize - '1' as usize),
+            _ if let Some(d) = desplazamiento(&t) => self.mover(d),
+            KeyCode::Enter | KeyCode::Char('i') => {
+                if let Some(id) = self.seleccionada().map(|e| e.media.id) {
+                    self.abrir_ficha(id);
+                }
+            }
+            KeyCode::Char('/') => self.modo = Modo::Filtro,
+            KeyCode::Char('o') => {
+                let pos = Orden::TODOS.iter().position(|&o| o == self.lista.orden);
+                self.modo = Modo::Orden(ListState::default().with_selected(pos));
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn tecla_orden(&mut self, t: KeyEvent, mut lista: ListState) {
+        match tecla_menu(t, &mut lista, Orden::TODOS.len()) {
+            Menu::Abierto => self.modo = Modo::Orden(lista),
+            Menu::Elegido(i) => {
+                let id_sel = self.seleccionada().map(|e| e.media.id);
+                self.lista.orden = Orden::TODOS[i];
+                self.reseleccionar(id_sel);
+            }
+            Menu::Cancelado => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::pruebas::{self, app_con, pulsar};
+    use super::*;
+    use aw_comun::anilist::ProximoEpisodio;
+
+    fn entrada(id: u64, titulo: &str, emision: &str, proximo: Option<i64>) -> Entrada {
+        let mut e = pruebas::entrada(id, titulo);
+        e.media.emision = Some(emision.into());
+        e.media.proximo = proximo.map(|t| ProximoEpisodio {
+            episodio: 1,
+            emision: t,
+        });
+        e
+    }
+    fn app() -> App {
+        let mut app = app_con(Config::default());
+        app.mi_lista.entradas = vec![
+            entrada(1, "Zeta", "FINISHED", None),
+            entrada(2, "Beta", "RELEASING", Some(500)),
+            entrada(3, "Alfa", "NOT_YET_RELEASED", Some(100)),
+            entrada(4, "Gamma", "RELEASING", Some(50)),
+        ];
+        app
+    }
+    fn titulos(app: &App) -> Vec<&str> {
+        app.visibles()
+            .iter()
+            .map(|&i| app.mi_lista.entradas[i].media.titulo.preferido.as_str())
+            .collect()
+    }
+    #[test]
+    fn ordenes() {
+        let mut app = app();
+        assert_eq!(titulos(&app), ["Alfa", "Beta", "Gamma", "Zeta"]);
+        app.lista.orden = Orden::Emision;
+        // En emisión (empate → alfabético), por estrenar, finalizado.
+        assert_eq!(titulos(&app), ["Beta", "Gamma", "Alfa", "Zeta"]);
+        app.lista.orden = Orden::Proximo;
+        assert_eq!(titulos(&app), ["Gamma", "Alfa", "Beta", "Zeta"]);
+    }
+    #[test]
+    fn menu_de_orden() {
+        let mut app = app();
+        pulsar(&mut app, KeyCode::Char('o'));
+        assert!(matches!(app.modo, Modo::Orden(_)));
+        // Bajar una opción (Emisión) y elegir.
+        pulsar(&mut app, KeyCode::Down);
+        pulsar(&mut app, KeyCode::Enter);
+        assert!(matches!(app.modo, Modo::Normal));
+        assert!(app.lista.orden == Orden::Emision);
+        // Elegir por número; Esc cancela sin cambiar.
+        pulsar(&mut app, KeyCode::Char('o'));
+        pulsar(&mut app, KeyCode::Char('3'));
+        assert!(app.lista.orden == Orden::Proximo);
+        pulsar(&mut app, KeyCode::Char('o'));
+        pulsar(&mut app, KeyCode::Down);
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(app.lista.orden == Orden::Proximo);
+    }
+}

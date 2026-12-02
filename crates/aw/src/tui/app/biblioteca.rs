@@ -11,22 +11,33 @@ const ESPERA_FICHA: Duration = Duration::from_millis(250);
 /// Cada cuánto se recarga la biblioteca.
 const INTERVALO_BIBLIOTECA: Duration = Duration::from_secs(60);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum VistaBiblioteca {
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum PestañaBiblioteca {
+    #[default]
     SinIdentificar,
     Todos,
 }
 
-impl VistaBiblioteca {
-    pub const TODAS: [VistaBiblioteca; 2] =
-        [VistaBiblioteca::SinIdentificar, VistaBiblioteca::Todos];
+impl PestañaBiblioteca {
+    pub const TODAS: [PestañaBiblioteca; 2] =
+        [PestañaBiblioteca::SinIdentificar, PestañaBiblioteca::Todos];
 
     pub fn nombre(self) -> &'static str {
         match self {
-            VistaBiblioteca::SinIdentificar => "Sin identificar",
-            VistaBiblioteca::Todos => "Todos",
+            PestañaBiblioteca::SinIdentificar => "Sin identificar",
+            PestañaBiblioteca::Todos => "Todos",
         }
     }
+}
+
+/// Estado de la sección «Biblioteca».
+#[derive(Default)]
+pub struct VistaBiblioteca {
+    pub pestaña: PestañaBiblioteca,
+    pub tabla: TableState,
+    pub filtro: Campo,
+    /// Archivos marcados (para borrar varios a la vez).
+    pub marcados: HashSet<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -83,14 +94,14 @@ impl App {
 
     /// Índices (en `archivos`) de la vista actual de la biblioteca.
     pub fn archivos_visibles(&self) -> Vec<usize> {
-        let filtro = self.filtro_biblioteca.trim().to_lowercase();
+        let filtro = self.biblioteca.filtro.trim().to_lowercase();
         let filtro_norm = aw_comun::nombre::normalizar(&filtro);
         self.archivos
             .iter()
             .enumerate()
-            .filter(|(_, a)| match self.vista_biblioteca {
-                VistaBiblioteca::SinIdentificar => a.sin_identificar(),
-                VistaBiblioteca::Todos => true,
+            .filter(|(_, a)| match self.biblioteca.pestaña {
+                PestañaBiblioteca::SinIdentificar => a.sin_identificar(),
+                PestañaBiblioteca::Todos => true,
             })
             .filter(|(_, a)| filtro.is_empty() || self.archivo_coincide(a, &filtro, &filtro_norm))
             .map(|(i, _)| i)
@@ -115,28 +126,28 @@ impl App {
         directo
             || a.media_id
                 .and_then(|id| self.entrada(id))
-                .is_some_and(|e| lista::coincide(e, filtro))
+                .is_some_and(|e| entradas::coincide(e, filtro))
     }
 
-    pub fn cuenta_biblioteca(&self, v: VistaBiblioteca) -> usize {
+    pub fn cuenta_biblioteca(&self, v: PestañaBiblioteca) -> usize {
         match v {
-            VistaBiblioteca::SinIdentificar => {
+            PestañaBiblioteca::SinIdentificar => {
                 self.archivos.iter().filter(|a| a.sin_identificar()).count()
             }
-            VistaBiblioteca::Todos => self.archivos.len(),
+            PestañaBiblioteca::Todos => self.archivos.len(),
         }
     }
 
     pub(super) fn archivo_seleccionado(&self) -> Option<&Archivo> {
         let i = *self
             .archivos_visibles()
-            .get(self.tabla_biblioteca.selected()?)?;
+            .get(self.biblioteca.tabla.selected()?)?;
         self.archivos.get(i)
     }
 
     pub(super) fn ajustar_seleccion_biblioteca(&mut self) {
         let n = self.archivos_visibles().len();
-        ajustar(&mut self.tabla_biblioteca, n);
+        ajustar(&mut self.biblioteca.tabla, n);
     }
 
     // ---------- red ----------
@@ -177,7 +188,7 @@ impl App {
                         .position(|&i| self.archivos[i].ruta == r)
                 });
                 if pos.is_some() {
-                    self.tabla_biblioteca.select(pos);
+                    self.biblioteca.tabla.select(pos);
                 }
                 self.ajustar_seleccion_biblioteca();
             }
@@ -336,7 +347,7 @@ impl App {
         let mut c: Vec<Candidato> = Vec::new();
         let consulta = v.consulta.trim();
         if !consulta.is_empty() {
-            for e in lista::buscar(&self.mi_lista.entradas, consulta)
+            for e in entradas::buscar(&self.mi_lista.entradas, consulta)
                 .into_iter()
                 .take(6)
             {
@@ -448,8 +459,8 @@ impl App {
 
     pub(super) fn tecla_biblioteca(&mut self, t: KeyEvent) {
         match t.code {
-            KeyCode::Esc if !self.filtro_biblioteca.is_empty() => {
-                self.filtro_biblioteca.clear();
+            KeyCode::Esc if !self.biblioteca.filtro.is_empty() => {
+                self.biblioteca.filtro.clear();
                 self.ajustar_seleccion_biblioteca();
             }
             KeyCode::Char('q') | KeyCode::Esc => self.salir(),
@@ -460,17 +471,17 @@ impl App {
             KeyCode::Char('D') => self.borrar_anime_de_archivo(),
             KeyCode::Char('o') => self.pedir_plan_organizar(),
             KeyCode::Right | KeyCode::Left | KeyCode::Char('l') | KeyCode::Char('h') => {
-                self.vista_biblioteca = match self.vista_biblioteca {
-                    VistaBiblioteca::SinIdentificar => VistaBiblioteca::Todos,
-                    VistaBiblioteca::Todos => VistaBiblioteca::SinIdentificar,
+                self.biblioteca.pestaña = match self.biblioteca.pestaña {
+                    PestañaBiblioteca::SinIdentificar => PestañaBiblioteca::Todos,
+                    PestañaBiblioteca::Todos => PestañaBiblioteca::SinIdentificar,
                 };
-                self.tabla_biblioteca.select(None);
-                *self.tabla_biblioteca.offset_mut() = 0;
+                self.biblioteca.tabla.select(None);
+                *self.biblioteca.tabla.offset_mut() = 0;
                 self.ajustar_seleccion_biblioteca();
             }
             _ if let Some(d) = desplazamiento(&t) => {
                 let n = self.archivos_visibles().len();
-                mover(&mut self.tabla_biblioteca, n, d);
+                mover(&mut self.biblioteca.tabla, n, d);
             }
             KeyCode::Enter | KeyCode::Char('v') => self.abrir_vincular(),
             KeyCode::Char('r') => self.refrescar_biblioteca(),
@@ -604,7 +615,7 @@ mod integracion {
         frieren.media.formato = Some("TV".into());
         frieren.media.emision = Some("FINISHED".into());
         app.mi_lista.entradas = vec![frieren];
-        app.tabla.select(Some(0));
+        app.lista.tabla.select(Some(0));
 
         // 1. Biblioteca
         app.refrescar_biblioteca();
@@ -642,7 +653,7 @@ mod integracion {
 
         // 3. Vincular un archivo sin identificar marcándolo como ignorado.
         app.seccion = Seccion::Biblioteca;
-        let antes = app.cuenta_biblioteca(VistaBiblioteca::SinIdentificar);
+        let antes = app.cuenta_biblioteca(PestañaBiblioteca::SinIdentificar);
         assert!(antes > 0, "debe haber algo sin identificar");
         pulsar(&mut app, KeyCode::Enter);
         assert!(matches!(app.modo, Modo::Vincular(_)));
@@ -689,11 +700,166 @@ mod integracion {
         let m = siguiente(&mut rx).await; // Biblioteca recargada
         app.recibir(m);
         assert_eq!(
-            app.cuenta_biblioteca(VistaBiblioteca::SinIdentificar),
+            app.cuenta_biblioteca(PestañaBiblioteca::SinIdentificar),
             antes - 1
         );
 
-        app.vista_biblioteca = VistaBiblioteca::Todos;
+        app.biblioteca.pestaña = PestañaBiblioteca::Todos;
         println!("{}", pantalla(&mut app, 120, 24));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::pruebas::{app_con, app_con_servidor, archivo, archivo_de, pantalla, pulsar};
+    use super::*;
+
+    #[test]
+    fn avisa_si_llega_un_episodio_sin_castellano() {
+        use aw_comun::subs::{Comprobacion, Subs};
+        let mut app = app_con_servidor();
+        let biblioteca = |subs: Option<Subs>| Biblioteca {
+            archivos: vec![Archivo {
+                modificado: aw_comun::ahora(),
+                subs: subs.map(|s| Comprobacion {
+                    subs: s,
+                    confirmado: true,
+                    detalle: vec![],
+                }),
+                ..archivo_de("Serie/04.mkv", 7, 4)
+            }],
+            emparejando: 0,
+            ffprobe: Some(true),
+            seguimientos: vec![],
+            qbit_interfaz_web: true,
+        };
+        // Primera carga: aún sin analizar.
+        app.recibir(Mensaje::Biblioteca(Ok(biblioteca(None))));
+        assert!(app.aviso.is_none());
+        // El servidor termina de analizarlo: solo tiene latino → aviso.
+        app.recibir(Mensaje::Biblioteca(Ok(biblioteca(Some(Subs::Latino)))));
+        let aviso = app.aviso.as_ref().expect("debería avisar");
+        assert!(
+            aviso.error && aviso.texto.contains("solo latino"),
+            "{}",
+            aviso.texto
+        );
+        // No se repite en la siguiente recarga.
+        app.aviso = None;
+        app.recibir(Mensaje::Biblioteca(Ok(biblioteca(Some(Subs::Latino)))));
+        assert!(app.aviso.is_none());
+    }
+    #[test]
+    fn dialogo_de_organizar() {
+        use aw_comun::api::{Movimiento, PlanOrganizar};
+        let mut app = app_con_servidor();
+        app.seccion = Seccion::Biblioteca;
+        let mov = |d: &str, h: &str| Movimiento {
+            desde: d.into(),
+            hasta: h.into(),
+        };
+        app.recibir(Mensaje::PlanOrganizar(Ok(PlanOrganizar {
+            movimientos: vec![
+                mov("a/01.mkv", "Sousou no Frieren/01.mkv"),
+                mov("b/02.mkv", "Sousou no Frieren/02.mkv"),
+                mov("03.mkv", "Dandadan/03.mkv"),
+            ],
+            omitidos: vec![("c/04.mkv".into(), "se está descargando".into())],
+            torrents: 1,
+        })));
+        let pantalla = pantalla(&mut app, 110, 34);
+        for texto in [
+            "Se moverán 3 archivo(s) a 2 carpeta(s)",
+            "Sousou no Frieren/  (2)",
+            "Dandadan/  (1)",
+            "qBittorrent",
+            "04.mkv: se está descargando",
+        ] {
+            assert!(pantalla.contains(texto), "falta «{texto}»:\n{pantalla}");
+        }
+        // Cualquier tecla que no sea «s» cancela sin pedir nada al servidor.
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(matches!(app.modo, Modo::Normal));
+        assert!(
+            app.aviso
+                .as_ref()
+                .is_some_and(|a| a.texto.contains("No se ha movido"))
+        );
+    }
+    #[test]
+    fn marcar_y_borrar_en_la_biblioteca() {
+        let mut app = app_con_servidor();
+        app.seccion = Seccion::Biblioteca;
+        app.biblioteca.pestaña = PestañaBiblioteca::Todos;
+        app.biblioteca.tabla.select(Some(0));
+        // Sin marcas, «d» borra el seleccionado.
+        pulsar(&mut app, KeyCode::Char('d'));
+        let Modo::Confirmar(c) = &app.modo else {
+            panic!()
+        };
+        assert_eq!(c.rutas, ["Serie/01.mkv"]);
+        pulsar(&mut app, KeyCode::Esc);
+
+        // Espacio marca y baja; «d» borra los marcados.
+        pulsar(&mut app, KeyCode::Char(' '));
+        pulsar(&mut app, KeyCode::Char(' '));
+        assert_eq!(app.biblioteca.marcados.len(), 2);
+        pulsar(&mut app, KeyCode::Delete);
+        let Modo::Confirmar(c) = &app.modo else {
+            panic!()
+        };
+        assert_eq!(c.rutas, ["Serie/01.mkv", "Serie/02.mkv"]);
+        pulsar(&mut app, KeyCode::Char('n'));
+
+        // «*» con filtro marca todos los visibles; otra vez, los desmarca.
+        app.biblioteca.marcados.clear();
+        app.biblioteca.filtro = "otra".into();
+        pulsar(&mut app, KeyCode::Char('*'));
+        assert_eq!(app.biblioteca.marcados.len(), 1);
+        pulsar(&mut app, KeyCode::Char('*'));
+        assert!(app.biblioteca.marcados.is_empty());
+    }
+    #[test]
+    fn filtro_de_la_biblioteca() {
+        let mut app = app_con(Config::default());
+        let archivo = |ruta: &str, media_id: Option<u64>| Archivo {
+            media_id,
+            titulo_anime: media_id.map(|_| "Beta (anime)".into()),
+            ..archivo(ruta)
+        };
+        app.archivos = vec![
+            archivo(
+                "Re/[A] ReːZero kara Hajimeru Isekai Seikatsu - 01.mkv",
+                None,
+            ),
+            archivo("Otra/[A] Algo Distinto - 01.mkv", None),
+            archivo("[B] Nombre Raro - 03.mkv", Some(2)),
+        ];
+        app.seccion = Seccion::Biblioteca;
+        app.biblioteca.pestaña = PestañaBiblioteca::Todos;
+        assert_eq!(app.archivos_visibles().len(), 3);
+
+        // «/» y escribir: filtra solo la biblioteca, no la lista.
+        pulsar(&mut app, KeyCode::Char('/'));
+        for c in "re zero".chars() {
+            pulsar(&mut app, KeyCode::Char(c));
+        }
+        assert_eq!(app.biblioteca.filtro, "re zero");
+        assert!(app.lista.filtro.is_empty());
+        // Tolera la puntuación: «re zero» encuentra «ReːZero».
+        assert_eq!(app.archivos_visibles(), [0]);
+        pulsar(&mut app, KeyCode::Enter);
+
+        // Por el título del anime vinculado (no aparece en el nombre del archivo).
+        app.biblioteca.filtro = "beta".into();
+        assert_eq!(app.archivos_visibles(), [2]);
+        // Por la carpeta.
+        app.biblioteca.filtro = "otra/".into();
+        assert_eq!(app.archivos_visibles(), [1]);
+
+        // Esc borra el filtro antes de salir.
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(app.biblioteca.filtro.is_empty());
+        assert!(!app.saliendo());
     }
 }

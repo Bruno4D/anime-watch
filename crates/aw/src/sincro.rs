@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use aw_comun::anilist::{self, Cambios, Entrada, Estado};
 
-use crate::{config, lista};
+use crate::{config, entradas};
 
 /// Espera antes de enviar un cambio, para agrupar pulsaciones seguidas de `+`.
 const ESPERA_ENVIO: Duration = Duration::from_millis(1200);
@@ -156,7 +156,7 @@ impl MiLista {
             .remove(&media_id)
             .map(|p| p.cambios)
             .unwrap_or_default();
-        let cambios = lista::combinar(cambios, previos);
+        let cambios = entradas::combinar(cambios, previos);
         let enviar_en = Instant::now() + espera;
         self.pendientes
             .insert(media_id, Pendiente { cambios, enviar_en });
@@ -193,7 +193,7 @@ impl MiLista {
             .remove(&media_id)
             .map(|p| p.cambios)
             .unwrap_or_default();
-        let cambios = lista::combinar(previos, cambios);
+        let cambios = entradas::combinar(previos, cambios);
         let enviar_en = Instant::now() + ESPERA_ENVIO;
         self.pendientes
             .insert(media_id, Pendiente { cambios, enviar_en });
@@ -206,7 +206,7 @@ impl MiLista {
     pub fn sumar_progreso(&mut self, media_id: u64, delta: i64) -> Option<Cambio> {
         let e = self.entrada_mut(media_id)?;
         let antes = e.estado;
-        let cambios = lista::cambiar_progreso(e, i64::from(e.progreso) + delta)?;
+        let cambios = entradas::cambiar_progreso(e, i64::from(e.progreso) + delta)?;
         let cambio = Cambio {
             titulo: e.media.titulo.preferido.clone(),
             estado: (e.estado != antes).then_some(e.estado),
@@ -280,7 +280,7 @@ impl MiLista {
                 ..Default::default()
             }
         } else {
-            lista::cambiar_progreso(e, i64::from(episodio))?
+            entradas::cambiar_progreso(e, i64::from(episodio))?
         };
         let cambio = Cambio {
             titulo: e.media.titulo.preferido.clone(),

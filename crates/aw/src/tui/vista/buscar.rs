@@ -117,7 +117,7 @@ fn dibujar_campo(f: &mut Frame, app: &App, area: Rect) {
 fn texto_en_lista<'a>(app: &App, id: u64) -> Span<'a> {
     match app.entrada(id) {
         Some(e) => Span::styled(
-            format!("{} {}", e.estado.nombre(), lista::texto_progreso(e)),
+            format!("{} {}", e.estado.nombre(), entradas::texto_progreso(e)),
             Style::new().fg(Color::Green),
         ),
         None if app.sin_guardar(id) => Span::styled("añadiendo…", Style::new().fg(Color::Yellow)),
@@ -140,7 +140,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
             } = marcas_fila(seleccion == Some(pos));
             let titulo = Line::from(vec![
                 apertura,
-                indicador(lista::emision_de(r.status.as_deref())),
+                indicador(entradas::emision_de(r.status.as_deref())),
                 Span::raw(r.titulo.preferido.clone()),
             ]);
             let episodios = r.episodes.map(|n| n.to_string()).unwrap_or_default();

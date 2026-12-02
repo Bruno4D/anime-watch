@@ -98,3 +98,32 @@ pub fn pantalla(app: &mut App, ancho: u16, alto: u16) -> String {
     t.draw(|f| crate::tui::vista::dibujar(f, app)).unwrap();
     format!("{}", t.backend())
 }
+
+/// Archivo de 1 GiB ya vinculado a ese anime y episodio.
+pub fn archivo_de(ruta: &str, media_id: u64, ep: u32) -> Archivo {
+    Archivo {
+        tamaño: 1_073_741_824,
+        analisis: Default::default(),
+        media_id: Some(media_id),
+        episodio: Some(ep),
+        ..archivo(ruta)
+    }
+}
+
+/// App con servidor configurado (las peticiones no llegan a hacerse) y un anime, «Serie»
+/// (id 7, finalizado, visto hasta el 2), con los episodios 1-3 en el servidor.
+pub fn app_con_servidor() -> App {
+    let mut app = app_con(config_con_servidor());
+    let mut e = entrada(7, "Serie");
+    e.media.emision = Some("FINISHED".into());
+    e.progreso = 2;
+    app.mi_lista.entradas = vec![e];
+    app.lista.tabla.select(Some(0));
+    app.archivos = vec![
+        archivo_de("Serie/01.mkv", 7, 1),
+        archivo_de("Serie/02.mkv", 7, 2),
+        archivo_de("Serie/03.mkv", 7, 3),
+        archivo_de("Otra/01.mkv", 8, 1),
+    ];
+    app
+}

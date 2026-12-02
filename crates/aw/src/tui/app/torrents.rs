@@ -97,6 +97,7 @@ pub struct ConfirmarSeguir {
 
 #[derive(Default)]
 pub struct VistaTorrents {
+    pub(super) ficha: Option<VistaFicha>,
     pub consulta: Campo,
     pub editando: bool,
     /// Búsqueda y objetivo de antes de empezar a escribir, para recuperarlos con Esc.
@@ -236,7 +237,7 @@ impl App {
         self.torrents.consulta = Campo::new(consulta);
         self.torrents.editando = false;
         // Desde la ficha abierta en Torrents: cerrarla para ver los resultados.
-        self.ficha_torrents = None;
+        self.torrents.ficha = None;
         self.torrents.anterior = None;
         self.seccion = Seccion::Torrents;
         self.buscar_torrents();
@@ -359,7 +360,7 @@ impl App {
             .iter()
             .filter(|e| !solo_viendo || matches!(e.estado, Estado::Current | Estado::Repeating))
         {
-            for k in lista::claves(e) {
+            for k in entradas::claves(e) {
                 claves.entry(k).or_insert(e.media.id);
             }
         }

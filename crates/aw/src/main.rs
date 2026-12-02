@@ -1,6 +1,6 @@
 mod config;
 mod configurar;
-mod lista;
+mod entradas;
 #[cfg(feature = "local")]
 mod local;
 mod qbit_local;
@@ -239,11 +239,11 @@ async fn mostrar_lista(sesion: Sesion, estado: Estado) -> Result<()> {
     }
     println!("{} ({})", estado.nombre(), entradas.len());
     for e in &entradas {
-        let proximo = lista::texto_proximo(e);
+        let proximo = entradas::texto_proximo(e);
         println!(
             "  {:>8}  {:>4}  {}{}",
-            lista::texto_progreso(e),
-            lista::texto_puntuacion(e),
+            entradas::texto_progreso(e),
+            entradas::texto_puntuacion(e),
             e.media.titulo.preferido,
             if proximo.is_empty() {
                 String::new()
@@ -258,7 +258,7 @@ async fn mostrar_lista(sesion: Sesion, estado: Estado) -> Result<()> {
 async fn progreso(sesion: Sesion, anime: &str, episodio: &str) -> Result<()> {
     let cliente = Cliente::new(Some(sesion.token));
     let entradas = cliente.lista(sesion.usuario_id).await?;
-    let encontrados = lista::buscar(&entradas, anime);
+    let encontrados = entradas::buscar(&entradas, anime);
     let mut entrada = match encontrados.as_slice() {
         [] => bail!("ningún anime de tu lista coincide con «{anime}»"),
         [e] => (*e).clone(),
@@ -279,17 +279,17 @@ async fn progreso(sesion: Sesion, anime: &str, episodio: &str) -> Result<()> {
         episodio.parse::<i64>().context("número no válido")?
     };
     let titulo = entrada.media.titulo.preferido.clone();
-    let Some(cambios) = lista::cambiar_progreso(&mut entrada, nuevo) else {
+    let Some(cambios) = entradas::cambiar_progreso(&mut entrada, nuevo) else {
         println!(
             "{titulo}: sin cambios ({}).",
-            lista::texto_progreso(&entrada)
+            entradas::texto_progreso(&entrada)
         );
         return Ok(());
     };
     let guardada = cliente.guardar(entrada.media.id, &cambios).await?;
     println!(
         "{titulo}: {} · {}",
-        lista::texto_progreso(&guardada),
+        entradas::texto_progreso(&guardada),
         guardada.estado.nombre()
     );
     Ok(())
