@@ -90,23 +90,17 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
         .enumerate()
         .map(|(pos, &i)| {
             let a = &app.archivos[i];
-            let elegida = seleccion == Some(pos);
-            let tenue = if elegida {
-                Style::new().fg(Color::Gray)
-            } else {
-                Style::new().dark_gray()
-            };
+            let MarcasFila {
+                apertura,
+                cierre,
+                tenue,
+            } = marcas_fila(seleccion == Some(pos));
             let (icono, color) = if a.ignorado {
                 ("· ", Color::DarkGray)
             } else if a.media_id.is_none() {
                 ("? ", Color::Yellow)
             } else {
                 ("✓ ", Color::Green)
-            };
-            let apertura = if elegida {
-                Span::styled(" › ", Style::new().fg(ACENTO))
-            } else {
-                Span::raw(" ")
             };
             let anime = match (&a.titulo_anime, a.ignorado) {
                 (_, true) => Span::styled("ignorado", tenue),
@@ -166,7 +160,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
                         .alignment(Alignment::Right),
                 ),
                 Cell::from(Span::styled(origen, tenue)),
-                Cell::from(if elegida { "‹ " } else { "" }).style(Style::new().fg(ACENTO)),
+                cierre,
             ])
         })
         .collect();
@@ -208,11 +202,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
     .header(cabecera)
     .column_spacing(2)
     .block(bloque(&titulo_tabla).title_bottom(leyenda))
-    .row_highlight_style(
-        Style::new()
-            .bg(FONDO_SELECCION)
-            .add_modifier(Modifier::BOLD),
-    );
+    .row_highlight_style(estilo_seleccion());
     f.render_stateful_widget(tabla_w, tabla, &mut app.tabla_biblioteca);
 
     if vacio {
@@ -223,19 +213,10 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
             (_, VistaBiblioteca::SinIdentificar) => "Todo está identificado. ✓".into(),
             _ => "La biblioteca está vacía.".into(),
         };
-        let ancho = (texto.chars().count() as u16).min(tabla.width.saturating_sub(4));
-        let area = centrado(tabla, ancho, 2);
-        f.render_widget(
-            Paragraph::new(texto).dark_gray().wrap(Wrap { trim: true }),
-            area,
-        );
+        mensaje_centrado(f, tabla, &texto);
     }
 
     // Detalle del archivo seleccionado.
-    let bloque_detalle = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(Style::new().dark_gray())
-        .padding(Padding::horizontal(1));
     let seleccionado = seleccion
         .and_then(|s| visibles.get(s))
         .map(|&i| &app.archivos[i]);
@@ -255,7 +236,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
             if let Some(r) = &an.resolucion {
                 datos.push(r.clone());
             }
-            datos.push(tamaño(a.tamaño));
+            datos.push(crate::servidor::texto_tamaño(a.tamaño));
             let mut lineas = vec![
                 Line::from(Span::styled(a.ruta.clone(), Style::new().dark_gray())),
                 Line::from(datos.join(" · ")),
@@ -278,19 +259,10 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
     };
     f.render_widget(
         Paragraph::new(lineas)
-            .block(bloque_detalle)
+            .block(bloque_detalle())
             .wrap(Wrap { trim: true }),
         detalle,
     );
-}
-
-fn tamaño(bytes: u64) -> String {
-    let mb = bytes as f64 / 1_048_576.0;
-    if mb >= 1024.0 {
-        format!("{:.1} GB", mb / 1024.0)
-    } else {
-        format!("{mb:.0} MB")
-    }
 }
 
 /// Diálogo de vincular: casi a pantalla completa, con la lista a la izquierda y una vista

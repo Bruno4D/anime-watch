@@ -4,7 +4,16 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use aw_comun::api::{Archivo, Biblioteca, Borrar, ResultadoBorrar, Vincular, codificar_ruta};
+use aw_comun::api::{
+    Archivo, Biblioteca, Borrar, Descarga, PREFIJO_API, PREFIJO_VER, PeticionDescarga,
+    PeticionOrganizar, PlanOrganizar, ResultadoBorrar, ResultadoOrganizar, Seguimiento, Vincular,
+    codificar_ruta,
+};
+use aw_comun::nyaa::{Comprobacion, Resultado};
+use serde::de::DeserializeOwned;
+
+/// Tiempo máximo de lo que depende de nyaa.si o qBittorrent.
+const ESPERA_NYAA: Duration = Duration::from_secs(40);
 
 #[derive(Clone)]
 pub struct Servidor {
@@ -34,10 +43,32 @@ impl Servidor {
 
     /// URL de streaming de un archivo (necesita la cabecera de autenticación).
     pub fn url_ver(&self, ruta: &str) -> String {
-        format!("{}/ver/{}", self.url, codificar_ruta(ruta))
+        format!("{}{PREFIJO_VER}/{}", self.url, codificar_ruta(ruta))
     }
 
-    async fn comprobar(resp: reqwest::Response) -> Result<reqwest::Response> {
+    /// Envía una petición autenticada a la API (`ruta` sin el prefijo `/api`) y comprueba la
+    /// respuesta. `espera` amplía el tiempo máximo para las operaciones lentas.
+    async fn enviar(
+        &self,
+        metodo: reqwest::Method,
+        ruta: &str,
+        cuerpo: Option<&(impl serde::Serialize + ?Sized)>,
+        espera: Option<Duration>,
+    ) -> Result<reqwest::Response> {
+        let mut req = self
+            .http
+            .request(metodo, format!("{}{PREFIJO_API}{ruta}", self.url))
+            .bearer_auth(&self.token);
+        if let Some(c) = cuerpo {
+            req = req.json(c);
+        }
+        if let Some(t) = espera {
+            req = req.timeout(t);
+        }
+        let resp = req
+            .send()
+            .await
+            .context("no se pudo conectar con el servidor")?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED {
             bail!("el servidor rechazó el token; revisa [servidor] en config.toml");
@@ -49,30 +80,41 @@ impl Servidor {
         Ok(resp)
     }
 
+    async fn get<T: DeserializeOwned>(&self, ruta: &str, espera: Option<Duration>) -> Result<T> {
+        let resp = self
+            .enviar(reqwest::Method::GET, ruta, None::<&()>, espera)
+            .await?;
+        Ok(resp.json().await?)
+    }
+
+    async fn post<T: DeserializeOwned>(
+        &self,
+        ruta: &str,
+        cuerpo: &(impl serde::Serialize + ?Sized),
+        espera: Option<Duration>,
+    ) -> Result<T> {
+        let resp = self
+            .enviar(reqwest::Method::POST, ruta, Some(cuerpo), espera)
+            .await?;
+        Ok(resp.json().await?)
+    }
+
+    /// POST sin respuesta (204).
+    async fn post_vacio(
+        &self,
+        ruta: &str,
+        cuerpo: &(impl serde::Serialize + ?Sized),
+    ) -> Result<()> {
+        self.enviar(reqwest::Method::POST, ruta, Some(cuerpo), None)
+            .await?;
+        Ok(())
+    }
+
     pub async fn biblioteca(&self) -> Result<Biblioteca> {
-        let resp = self
-            .http
-            .get(format!("{}/api/biblioteca", self.url))
-            .bearer_auth(&self.token)
-            .send()
-            .await
-            .context("no se pudo conectar con el servidor")?;
-        Ok(Self::comprobar(resp).await?.json().await?)
+        self.get("/biblioteca", None).await
     }
 
-    async fn get_json<T: serde::de::DeserializeOwned>(&self, ruta: &str) -> Result<T> {
-        let resp = self
-            .http
-            .get(format!("{}{ruta}", self.url))
-            .bearer_auth(&self.token)
-            .timeout(Duration::from_secs(40))
-            .send()
-            .await
-            .context("no se pudo conectar con el servidor")?;
-        Ok(Self::comprobar(resp).await?.json().await?)
-    }
-
-    pub async fn nyaa_buscar(&self, consulta: &str) -> Result<Vec<aw_comun::nyaa::Resultado>> {
+    pub async fn nyaa_buscar(&self, consulta: &str) -> Result<Vec<Resultado>> {
         let q: String = consulta
             .bytes()
             .map(|b| match b {
@@ -82,122 +124,68 @@ impl Servidor {
                 _ => format!("%{b:02X}"),
             })
             .collect();
-        self.get_json(&format!("/api/nyaa/buscar?q={q}")).await
+        self.get(&format!("/nyaa/buscar?q={q}"), Some(ESPERA_NYAA))
+            .await
     }
 
     /// Con `forzar`, el servidor vuelve a leer la página aunque ya la tuviera comprobada.
-    pub async fn nyaa_comprobar(
-        &self,
-        id: u64,
-        forzar: bool,
-    ) -> Result<Option<aw_comun::nyaa::Comprobacion>> {
+    pub async fn nyaa_comprobar(&self, id: u64, forzar: bool) -> Result<Option<Comprobacion>> {
         let extra = if forzar { "?forzar=true" } else { "" };
-        self.get_json(&format!("/api/nyaa/comprobar/{id}{extra}"))
+        self.get(&format!("/nyaa/comprobar/{id}{extra}"), Some(ESPERA_NYAA))
             .await
     }
 
-    pub async fn descargas(&self) -> Result<Vec<aw_comun::api::Descarga>> {
-        self.get_json("/api/descargas").await
+    pub async fn descargas(&self) -> Result<Vec<Descarga>> {
+        self.get("/descargas", Some(ESPERA_NYAA)).await
     }
 
-    pub async fn descargar(&self, p: &aw_comun::api::PeticionDescarga) -> Result<()> {
-        let resp = self
-            .http
-            .post(format!("{}/api/descargar", self.url))
-            .bearer_auth(&self.token)
-            .json(p)
-            .timeout(Duration::from_secs(40))
-            .send()
-            .await
-            .context("no se pudo conectar con el servidor")?;
-        Self::comprobar(resp).await?;
+    pub async fn descargar(&self, p: &PeticionDescarga) -> Result<()> {
+        // Se añade a qBittorrent, que a su vez descarga el .torrent de nyaa.
+        self.enviar(
+            reqwest::Method::POST,
+            "/descargar",
+            Some(p),
+            Some(ESPERA_NYAA),
+        )
+        .await?;
         Ok(())
     }
 
     /// Activa (o cambia) la descarga automática de un anime.
-    pub async fn seguir(&self, s: &aw_comun::api::Seguimiento) -> Result<()> {
-        let resp = self
-            .http
-            .post(format!("{}/api/seguimientos", self.url))
-            .bearer_auth(&self.token)
-            .json(s)
-            .send()
-            .await
-            .context("no se pudo conectar con el servidor")?;
-        Self::comprobar(resp).await?;
-        Ok(())
+    pub async fn seguir(&self, s: &Seguimiento) -> Result<()> {
+        self.post_vacio("/seguimientos", s).await
     }
 
     pub async fn dejar_de_seguir(&self, media_id: u64) -> Result<()> {
-        let resp = self
-            .http
-            .delete(format!("{}/api/seguimientos/{media_id}", self.url))
-            .bearer_auth(&self.token)
-            .send()
-            .await
-            .context("no se pudo conectar con el servidor")?;
-        Self::comprobar(resp).await?;
+        self.enviar(
+            reqwest::Method::DELETE,
+            &format!("/seguimientos/{media_id}"),
+            None::<&()>,
+            None,
+        )
+        .await?;
         Ok(())
     }
 
-    pub async fn organizar_plan(
-        &self,
-        p: &aw_comun::api::PeticionOrganizar,
-    ) -> Result<aw_comun::api::PlanOrganizar> {
-        let resp = self
-            .http
-            .post(format!("{}/api/organizar/plan", self.url))
-            .bearer_auth(&self.token)
-            .json(p)
-            .timeout(Duration::from_secs(60))
-            .send()
+    pub async fn organizar_plan(&self, p: &PeticionOrganizar) -> Result<PlanOrganizar> {
+        self.post("/organizar/plan", p, Some(Duration::from_secs(60)))
             .await
-            .context("no se pudo conectar con el servidor")?;
-        Ok(Self::comprobar(resp).await?.json().await?)
     }
 
-    pub async fn organizar(
-        &self,
-        p: &aw_comun::api::PeticionOrganizar,
-    ) -> Result<aw_comun::api::ResultadoOrganizar> {
-        let resp = self
-            .http
-            .post(format!("{}/api/organizar", self.url))
-            .bearer_auth(&self.token)
-            .json(p)
-            // Mover cientos de archivos y volver a escanear puede tardar.
-            .timeout(Duration::from_secs(600))
-            .send()
+    pub async fn organizar(&self, p: &PeticionOrganizar) -> Result<ResultadoOrganizar> {
+        // Mover cientos de archivos y volver a escanear puede tardar.
+        self.post("/organizar", p, Some(Duration::from_secs(600)))
             .await
-            .context("no se pudo conectar con el servidor")?;
-        Ok(Self::comprobar(resp).await?.json().await?)
     }
 
     pub async fn borrar(&self, rutas: Vec<String>) -> Result<ResultadoBorrar> {
-        let resp = self
-            .http
-            .post(format!("{}/api/borrar", self.url))
-            .bearer_auth(&self.token)
-            .json(&Borrar { rutas })
-            // Borrar muchos archivos y volver a escanear puede tardar.
-            .timeout(Duration::from_secs(120))
-            .send()
+        // Borrar muchos archivos y volver a escanear puede tardar.
+        self.post("/borrar", &Borrar { rutas }, Some(Duration::from_secs(120)))
             .await
-            .context("no se pudo conectar con el servidor")?;
-        Ok(Self::comprobar(resp).await?.json().await?)
     }
 
     pub async fn vincular(&self, v: &Vincular) -> Result<()> {
-        let resp = self
-            .http
-            .post(format!("{}/api/vincular", self.url))
-            .bearer_auth(&self.token)
-            .json(v)
-            .send()
-            .await
-            .context("no se pudo conectar con el servidor")?;
-        Self::comprobar(resp).await?;
-        Ok(())
+        self.post_vacio("/vincular", v).await
     }
 }
 

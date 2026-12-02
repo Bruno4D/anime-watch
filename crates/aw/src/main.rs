@@ -71,6 +71,15 @@ async fn main() -> Result<()> {
     }
 }
 
+/// Abre un enlace en el navegador (sin esperar ni mostrar su salida).
+pub fn abrir_url(url: &str) {
+    let _ = std::process::Command::new("xdg-open")
+        .arg(url)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
 fn sesion_obligatoria() -> Result<Sesion> {
     Sesion::cargar()?.context("no has iniciado sesión; ejecuta `aw login`")
 }
@@ -108,11 +117,7 @@ async fn login() -> Result<()> {
     let url = anilist::url_autorizacion(&client_id);
     println!("\nAbre este enlace, autoriza la aplicación y copia el token que aparece:\n  {url}\n");
     // Intentar abrir el navegador; si falla, el usuario tiene el enlace.
-    let _ = std::process::Command::new("xdg-open")
-        .arg(&url)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    abrir_url(&url);
 
     let token = preguntar("Token: ")?;
     if token.is_empty() {

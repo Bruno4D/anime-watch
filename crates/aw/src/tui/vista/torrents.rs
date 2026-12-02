@@ -1,7 +1,5 @@
 //! Dibujo de la sección «Torrents» y del diálogo de descarga.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use aw_comun::nyaa::Subs;
 
 use super::*;
@@ -25,16 +23,9 @@ pub(super) fn texto_seguimiento(s: &Seguimiento) -> String {
     t
 }
 
-fn ahora() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 /// «hace 3 h», «hace 2 d».
 fn hace(ts: i64) -> String {
-    let s = (ahora() - ts).max(0);
+    let s = (aw_comun::ahora() - ts).max(0);
     match s {
         0..3600 => format!("{} min", (s / 60).max(1)),
         3600..86400 => format!("{} h", s / 3600),
@@ -63,9 +54,11 @@ fn estado_qbit(e: &str) -> &'static str {
 pub(super) fn dibujar_torrents(f: &mut Frame, app: &mut App, area: Rect) {
     if !app.tiene_servidor() {
         f.render_widget(bloque(" Torrents "), area);
-        let texto = "Configura [servidor] en ~/.config/aw/config.toml para buscar y descargar.";
-        let area = centrado(area, texto.chars().count() as u16, 1);
-        f.render_widget(Paragraph::new(texto).dark_gray(), area);
+        mensaje_centrado(
+            f,
+            area,
+            "Configura [servidor] en ~/.config/aw/config.toml para buscar y descargar.",
+        );
         return;
     }
     let num_descargas = app.torrents.descargas.len().min(5) as u16;
@@ -281,20 +274,10 @@ pub(super) fn dibujar_confirmar_seguir(f: &mut Frame, c: &ConfirmarSeguir, compr
         teclas.push("d desactivar");
     }
     teclas.push("otra tecla: cancelar");
-    let ancho = f.area().width.saturating_sub(4).min(100);
     let alto = lineas.len() as u16 + 7;
-    let area = centrado(f.area(), ancho, alto);
-    f.render_widget(Clear, area);
-    f.render_widget(
-        Paragraph::new(lineas)
-            .block(
-                bloque(" Descarga automática ")
-                    .title_bottom(Line::from(format!(" {} ", teclas.join(" · "))).right_aligned())
-                    .padding(Padding::new(2, 2, 1, 0)),
-            )
-            .wrap(Wrap { trim: true }),
-        area,
-    );
+    let bloque = bloque(" Descarga automática ")
+        .title_bottom(Line::from(format!(" {} ", teclas.join(" · "))).right_aligned());
+    dibujar_dialogo(f, bloque, lineas, 100, alto, true);
 }
 
 fn dibujar_busqueda(f: &mut Frame, app: &App, area: Rect) {
@@ -352,22 +335,16 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .enumerate()
         .map(|(pos, r)| {
-            let elegida = seleccion == Some(pos);
-            let tenue = if elegida {
-                Style::new().fg(Color::Gray)
-            } else {
-                Style::new().dark_gray()
-            };
+            let MarcasFila {
+                apertura,
+                cierre,
+                tenue,
+            } = marcas_fila(seleccion == Some(pos));
             let c = t.comprobacion(r);
             let (texto, color) = if t.comprobando(r.id) && !c.confirmado {
                 ("…", Color::Gray)
             } else {
                 etiqueta_subs(&c)
-            };
-            let apertura = if elegida {
-                Span::styled(" › ", Style::new().fg(ACENTO))
-            } else {
-                Span::raw(" ")
             };
             // El episodio que se busca, resaltado.
             let estilo_titulo = if t.tiene_episodio(r) {
@@ -417,7 +394,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
                         .alignment(Alignment::Right)
                         .style(tenue),
                 ),
-                Cell::from(if elegida { "‹ " } else { "" }).style(Style::new().fg(ACENTO)),
+                cierre,
             ])
         })
         .collect();
@@ -464,11 +441,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
     .header(cabecera)
     .column_spacing(1)
     .block(bloque(&titulo).title_bottom(leyenda))
-    .row_highlight_style(
-        Style::new()
-            .bg(FONDO_SELECCION)
-            .add_modifier(Modifier::BOLD),
-    );
+    .row_highlight_style(estilo_seleccion());
     f.render_stateful_widget(tabla, area, &mut app.torrents.tabla);
 
     if vacio {
@@ -479,20 +452,12 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
             _ if t.consulta.is_empty() => "Pulsa / y escribe qué buscar.".into(),
             _ => "Sin resultados.".into(),
         };
-        let ancho = (texto.chars().count() as u16).min(area.width.saturating_sub(4));
-        let area = centrado(area, ancho, 2);
-        f.render_widget(
-            Paragraph::new(texto).dark_gray().wrap(Wrap { trim: true }),
-            area,
-        );
+        mensaje_centrado(f, area, &texto);
     }
 }
 
 fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
-    let bloque = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(Style::new().dark_gray())
-        .padding(Padding::horizontal(1));
+    let bloque = bloque_detalle();
     let t = &app.torrents;
     let Some(r) = t.seleccionado() else {
         f.render_widget(bloque, area);
@@ -669,21 +634,9 @@ pub(super) fn dibujar_confirmar_descarga(f: &mut Frame, c: &ConfirmarDescarga, c
             Span::raw(format!("{} (la carpeta queda vinculada)", o.titulo)),
         ]));
     }
-    let ancho = f.area().width.saturating_sub(4).min(110);
     let alto = lineas.len() as u16 + 4;
-    let area = centrado(f.area(), ancho, alto);
-    f.render_widget(Clear, area);
-    f.render_widget(
-        Paragraph::new(lineas)
-            .block(
-                bloque(" Descargar con qBittorrent ")
-                    .title_bottom(
-                        Line::from(" Intro descargar · cualquier otra tecla: cancelar ")
-                            .right_aligned(),
-                    )
-                    .padding(Padding::new(2, 2, 1, 0)),
-            )
-            .wrap(Wrap { trim: true }),
-        area,
+    let bloque = bloque(" Descargar con qBittorrent ").title_bottom(
+        Line::from(" Intro descargar · cualquier otra tecla: cancelar ").right_aligned(),
     );
+    dibujar_dialogo(f, bloque, lineas, 110, alto, true);
 }

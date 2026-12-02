@@ -22,7 +22,7 @@ pub async fn ejecutar(sesion: Sesion, config: Config) -> Result<()> {
     // Detectar el protocolo de imágenes del terminal (kitty, sixel…) antes de leer eventos.
     // Si no hay ninguno (p. ej. Alacritty) se dibuja con medios bloques de colores.
     let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
-    let mut app = App::new(sesion, config, tx, picker);
+    let mut app = App::new(sesion, config, tx, picker).con_datos_guardados();
     app.refrescar();
     app.refrescar_biblioteca();
     let mut eventos = EventStream::new();

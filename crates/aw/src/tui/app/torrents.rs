@@ -239,9 +239,9 @@ impl App {
     }
 
     pub(super) fn buscar_torrents(&mut self) {
-        let Some(servidor) = self.servidor.clone() else {
+        if self.servidor.is_none() {
             return self.avisar_error("No hay servidor configurado".into());
-        };
+        }
         // Vacía = lo último publicado en nyaa.
         let consulta = self.torrents.consulta.trim().to_string();
         self.torrents.cargado = true;
@@ -250,14 +250,10 @@ impl App {
         self.torrents.peticion = n;
         self.torrents.buscando = true;
         self.torrents.error = None;
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let r = servidor
-                .nyaa_buscar(&consulta)
-                .await
-                .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(Mensaje::Nyaa(n, r));
-        });
+        self.al_servidor(
+            move |s| async move { s.nyaa_buscar(&consulta).await },
+            move |r| Mensaje::Nyaa(n, r),
+        );
     }
 
     pub(super) fn nyaa_recibido(&mut self, n: u64, r: Result<Vec<Resultado>, String>) {
@@ -295,18 +291,13 @@ impl App {
         if !forzar && self.torrents.comprobaciones.contains_key(&id) {
             return;
         }
-        let Some(servidor) = self.servidor.clone() else {
-            return;
-        };
-        self.torrents.comprobaciones.insert(id, Carga::Cargando);
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let r = servidor
-                .nyaa_comprobar(id, forzar)
-                .await
-                .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(Mensaje::Comprobado(id, r));
-        });
+        let pedida = self.al_servidor(
+            move |s| async move { s.nyaa_comprobar(id, forzar).await },
+            move |r| Mensaje::Comprobado(id, r),
+        );
+        if pedida {
+            self.torrents.comprobaciones.insert(id, Carga::Cargando);
+        }
     }
 
     pub(super) fn comprobado_recibido(&mut self, id: u64, r: Result<Option<Comprobacion>, String>) {
@@ -326,15 +317,9 @@ impl App {
     }
 
     pub(super) fn refrescar_descargas(&mut self) {
-        let Some(servidor) = self.servidor.clone() else {
-            return;
-        };
-        self.torrents.proximas_descargas = Some(Instant::now() + INTERVALO_DESCARGAS);
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let r = servidor.descargas().await.map_err(|e| format!("{e:#}"));
-            let _ = tx.send(Mensaje::Descargas(r));
-        });
+        if self.al_servidor(|s| async move { s.descargas().await }, Mensaje::Descargas) {
+            self.torrents.proximas_descargas = Some(Instant::now() + INTERVALO_DESCARGAS);
+        }
     }
 
     pub(super) fn descargas_recibidas(&mut self, r: Result<Vec<Descarga>, String>) {
@@ -452,14 +437,10 @@ impl App {
 
     fn mover_torrents(&mut self, delta: isize) {
         let n = self.torrents.resultados.len();
-        if n == 0 {
-            return;
+        if let Some(nuevo) = mover(&mut self.torrents.tabla, n, delta) {
+            let id = self.torrents.resultados[nuevo].id;
+            self.torrents.comprobar_en = Some((id, Instant::now() + ESPERA_COMPROBAR));
         }
-        let actual = self.torrents.tabla.selected().unwrap_or(0) as isize;
-        let nuevo = (actual + delta).clamp(0, n as isize - 1) as usize;
-        self.torrents.tabla.select(Some(nuevo));
-        let id = self.torrents.resultados[nuevo].id;
-        self.torrents.comprobar_en = Some((id, Instant::now() + ESPERA_COMPROBAR));
     }
 
     fn preparar_descarga(&mut self) {
@@ -519,10 +500,9 @@ impl App {
     }
 
     pub(super) fn tecla_seguir(&mut self, t: KeyEvent, c: ConfirmarSeguir) {
-        let Some(servidor) = self.servidor.clone() else {
+        if self.servidor.is_none() {
             return;
-        };
-        let tx = self.tx.clone();
+        }
         match (t.code, c.nuevo, c.actual) {
             (KeyCode::Enter, Some(s), _) => {
                 let aviso = format!(
@@ -532,18 +512,18 @@ impl App {
                 // Se ve ya; el estado real llega con la siguiente recarga de la biblioteca.
                 self.seguimientos.retain(|x| x.media_id != s.media_id);
                 self.seguimientos.push(s.clone());
-                tokio::spawn(async move {
-                    let r = servidor.seguir(&s).await.map(|_| aviso);
-                    let _ = tx.send(Mensaje::Seguido(r.map_err(|e| format!("{e:#}"))));
-                });
+                self.al_servidor(
+                    move |srv| async move { srv.seguir(&s).await.map(|()| aviso) },
+                    Mensaje::Seguido,
+                );
             }
             (KeyCode::Char('d'), _, Some(s)) => {
                 self.seguimientos.retain(|x| x.media_id != s.media_id);
                 let aviso = format!("Descarga automática de «{}» desactivada", s.titulo_anime);
-                tokio::spawn(async move {
-                    let r = servidor.dejar_de_seguir(s.media_id).await.map(|_| aviso);
-                    let _ = tx.send(Mensaje::Seguido(r.map_err(|e| format!("{e:#}"))));
-                });
+                self.al_servidor(
+                    move |srv| async move { srv.dejar_de_seguir(s.media_id).await.map(|()| aviso) },
+                    Mensaje::Seguido,
+                );
             }
             _ => {}
         }
@@ -664,24 +644,20 @@ impl App {
         ) {
             return;
         }
-        let Some(servidor) = self.servidor.clone() else {
+        if self.servidor.is_none() {
             return;
-        };
+        }
         let peticion = PeticionDescarga {
             url_torrent: c.resultado.url_torrent.clone(),
             carpeta: Some(c.carpeta.clone()),
             media_id: c.objetivo.as_ref().map(|o| o.media_id),
             titulo_anime: c.objetivo.as_ref().map(|o| o.titulo.clone()),
         };
-        let tx = self.tx.clone();
         self.avisar("Enviando a qBittorrent…".into());
-        tokio::spawn(async move {
-            let r = servidor
-                .descargar(&peticion)
-                .await
-                .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(Mensaje::Descargado(r));
-        });
+        self.al_servidor(
+            move |s| async move { s.descargar(&peticion).await },
+            Mensaje::Descargado,
+        );
     }
 
     pub(super) fn descargado_recibido(&mut self, r: Result<(), String>) {
@@ -724,12 +700,7 @@ impl App {
             KeyCode::Char('/') => self.torrents.empezar_a_escribir(true),
             KeyCode::Char('e') => self.torrents.empezar_a_escribir(false),
             KeyCode::Char('i') => self.info_torrent(),
-            KeyCode::Down | KeyCode::Char('j') => self.mover_torrents(1),
-            KeyCode::Up | KeyCode::Char('k') => self.mover_torrents(-1),
-            KeyCode::PageDown => self.mover_torrents(10),
-            KeyCode::PageUp => self.mover_torrents(-10),
-            KeyCode::Home | KeyCode::Char('g') => self.mover_torrents(isize::MIN / 2),
-            KeyCode::End | KeyCode::Char('G') => self.mover_torrents(isize::MAX / 2),
+            _ if let Some(d) = desplazamiento(&t) => self.mover_torrents(d),
             KeyCode::Enter | KeyCode::Char('d') => self.preparar_descarga(),
             KeyCode::Char('c') => {
                 if let Some(id) = self.torrents.seleccionado().map(|r| r.id) {
@@ -738,12 +709,8 @@ impl App {
                 }
             }
             KeyCode::Char('a') => {
-                if let Some(url) = self.torrents.seleccionado().map(|r| r.url_vista()) {
-                    let _ = std::process::Command::new("xdg-open")
-                        .arg(url)
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .spawn();
+                if let Some(url) = self.torrents.seleccionado().map(Resultado::url_vista) {
+                    crate::abrir_url(&url);
                 }
             }
             KeyCode::Char('r') => self.buscar_torrents(),
@@ -851,24 +818,13 @@ pub fn etiqueta_subs(c: &Comprobacion) -> (&'static str, ratatui::style::Color) 
 
 #[cfg(test)]
 mod tests {
+    use super::super::pruebas::{app_con, config_con_servidor, entrada, pantalla, pulsar, rss};
     use super::*;
 
     fn app() -> App {
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let sesion = Sesion {
-            token: "x".into(),
-            usuario_id: 1,
-            usuario: "prueba".into(),
-        };
-        let mut app = App::new(sesion, Config::default(), tx, Picker::halfblocks());
+        let mut app = app_con(Config::default());
         app.seccion = Seccion::Torrents;
-        // Sin la caché de la lista del usuario real.
-        app.entradas.clear();
         app
-    }
-
-    fn pulsar(app: &mut App, codigo: KeyCode) {
-        app.evento(Event::Key(codigo.into()));
     }
 
     fn ids(app: &App) -> Vec<u64> {
@@ -878,9 +834,7 @@ mod tests {
     #[test]
     fn las_comprobaciones_no_mueven_los_resultados() {
         let mut app = app();
-        let rs = aw_comun::nyaa::parsear_rss(include_str!(
-            "../../../../aw-comun/tests/datos/nyaa_rss.xml"
-        ));
+        let rs = rss();
         assert!(rs.len() >= 3);
         app.nyaa_recibido(0, Ok(rs));
         let antes = ids(&app);
@@ -909,10 +863,7 @@ mod tests {
             episodio: Some(4),
         };
         let r = |t: &str| {
-            let mut v = aw_comun::nyaa::parsear_rss(include_str!(
-                "../../../../aw-comun/tests/datos/nyaa_rss.xml"
-            ));
-            let mut r = v.remove(0);
+            let mut r = rss().remove(0);
             r.analisis = aw_comun::nombre::analizar(t);
             r
         };
@@ -942,9 +893,7 @@ mod tests {
     #[test]
     fn dialogo_de_descarga_automatica() {
         let mut app = app();
-        let rs = aw_comun::nyaa::parsear_rss(include_str!(
-            "../../../../aw-comun/tests/datos/nyaa_rss.xml"
-        ));
+        let rs = rss();
         app.nyaa_recibido(0, Ok(rs));
         // Sin anime buscado desde la Lista no se sabe a qué anime aplicarlo.
         pulsar(&mut app, KeyCode::Char('s'));
@@ -976,25 +925,9 @@ mod tests {
 
     #[tokio::test]
     async fn se_ve_el_panel_y_el_dialogo() {
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let sesion = Sesion {
-            token: "x".into(),
-            usuario_id: 1,
-            usuario: "prueba".into(),
-        };
-        let config = Config {
-            servidor: Some(crate::config::ConfigServidor {
-                url: "http://127.0.0.1:1".into(),
-                token: "x".into(),
-            }),
-            ..Default::default()
-        };
-        let mut app = App::new(sesion, config, tx, Picker::halfblocks());
+        let mut app = app_con(config_con_servidor());
         app.seccion = Seccion::Torrents;
-        let rs = aw_comun::nyaa::parsear_rss(include_str!(
-            "../../../../aw-comun/tests/datos/nyaa_rss.xml"
-        ));
-        app.nyaa_recibido(0, Ok(rs));
+        app.nyaa_recibido(0, Ok(rss()));
         // Un torrent con grupo y episodio.
         let pos = app
             .torrents
@@ -1017,13 +950,11 @@ mod tests {
             resolucion: Some("1080p".into()),
             desde_episodio: 11,
             descargados: vec![11, 12],
-            revisado: Some(crate::lista::ahora() - 120),
+            revisado: Some(aw_comun::ahora() - 120),
             estado: Some("al día".into()),
         }];
         pulsar(&mut app, KeyCode::Char('s'));
-        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(130, 40)).unwrap();
-        t.draw(|f| crate::tui::vista::dibujar(f, &mut app)).unwrap();
-        let pantalla = format!("{}", t.backend());
+        let pantalla = pantalla(&mut app, 130, 40);
         if std::env::var("AW_VER").is_ok() {
             println!("{pantalla}");
         }
@@ -1038,9 +969,7 @@ mod tests {
     #[test]
     fn orden_por_fecha_y_menu() {
         let mut app = app();
-        let rs = aw_comun::nyaa::parsear_rss(include_str!(
-            "../../../../aw-comun/tests/datos/nyaa_rss.xml"
-        ));
+        let rs = rss();
         app.nyaa_recibido(0, Ok(rs));
         // Por defecto, lo más nuevo primero.
         let fechas: Vec<i64> = app.torrents.resultados.iter().map(|r| r.fecha).collect();
@@ -1058,36 +987,15 @@ mod tests {
     }
 
     fn viendo(id: u64, titulo: &str, progreso: u32) -> Entrada {
-        use aw_comun::anilist::{Media, Titulo};
-        Entrada {
-            id,
-            estado: Estado::Current,
-            progreso,
-            puntuacion: 0.0,
-            actualizado: 0,
-            media: Media {
-                id,
-                titulo: Titulo {
-                    preferido: titulo.into(),
-                    romaji: Some(titulo.into()),
-                    english: None,
-                    native: None,
-                },
-                episodios: Some(12),
-                formato: None,
-                emision: None,
-                proximo: None,
-                url: String::new(),
-                synonyms: vec![],
-            },
-        }
+        let mut e = entrada(id, titulo);
+        e.progreso = progreso;
+        e.media.titulo.romaji = Some(titulo.into());
+        e.media.episodios = Some(12);
+        e
     }
 
     fn resultado(id: u64, titulo: &str, fecha: i64) -> Resultado {
-        let mut r = aw_comun::nyaa::parsear_rss(include_str!(
-            "../../../../aw-comun/tests/datos/nyaa_rss.xml"
-        ))
-        .remove(0);
+        let mut r = rss().remove(0);
         r.id = id;
         r.titulo = titulo.into();
         r.fecha = fecha;
@@ -1258,6 +1166,7 @@ mod tests {
 /// `AW_VER=1 cargo test -p aw lo_ultimo_real -- --ignored --nocapture`
 #[cfg(test)]
 mod real {
+    use super::super::pruebas::{pantalla, sesion};
     use super::*;
 
     #[tokio::test]
@@ -1265,12 +1174,7 @@ mod real {
     async fn lo_ultimo_real() {
         let config = Config::cargar().unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let sesion = Sesion {
-            token: "x".into(),
-            usuario_id: 1,
-            usuario: "prueba".into(),
-        };
-        let mut app = App::new(sesion, config, tx, Picker::halfblocks());
+        let mut app = App::new(sesion(), config, tx, Picker::halfblocks()).con_datos_guardados();
         assert!(!app.entradas.is_empty(), "sin caché de la lista");
         app.seccion = Seccion::Torrents;
         app.tick_torrents(Instant::now());
@@ -1295,9 +1199,7 @@ mod real {
                 r.titulo.chars().take(88).collect::<String>()
             );
         }
-        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 30)).unwrap();
-        t.draw(|f| crate::tui::vista::dibujar(f, &mut app)).unwrap();
-        println!("{}", t.backend());
+        println!("{}", pantalla(&mut app, 140, 30));
     }
 }
 
@@ -1305,6 +1207,7 @@ mod real {
 /// `AW_PRUEBA_URL=… AW_PRUEBA_TOKEN=… cargo test -p aw torrents -- --ignored --nocapture`
 #[cfg(test)]
 mod integracion {
+    use super::super::pruebas::{pantalla, sesion};
     use super::*;
     use crate::config::ConfigServidor;
 
@@ -1322,12 +1225,7 @@ mod integracion {
             ..Default::default()
         };
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let sesion = Sesion {
-            token: "x".into(),
-            usuario_id: 1,
-            usuario: "prueba".into(),
-        };
-        let mut app = App::new(sesion, config, tx, Picker::halfblocks());
+        let mut app = App::new(sesion(), config, tx, Picker::halfblocks());
         app.seccion = Seccion::Torrents;
         app.torrents.objetivo = Some(Objetivo {
             media_id: 177637,
@@ -1368,8 +1266,6 @@ mod integracion {
             app.torrents.comprobacion(primero)
         );
         assert!(app.torrents.tiene_episodio(primero));
-        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 40)).unwrap();
-        t.draw(|f| crate::tui::vista::dibujar(f, &mut app)).unwrap();
-        println!("{}", t.backend());
+        println!("{}", pantalla(&mut app, 140, 40));
     }
 }

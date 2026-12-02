@@ -1,0 +1,97 @@
+//! Utilidades comunes de los tests de la interfaz.
+
+use aw_comun::anilist::{Entrada, Estado, Media, Titulo};
+use aw_comun::api::Archivo;
+use aw_comun::nyaa::Resultado;
+use crossterm::event::{Event, KeyCode};
+use ratatui_image::picker::Picker;
+
+use super::App;
+use crate::config::{Config, ConfigServidor, Sesion};
+
+pub fn sesion() -> Sesion {
+    Sesion {
+        token: "x".into(),
+        usuario_id: 1,
+        usuario: "prueba".into(),
+    }
+}
+
+/// App con esa configuración, sin nada cargado del disco.
+pub fn app_con(config: Config) -> App {
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    App::new(sesion(), config, tx, Picker::halfblocks())
+}
+
+/// Configuración con un servidor al que las peticiones no llegan.
+pub fn config_con_servidor() -> Config {
+    Config {
+        servidor: Some(ConfigServidor {
+            url: "http://127.0.0.1:9".into(),
+            token: "t".into(),
+        }),
+        ..Default::default()
+    }
+}
+
+pub fn pulsar(app: &mut App, codigo: KeyCode) {
+    app.evento(Event::Key(codigo.into()));
+}
+
+/// Entrada «Viendo» sin progreso ni datos extra; los tests cambian lo que necesiten.
+pub fn entrada(id: u64, titulo: &str) -> Entrada {
+    Entrada {
+        id,
+        estado: Estado::Current,
+        progreso: 0,
+        puntuacion: 0.0,
+        actualizado: 0,
+        media: Media {
+            id,
+            titulo: Titulo {
+                preferido: titulo.into(),
+                romaji: None,
+                english: None,
+                native: None,
+            },
+            episodios: None,
+            formato: None,
+            emision: None,
+            proximo: None,
+            url: String::new(),
+            synonyms: vec![],
+        },
+    }
+}
+
+/// Archivo de la biblioteca sin identificar, con el análisis de su nombre.
+pub fn archivo(ruta: &str) -> Archivo {
+    let analisis = aw_comun::nombre::analizar(aw_comun::api::nombre_de(ruta));
+    Archivo {
+        ruta: ruta.into(),
+        tamaño: 1,
+        modificado: 0,
+        episodio: analisis.episodio,
+        analisis,
+        media_id: None,
+        titulo_anime: None,
+        origen: None,
+        ignorado: false,
+        descargando: None,
+        subs: None,
+    }
+}
+
+/// Resultados de nyaa de ejemplo.
+pub fn rss() -> Vec<Resultado> {
+    aw_comun::nyaa::parsear_rss(include_str!(
+        "../../../../aw-comun/tests/datos/nyaa_rss.xml"
+    ))
+}
+
+/// Dibuja la interfaz en un terminal de prueba y devuelve lo que se ve.
+pub fn pantalla(app: &mut App, ancho: u16, alto: u16) -> String {
+    let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(ancho, alto)).unwrap();
+    t.draw(|f| crate::tui::vista::dibujar(f, app)).unwrap();
+    format!("{}", t.backend())
+}

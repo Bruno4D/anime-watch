@@ -1,7 +1,7 @@
 //! Organizar la biblioteca en una carpeta por anime y borrar episodios del servidor: archivos marcados en la Biblioteca o los episodios ya
 //! vistos de un anime desde la Lista o la ficha. Siempre con confirmación.
 
-use aw_comun::api::ResultadoBorrar;
+use aw_comun::api::{PeticionOrganizar, nombre_de};
 
 use super::*;
 
@@ -107,7 +107,6 @@ impl App {
     /// Todos los archivos del anime y, en sus carpetas, los extras ignorados (openings,
     /// endings…) si no hay nada de otro anime, para que las carpetas queden vacías.
     fn borrar_anime(&mut self, id: u64, titulo: String) {
-        let carpeta = |ruta: &str| ruta.rsplit_once('/').map_or("", |(c, _)| c).to_string();
         let del_anime: Vec<&Archivo> = self
             .archivos
             .iter()
@@ -116,16 +115,15 @@ impl App {
         if del_anime.is_empty() {
             return self.avisar(format!("No hay nada de «{titulo}» en el servidor"));
         }
-        let carpetas: std::collections::HashSet<String> =
-            del_anime.iter().map(|a| carpeta(&a.ruta)).collect();
         // Carpetas en las que todo es de este anime o está ignorado (la raíz nunca).
-        let limpias: std::collections::HashSet<&String> = carpetas
+        let limpias: HashSet<&str> = del_anime
             .iter()
+            .map(|a| a.carpeta())
             .filter(|c| !c.is_empty())
             .filter(|c| {
                 self.archivos
                     .iter()
-                    .filter(|a| &carpeta(&a.ruta) == *c)
+                    .filter(|a| a.carpeta() == *c)
                     .all(|a| a.media_id == Some(id) || a.ignorado)
             })
             .collect();
@@ -134,10 +132,10 @@ impl App {
             .archivos
             .iter()
             .filter(|a| a.ignorado && a.media_id != Some(id))
-            .filter(|a| limpias.contains(&carpeta(&a.ruta)))
+            .filter(|a| limpias.contains(a.carpeta()))
             .map(|a| a.ruta.clone())
             .collect();
-        rutas.extend(extras.iter().cloned());
+        rutas.extend_from_slice(&extras);
         let mut avisos = Vec::new();
         if !extras.is_empty() {
             avisos.push(format!(
@@ -205,12 +203,7 @@ impl App {
         };
         const MOSTRAR: usize = 10;
         let mut lineas: Vec<String> = avisos;
-        lineas.extend(
-            rutas
-                .iter()
-                .take(MOSTRAR)
-                .map(|r| r.rsplit('/').next().unwrap_or(r).to_string()),
-        );
+        lineas.extend(rutas.iter().take(MOSTRAR).map(|r| nombre_de(r).to_string()));
         if n > MOSTRAR {
             lineas.push(format!("…y {} más", n - MOSTRAR));
         }
@@ -226,16 +219,14 @@ impl App {
         if !matches!(t.code, KeyCode::Char('s') | KeyCode::Char('S')) {
             return self.avisar("Borrado cancelado".into());
         }
-        let Some(servidor) = self.servidor.clone() else {
-            return;
-        };
-        let tx = self.tx.clone();
         let rutas = c.rutas;
-        self.avisar(format!("Borrando {} archivo(s)…", rutas.len()));
-        tokio::spawn(async move {
-            let r = servidor.borrar(rutas).await.map_err(|e| format!("{e:#}"));
-            let _ = tx.send(Mensaje::Borrado(r));
-        });
+        let aviso = format!("Borrando {} archivo(s)…", rutas.len());
+        if self.al_servidor(
+            move |s| async move { s.borrar(rutas).await },
+            Mensaje::Borrado,
+        ) {
+            self.avisar(aviso);
+        }
     }
 
     pub(super) fn borrado_recibido(&mut self, r: Result<ResultadoBorrar, String>) {
@@ -254,7 +245,7 @@ impl App {
                         "Borrados {}, fallaron {}: {} ({motivo})",
                         r.borrados.len(),
                         r.errores.len(),
-                        ruta.rsplit('/').next().unwrap_or(ruta)
+                        nombre_de(ruta)
                     )),
                 }
                 self.refrescar_biblioteca();
@@ -267,23 +258,19 @@ impl App {
 impl App {
     /// Biblioteca, `o`: pedir al servidor qué movería para dejar una carpeta por anime.
     pub(super) fn pedir_plan_organizar(&mut self) {
-        let Some(servidor) = self.servidor.clone() else {
-            return self.avisar_error("No hay servidor configurado".into());
-        };
         let peticion = self.peticion_organizar();
-        self.avisar("Preparando la organización…".into());
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let r = servidor
-                .organizar_plan(&peticion)
-                .await
-                .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(Mensaje::PlanOrganizar(r));
-        });
+        if self.al_servidor(
+            move |s| async move { s.organizar_plan(&peticion).await },
+            Mensaje::PlanOrganizar,
+        ) {
+            self.avisar("Preparando la organización…".into());
+        } else {
+            self.avisar_error("No hay servidor configurado".into());
+        }
     }
 
     /// Nombre de carpeta de cada anime: el título que ves (el mismo que usan las descargas).
-    fn peticion_organizar(&self) -> aw_comun::api::PeticionOrganizar {
+    fn peticion_organizar(&self) -> PeticionOrganizar {
         let mut titulos: HashMap<u64, String> = HashMap::new();
         for (id, f) in &self.fichas {
             if let Carga::Lista(f) = f {
@@ -293,13 +280,10 @@ impl App {
         for e in &self.entradas {
             titulos.insert(e.media.id, e.media.titulo.preferido.clone());
         }
-        aw_comun::api::PeticionOrganizar { titulos }
+        PeticionOrganizar { titulos }
     }
 
-    pub(super) fn plan_organizar_recibido(
-        &mut self,
-        r: Result<aw_comun::api::PlanOrganizar, String>,
-    ) {
+    pub(super) fn plan_organizar_recibido(&mut self, r: Result<PlanOrganizar, String>) {
         match r {
             Ok(p) if p.movimientos.is_empty() => {
                 let extra = if p.omitidos.is_empty() {
@@ -317,30 +301,21 @@ impl App {
         }
     }
 
-    pub(super) fn tecla_organizar(&mut self, t: KeyEvent, _plan: aw_comun::api::PlanOrganizar) {
+    pub(super) fn tecla_organizar(&mut self, t: KeyEvent, _plan: PlanOrganizar) {
         if !matches!(t.code, KeyCode::Char('s') | KeyCode::Char('S')) {
             return self.avisar("No se ha movido nada".into());
         }
-        let Some(servidor) = self.servidor.clone() else {
-            return;
-        };
         // El servidor rehace el plan con los datos del momento (no se fía de rutas del cliente).
         let peticion = self.peticion_organizar();
-        self.avisar("Organizando la biblioteca…".into());
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let r = servidor
-                .organizar(&peticion)
-                .await
-                .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(Mensaje::Organizado(r));
-        });
+        if self.al_servidor(
+            move |s| async move { s.organizar(&peticion).await },
+            Mensaje::Organizado,
+        ) {
+            self.avisar("Organizando la biblioteca…".into());
+        }
     }
 
-    pub(super) fn organizado_recibido(
-        &mut self,
-        r: Result<aw_comun::api::ResultadoOrganizar, String>,
-    ) {
+    pub(super) fn organizado_recibido(&mut self, r: Result<ResultadoOrganizar, String>) {
         match r {
             Ok(r) if r.errores.is_empty() => {
                 self.avisar(format!("Organizado: {} archivo(s) movido(s)", r.movidos))
@@ -351,7 +326,7 @@ impl App {
                     "{} movido(s), {} con error (p. ej. {}: {motivo})",
                     r.movidos,
                     r.errores.len(),
-                    ruta.rsplit('/').next().unwrap_or(ruta)
+                    nombre_de(ruta)
                 ))
             }
             Err(e) => self.avisar_error(format!("No se pudo organizar: {e}")),

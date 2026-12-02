@@ -72,6 +72,8 @@ impl App {
         let Some(i) = self.entradas.iter().position(|e| e.media.id == media_id) else {
             return;
         };
+        // Antes de cambiar nada: el cambio de estado puede sacarla de la pestaña.
+        let id_sel = self.seleccionada().map(|e| e.media.id);
         let entrada = &mut self.entradas[i];
         let titulo = entrada.media.titulo.preferido.clone();
         // Al reempezar algo completado, el episodio 1 visto lo pasa a «Reviendo».
@@ -92,7 +94,6 @@ impl App {
         };
         let Some(cambios) = cambios else { return };
         let estado = entrada.estado;
-        let id_sel = self.seleccionada().map(|e| e.media.id);
         self.encolar(media_id, cambios);
         self.avisar(format!(
             "«{titulo}»: episodio {episodio} visto ({})",

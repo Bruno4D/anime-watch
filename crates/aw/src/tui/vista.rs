@@ -7,7 +7,8 @@ use ratatui::{
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span},
     widgets::{
-        Block, BorderType, Cell, Clear, List, ListItem, Padding, Paragraph, Row, Table, Tabs, Wrap,
+        Block, BorderType, Cell, Clear, List, ListItem, ListState, Padding, Paragraph, Row, Table,
+        Tabs, Wrap,
     },
 };
 use std::collections::HashMap;
@@ -15,7 +16,10 @@ use std::collections::HashMap;
 use ratatui_image::picker::Picker;
 use ratatui_image::{FilterType, Image, Resize};
 
-use super::app::{App, Carga, EstadoServidor, Grupo, Modo, Orden, OrdenTorrents, Portada, Seccion};
+use super::app::{
+    App, Carga, Confirmacion, EstadoServidor, Grupo, Modo, Orden, OrdenTorrents, Portada, Seccion,
+};
+use aw_comun::api::PlanOrganizar;
 
 mod biblioteca;
 mod torrents;
@@ -80,42 +84,12 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
             f.render_stateful_widget(lista, area, estado);
         }
         Modo::Orden(estado) => {
-            let area = centrado(f.area(), 66, Orden::TODOS.len() as u16 + 2);
-            let items: Vec<ListItem> = Orden::TODOS
-                .iter()
-                .enumerate()
-                .map(|(i, o)| {
-                    ListItem::new(Line::from(vec![
-                        Span::raw(format!("{} {:<18}", i + 1, primera_mayuscula(o.nombre()))),
-                        Span::styled(o.descripcion(), Style::new().dark_gray()),
-                    ]))
-                })
-                .collect();
-            let lista = List::new(items)
-                .block(bloque(" Ordenar por "))
-                .highlight_style(Style::new().fg(ACENTO).bold().reversed())
-                .highlight_symbol("› ");
-            f.render_widget(Clear, area);
-            f.render_stateful_widget(lista, area, estado);
+            let opciones = Orden::TODOS.map(|o| (o.nombre(), o.descripcion()));
+            dibujar_menu_orden(f, estado, &opciones, 18, 66);
         }
         Modo::OrdenTorrents(estado) => {
-            let area = centrado(f.area(), 70, OrdenTorrents::TODOS.len() as u16 + 2);
-            let items: Vec<ListItem> = OrdenTorrents::TODOS
-                .iter()
-                .enumerate()
-                .map(|(i, o)| {
-                    ListItem::new(Line::from(vec![
-                        Span::raw(format!("{} {:<14}", i + 1, primera_mayuscula(o.nombre()))),
-                        Span::styled(o.descripcion(), Style::new().dark_gray()),
-                    ]))
-                })
-                .collect();
-            let lista = List::new(items)
-                .block(bloque(" Ordenar por "))
-                .highlight_style(Style::new().fg(ACENTO).bold().reversed())
-                .highlight_symbol("› ");
-            f.render_widget(Clear, area);
-            f.render_stateful_widget(lista, area, estado);
+            let opciones = OrdenTorrents::TODOS.map(|o| (o.nombre(), o.descripcion()));
+            dibujar_menu_orden(f, estado, &opciones, 14, 70);
         }
         Modo::Puntuacion(texto) => {
             let area = centrado(f.area(), 30, 3);
@@ -143,6 +117,106 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
         Modo::Ayuda => dibujar_ayuda(f),
         Modo::Normal | Modo::Filtro => {}
     }
+}
+
+/// Menú «Ordenar por»: número, nombre (de `ancho_nombre`) y descripción de cada opción.
+fn dibujar_menu_orden(
+    f: &mut Frame,
+    estado: &mut ListState,
+    opciones: &[(&str, &str)],
+    ancho_nombre: usize,
+    ancho: u16,
+) {
+    let area = centrado(f.area(), ancho, opciones.len() as u16 + 2);
+    let items: Vec<ListItem> = opciones
+        .iter()
+        .enumerate()
+        .map(|(i, (nombre, descripcion))| {
+            ListItem::new(Line::from(vec![
+                Span::raw(format!(
+                    "{} {:<ancho_nombre$}",
+                    i + 1,
+                    primera_mayuscula(nombre)
+                )),
+                Span::styled(*descripcion, Style::new().dark_gray()),
+            ]))
+        })
+        .collect();
+    let lista = List::new(items)
+        .block(bloque(" Ordenar por "))
+        .highlight_style(Style::new().fg(ACENTO).bold().reversed())
+        .highlight_symbol("› ");
+    f.render_widget(Clear, area);
+    f.render_stateful_widget(lista, area, estado);
+}
+
+/// Marcas de una fila de tabla: la seleccionada se abre con «›» y se cierra con «‹», y en
+/// ella el texto atenuado se aclara para que se lea sobre el fondo de la selección.
+struct MarcasFila {
+    apertura: Span<'static>,
+    cierre: Cell<'static>,
+    tenue: Style,
+}
+
+fn marcas_fila(elegida: bool) -> MarcasFila {
+    MarcasFila {
+        apertura: if elegida {
+            Span::styled(" › ", Style::new().fg(ACENTO))
+        } else {
+            Span::raw(" ")
+        },
+        cierre: Cell::from(if elegida { "‹ " } else { "" }).style(Style::new().fg(ACENTO)),
+        tenue: if elegida {
+            Style::new().fg(Color::Gray)
+        } else {
+            Style::new().dark_gray()
+        },
+    }
+}
+
+/// Estilo de la fila seleccionada en las tablas.
+fn estilo_seleccion() -> Style {
+    Style::new()
+        .bg(FONDO_SELECCION)
+        .add_modifier(Modifier::BOLD)
+}
+
+/// Recuadro discreto del panel de detalle bajo las tablas.
+fn bloque_detalle() -> Block<'static> {
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().dark_gray())
+        .padding(Padding::horizontal(1))
+}
+
+/// Mensaje gris centrado en `area` (tabla vacía, cargando…).
+fn mensaje_centrado(f: &mut Frame, area: Rect, texto: &str) {
+    let ancho = (texto.chars().count() as u16).min(area.width.saturating_sub(4));
+    let area = centrado(area, ancho, 2);
+    f.render_widget(
+        Paragraph::new(texto).dark_gray().wrap(Wrap { trim: true }),
+        area,
+    );
+}
+
+/// Ventana emergente centrada con texto, de hasta `ancho_max` columnas y `alto` filas.
+fn dibujar_dialogo(
+    f: &mut Frame,
+    bloque: Block,
+    lineas: Vec<Line>,
+    ancho_max: u16,
+    alto: u16,
+    recortar: bool,
+) {
+    let ancho = f.area().width.saturating_sub(4).min(ancho_max);
+    let area = centrado(f.area(), ancho, alto);
+    f.render_widget(Clear, area);
+    f.render_widget(
+        Paragraph::new(lineas)
+            .block(bloque.padding(Padding::new(2, 2, 1, 0)))
+            .wrap(Wrap { trim: recortar }),
+        area,
+    );
 }
 
 fn primera_mayuscula(s: &str) -> String {
@@ -264,19 +338,11 @@ fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
         .enumerate()
         .map(|(pos, &i)| {
             let e = &app.entradas[i];
-            // En la fila seleccionada, el texto atenuado se aclara para que se lea sobre el fondo.
-            let tenue = if seleccion == Some(pos) {
-                Style::new().fg(Color::Gray)
-            } else {
-                Style::new().dark_gray()
-            };
-            // Solo la fila seleccionada se abre con «›» (y se cierra con «‹» al final);
-            // el resto queda pegado a la izquierda.
-            let apertura = if seleccion == Some(pos) {
-                Span::styled(" › ", Style::new().fg(ACENTO))
-            } else {
-                Span::raw(" ")
-            };
+            let MarcasFila {
+                apertura,
+                cierre,
+                tenue,
+            } = marcas_fila(seleccion == Some(pos));
             let mut titulo = vec![apertura, indicador(lista::emision(e))];
             if e.estado == Estado::Repeating {
                 titulo.push(Span::styled("↻ ", Style::new().fg(COLOR_REVIENDO)));
@@ -297,9 +363,7 @@ fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
                 Cell::from(Line::from(lista::texto_puntuacion(e)).alignment(Alignment::Right)),
                 Cell::from(formato.to_string()),
                 Cell::from(Span::styled(lista::texto_proximo(e), tenue)),
-                // Cierre de la selección: › … ‹
-                Cell::from(if seleccion == Some(pos) { "‹ " } else { "" })
-                    .style(Style::new().fg(ACENTO)),
+                cierre,
             ])
         })
         .collect();
@@ -354,11 +418,7 @@ fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
     .header(cabecera)
     .column_spacing(2)
     .block(bloque(&titulo).title_bottom(leyenda).title_bottom(orden))
-    .row_highlight_style(
-        Style::new()
-            .bg(FONDO_SELECCION)
-            .add_modifier(Modifier::BOLD),
-    );
+    .row_highlight_style(estilo_seleccion());
 
     f.render_stateful_widget(tabla, area, &mut app.tabla);
 
@@ -370,8 +430,7 @@ fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
         } else {
             "No hay nada aquí."
         };
-        let area = centrado(area, texto.chars().count() as u16, 1);
-        f.render_widget(Paragraph::new(texto).dark_gray(), area);
+        mensaje_centrado(f, area, texto);
     }
 }
 
@@ -396,10 +455,7 @@ fn texto_servidor<'a>(app: &App, e: &Entrada) -> Span<'a> {
 }
 
 fn dibujar_detalle(f: &mut Frame, app: &App, area: Rect) {
-    let bloque = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(Style::new().dark_gray())
-        .padding(Padding::horizontal(1));
+    let bloque = bloque_detalle();
     let Some(e) = app.seleccionada() else {
         f.render_widget(bloque, area);
         return;
@@ -475,8 +531,7 @@ fn dibujar_ficha(f: &mut Frame, app: &mut App, area: Rect) {
                 _ => "Cargando ficha…".to_string(),
             };
             f.render_widget(bloque(" Ficha "), area);
-            let area = centrado(area, texto.chars().count() as u16, 1);
-            f.render_widget(Paragraph::new(texto).dark_gray(), area);
+            mensaje_centrado(f, area, &texto);
             return;
         }
     };
@@ -871,11 +926,11 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
     );
 }
 
-fn dibujar_plan_organizar(f: &mut Frame, p: &aw_comun::api::PlanOrganizar) {
+fn dibujar_plan_organizar(f: &mut Frame, p: &PlanOrganizar) {
     // Cuántos archivos van a cada carpeta.
     let mut carpetas: Vec<(String, usize)> = Vec::new();
     for m in &p.movimientos {
-        let c = m.hasta.rsplit_once('/').map_or("", |(c, _)| c).to_string();
+        let c = aw_comun::api::carpeta_de(&m.hasta).to_string();
         match carpetas.iter_mut().find(|(x, _)| *x == c) {
             Some((_, n)) => *n += 1,
             None => carpetas.push((c, 1)),
@@ -923,36 +978,23 @@ fn dibujar_plan_organizar(f: &mut Frame, p: &aw_comun::api::PlanOrganizar) {
             Style::new().fg(Color::Yellow),
         )));
     }
-    if !p.omitidos.is_empty() {
-        let (ruta, motivo) = &p.omitidos[0];
+    if let Some((ruta, motivo)) = p.omitidos.first() {
         lineas.push(Line::from(Span::styled(
             format!(
                 "No se moverán {} archivo(s) (p. ej. {}: {motivo}).",
                 p.omitidos.len(),
-                ruta.rsplit('/').next().unwrap_or(ruta)
+                aw_comun::api::nombre_de(ruta)
             ),
             Style::new().fg(Color::Gray),
         )));
     }
-    let ancho = f.area().width.saturating_sub(4).min(100);
     let alto = (lineas.len() as u16 + 6).min(f.area().height.saturating_sub(2));
-    let area = centrado(f.area(), ancho, alto);
-    f.render_widget(Clear, area);
-    f.render_widget(
-        Paragraph::new(lineas)
-            .block(
-                bloque(" Organizar la biblioteca ")
-                    .title_bottom(
-                        Line::from(" s mover · cualquier otra tecla: cancelar ").right_aligned(),
-                    )
-                    .padding(Padding::new(2, 2, 1, 0)),
-            )
-            .wrap(Wrap { trim: true }),
-        area,
-    );
+    let bloque = bloque(" Organizar la biblioteca ")
+        .title_bottom(Line::from(" s mover · cualquier otra tecla: cancelar ").right_aligned());
+    dibujar_dialogo(f, bloque, lineas, 100, alto, true);
 }
 
-fn dibujar_confirmacion(f: &mut Frame, c: &super::app::Confirmacion) {
+fn dibujar_confirmacion(f: &mut Frame, c: &Confirmacion) {
     let mut lineas = vec![
         Line::from(Span::styled(c.titulo.clone(), Style::new().bold())),
         Line::default(),
@@ -968,9 +1010,7 @@ fn dibujar_confirmacion(f: &mut Frame, c: &super::app::Confirmacion) {
         "Se borran del disco del servidor (con sus subtítulos externos). No se puede deshacer.",
         Style::new().fg(Color::Red),
     )));
-    let ancho = (f.area().width.saturating_sub(4)).min(100);
     let alto = lineas.len() as u16 + 4;
-    let area = centrado(f.area(), ancho, alto);
     let bloque = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(Color::Red))
@@ -981,15 +1021,8 @@ fn dibujar_confirmacion(f: &mut Frame, c: &super::app::Confirmacion) {
                 Span::raw(" borrar · cualquier otra tecla: cancelar "),
             ])
             .right_aligned(),
-        )
-        .padding(Padding::new(2, 2, 1, 0));
-    f.render_widget(Clear, area);
-    f.render_widget(
-        Paragraph::new(lineas)
-            .block(bloque)
-            .wrap(Wrap { trim: false }),
-        area,
-    );
+        );
+    dibujar_dialogo(f, bloque, lineas, 100, alto, false);
 }
 
 fn dibujar_ayuda(f: &mut Frame) {
@@ -1086,54 +1119,32 @@ fn dibujar_ayuda(f: &mut Frame) {
 #[cfg(test)]
 mod tests {
     use super::super::app::Portada;
+    use super::super::app::pruebas::{self, app_con, archivo, config_con_servidor};
     use super::*;
-    use crate::config::Sesion;
-    use aw_comun::anilist::{Media, ProximoEpisodio, Titulo};
+    use aw_comun::anilist::ProximoEpisodio;
     use crossterm::event::{Event, KeyCode};
     use ratatui::{Terminal, backend::TestBackend};
-    use ratatui_image::picker::Picker;
 
     fn entrada(id: u64, titulo: &str, estado: Estado, progreso: u32) -> Entrada {
-        Entrada {
-            id,
-            estado,
-            progreso,
-            puntuacion: 85.0,
-            actualizado: 0,
-            media: Media {
-                id,
-                titulo: Titulo {
-                    preferido: titulo.into(),
-                    romaji: Some(titulo.into()),
-                    english: Some(format!("{titulo} (EN)")),
-                    native: None,
-                },
-                episodios: Some(12),
-                formato: Some("TV".into()),
-                emision: Some("RELEASING".into()),
-                proximo: Some(ProximoEpisodio {
-                    episodio: 8,
-                    emision: 0,
-                }),
-                url: String::new(),
-                synonyms: vec![],
-            },
-        }
+        let mut e = pruebas::entrada(id, titulo);
+        e.estado = estado;
+        e.progreso = progreso;
+        e.puntuacion = 85.0;
+        let m = &mut e.media;
+        m.titulo.romaji = Some(titulo.into());
+        m.titulo.english = Some(format!("{titulo} (EN)"));
+        m.episodios = Some(12);
+        m.formato = Some("TV".into());
+        m.emision = Some("RELEASING".into());
+        m.proximo = Some(ProximoEpisodio {
+            episodio: 8,
+            emision: 0,
+        });
+        e
     }
 
     fn app() -> App {
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let sesion = Sesion {
-            token: "x".into(),
-            usuario_id: 1,
-            usuario: "prueba".into(),
-        };
-        let mut app = App::new(
-            sesion,
-            crate::config::Config::default(),
-            tx,
-            Picker::halfblocks(),
-        );
+        let mut app = app_con(crate::config::Config::default());
         app.entradas = vec![
             entrada(1, "Sousou no Frieren", Estado::Current, 5),
             entrada(2, "Dandadan", Estado::Current, 7),
@@ -1144,17 +1155,10 @@ mod tests {
         // Episodios en el servidor: Cowboy Bebop (progreso 3) tiene el 4 → verde;
         // Dandadan (progreso 7) tiene episodios sueltos pero no el 8.
         let archivo = |media_id: u64, ep: u32| aw_comun::api::Archivo {
-            ruta: format!("{media_id}-{ep}.mkv"),
-            tamaño: 1,
-            modificado: 0,
             analisis: Default::default(),
             media_id: Some(media_id),
-            titulo_anime: None,
             episodio: Some(ep),
-            origen: None,
-            ignorado: false,
-            descargando: None,
-            subs: None,
+            ..archivo(&format!("{media_id}-{ep}.mkv"))
         };
         app.descargados = crate::servidor::agrupar(&[
             archivo(4, 4),
@@ -1232,39 +1236,15 @@ mod tests {
 
     #[tokio::test]
     async fn dibuja_vincular_con_vista_previa() {
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let sesion = Sesion {
-            token: "x".into(),
-            usuario_id: 1,
-            usuario: "prueba".into(),
-        };
-        let config = crate::config::Config {
-            servidor: Some(crate::config::ConfigServidor {
-                url: "http://127.0.0.1:9".into(),
-                token: "t".into(),
-            }),
-            ..Default::default()
-        };
-        let mut app = App::new(sesion, config, tx, Picker::halfblocks());
+        let mut app = app_con(config_con_servidor());
         let ficha: Ficha =
             serde_json::from_str(include_str!("../../tests/ficha_frieren.json")).unwrap();
         let mut frieren = entrada(1, "Sousou no Frieren", Estado::Current, 5);
         frieren.media.id = ficha.id;
         app.entradas = vec![frieren];
-        let ruta = "Carpeta de prueba/[Grupo] Sousou no Frieren - 06 [1080p].mkv";
-        let analisis = aw_comun::nombre::analizar(ruta.rsplit('/').next().unwrap());
         app.archivos = vec![aw_comun::api::Archivo {
-            ruta: ruta.into(),
-            tamaño: 1,
-            modificado: 0,
             episodio: None,
-            analisis,
-            media_id: None,
-            titulo_anime: None,
-            origen: None,
-            ignorado: false,
-            descargando: None,
-            subs: None,
+            ..archivo("Carpeta de prueba/[Grupo] Sousou no Frieren - 06 [1080p].mkv")
         }];
         app.seccion = Seccion::Biblioteca;
         app.tabla_biblioteca.select(Some(0));

@@ -136,31 +136,22 @@ impl App {
 
     pub(super) fn ajustar_seleccion_biblioteca(&mut self) {
         let n = self.archivos_visibles().len();
-        match (n, self.tabla_biblioteca.selected()) {
-            (0, _) => self.tabla_biblioteca.select(None),
-            (_, None) => self.tabla_biblioteca.select(Some(0)),
-            (_, Some(s)) if s >= n => self.tabla_biblioteca.select(Some(n - 1)),
-            _ => {}
-        }
+        ajustar(&mut self.tabla_biblioteca, n);
     }
 
     // ---------- red ----------
 
     pub fn refrescar_biblioteca(&mut self) {
-        let Some(servidor) = self.servidor.clone() else {
+        if self.servidor.is_none() {
             self.proxima_biblioteca = Instant::now() + Duration::from_secs(3600 * 24 * 365);
             return;
-        };
+        }
         if self.cargando_biblioteca {
             return;
         }
         self.cargando_biblioteca = true;
         self.proxima_biblioteca = Instant::now() + INTERVALO_BIBLIOTECA;
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let r = servidor.biblioteca().await.map_err(|e| format!("{e:#}"));
-            let _ = tx.send(Mensaje::Biblioteca(r));
-        });
+        self.al_servidor(|s| async move { s.biblioteca().await }, Mensaje::Biblioteca);
     }
 
     pub(super) fn biblioteca_recibida(&mut self, r: Result<Biblioteca, String>) {
@@ -210,7 +201,7 @@ impl App {
             self.subs_vistos = Some(con_subs.collect());
             return;
         };
-        let hace_dos_dias = crate::lista::ahora() - 2 * 86400;
+        let hace_dos_dias = aw_comun::ahora() - 2 * 86400;
         let mut sin: Vec<String> = Vec::new();
         for a in &self.archivos {
             let Some(c) = &a.subs else { continue };
@@ -279,36 +270,35 @@ impl App {
         n: u64,
         r: Result<Vec<ResultadoBusqueda>, String>,
     ) {
-        let Modo::Vincular(v) = &mut self.modo else {
+        // Solo si el diálogo sigue abierto y es la respuesta de la última búsqueda.
+        if !matches!(&self.modo, Modo::Vincular(v) if v.peticion == n) {
+            return;
+        }
+        self.con_vinculo(|app, v| {
+            v.buscando = false;
+            match r {
+                Ok(rs) => {
+                    v.remotos = rs;
+                    v.error = None;
+                }
+                Err(e) => v.error = Some(e),
+            }
+            app.reconstruir_candidatos(v);
+        });
+    }
+
+    /// Ejecuta `f` con el diálogo de vincular abierto (sacándolo de `modo` mientras tanto).
+    fn con_vinculo(&mut self, f: impl FnOnce(&mut Self, &mut Vinculo)) {
+        let Modo::Vincular(mut v) = std::mem::replace(&mut self.modo, Modo::Normal) else {
             return;
         };
-        if v.peticion != n {
-            return; // respuesta de una búsqueda anterior
-        }
-        v.buscando = false;
-        match r {
-            Ok(rs) => {
-                v.remotos = rs;
-                v.error = None;
-            }
-            Err(e) => v.error = Some(e),
-        }
-        let Modo::Vincular(mut v) = std::mem::replace(&mut self.modo, Modo::Normal) else {
-            unreachable!()
-        };
-        self.reconstruir_candidatos(&mut v);
+        f(self, &mut v);
         self.modo = Modo::Vincular(v);
     }
 
     pub(super) fn tick_vincular(&mut self, ahora: Instant) {
-        let lista =
-            matches!(&self.modo, Modo::Vincular(v) if v.buscar_en.is_some_and(|t| t <= ahora));
-        if lista {
-            let Modo::Vincular(mut v) = std::mem::replace(&mut self.modo, Modo::Normal) else {
-                unreachable!()
-            };
-            self.buscar_en_anilist(&mut v);
-            self.modo = Modo::Vincular(v);
+        if matches!(&self.modo, Modo::Vincular(v) if v.buscar_en.is_some_and(|t| t <= ahora)) {
+            self.con_vinculo(Self::buscar_en_anilist);
         }
         let ficha = match &mut self.modo {
             Modo::Vincular(v) => match v.ficha_en {
@@ -336,14 +326,6 @@ impl App {
     /// Abre el archivo en mpv para ver de qué anime es (sin marcar nada como visto).
     fn ver_archivo(&mut self, archivo: &Archivo) {
         self.reproducir(archivo, 0, 0, archivo.nombre());
-    }
-
-    fn abrir_en_anilist(media_id: u64) {
-        let _ = std::process::Command::new("xdg-open")
-            .arg(format!("https://anilist.co/anime/{media_id}"))
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
     }
 
     /// Candidatos: coincidencias en tu lista, luego resultados de AniList y por último «ignorar».
@@ -433,9 +415,6 @@ impl App {
     }
 
     fn confirmar_vincular(&mut self, v: &Vinculo) {
-        let Some(servidor) = self.servidor.clone() else {
-            return;
-        };
         let Some(c) = v.elegido() else { return };
         let alcance = Alcance::TODOS[v.alcance.selected().unwrap_or(0)];
         let desfase = match (
@@ -455,28 +434,15 @@ impl App {
             titulo_anime: c.media_id.map(|_| c.titulo.clone()),
             desfase,
         };
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let r = servidor
-                .vincular(&peticion)
-                .await
-                .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(Mensaje::Vinculado(r));
-        });
+        self.al_servidor(
+            move |s| async move { s.vincular(&peticion).await },
+            Mensaje::Vinculado,
+        );
     }
 
     // ---------- teclado ----------
 
     pub(super) fn tecla_biblioteca(&mut self, t: KeyEvent) {
-        let n = self.archivos_visibles().len();
-        let sel = self.tabla_biblioteca.selected().unwrap_or(0);
-        let mover = |d: isize| {
-            if n == 0 {
-                None
-            } else {
-                Some((sel as isize + d).clamp(0, n as isize - 1) as usize)
-            }
-        };
         match t.code {
             KeyCode::Esc if !self.filtro_biblioteca.is_empty() => {
                 self.filtro_biblioteca.clear();
@@ -498,14 +464,10 @@ impl App {
                 *self.tabla_biblioteca.offset_mut() = 0;
                 self.ajustar_seleccion_biblioteca();
             }
-            KeyCode::Down | KeyCode::Char('j') => self.tabla_biblioteca.select(mover(1)),
-            KeyCode::Up | KeyCode::Char('k') => self.tabla_biblioteca.select(mover(-1)),
-            KeyCode::PageDown => self.tabla_biblioteca.select(mover(10)),
-            KeyCode::PageUp => self.tabla_biblioteca.select(mover(-10)),
-            KeyCode::Home | KeyCode::Char('g') => {
-                self.tabla_biblioteca.select(mover(-(n as isize)))
+            _ if let Some(d) = desplazamiento(&t) => {
+                let n = self.archivos_visibles().len();
+                mover(&mut self.tabla_biblioteca, n, d);
             }
-            KeyCode::End | KeyCode::Char('G') => self.tabla_biblioteca.select(mover(n as isize)),
             KeyCode::Enter | KeyCode::Char('v') => self.abrir_vincular(),
             KeyCode::Char('r') => self.refrescar_biblioteca(),
             KeyCode::Char('p') => {
@@ -534,7 +496,7 @@ impl App {
             match t.code {
                 KeyCode::Char('a') => {
                     if let Some(id) = v.elegido().and_then(|c| c.media_id) {
-                        Self::abrir_en_anilist(id);
+                        crate::abrir_url(&format!("https://anilist.co/anime/{id}"));
                     }
                     self.modo = Modo::Vincular(v);
                     return;
@@ -608,10 +570,9 @@ impl App {
 /// `AW_PRUEBA_URL=http://127.0.0.1:18081 AW_PRUEBA_TOKEN=… cargo test -p aw -- --ignored`
 #[cfg(test)]
 mod integracion {
+    use super::super::pruebas::{entrada, pantalla, pulsar, sesion};
     use super::*;
     use crate::config::ConfigServidor;
-    use aw_comun::anilist::{Media, Titulo};
-    use crossterm::event::Event;
     use tokio::sync::mpsc::UnboundedReceiver;
 
     async fn siguiente(rx: &mut UnboundedReceiver<Mensaje>) -> Mensaje {
@@ -619,10 +580,6 @@ mod integracion {
             .await
             .expect("tiempo agotado esperando un mensaje")
             .unwrap()
-    }
-
-    fn pulsar(app: &mut App, codigo: KeyCode) {
-        app.evento(Event::Key(codigo.into()));
     }
 
     #[tokio::test]
@@ -636,34 +593,13 @@ mod integracion {
         };
         config.reproductor.argumentos = vec!["--vo=null".into(), "--ao=null".into()];
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let sesion = Sesion {
-            token: "x".into(),
-            usuario_id: 1,
-            usuario: "prueba".into(),
-        };
-        let mut app = App::new(sesion, config, tx, Picker::halfblocks());
-        app.entradas = vec![Entrada {
-            id: 1,
-            estado: Estado::Current,
-            progreso: 2,
-            puntuacion: 0.0,
-            actualizado: 0,
-            media: Media {
-                id: 154587,
-                titulo: Titulo {
-                    preferido: "Sousou no Frieren".into(),
-                    romaji: None,
-                    english: None,
-                    native: None,
-                },
-                episodios: Some(28),
-                formato: Some("TV".into()),
-                emision: Some("FINISHED".into()),
-                proximo: None,
-                url: String::new(),
-                synonyms: vec![],
-            },
-        }];
+        let mut app = App::new(sesion(), config, tx, Picker::halfblocks());
+        let mut frieren = entrada(154587, "Sousou no Frieren");
+        frieren.progreso = 2;
+        frieren.media.episodios = Some(28);
+        frieren.media.formato = Some("TV".into());
+        frieren.media.emision = Some("FINISHED".into());
+        app.entradas = vec![frieren];
         app.tabla.select(Some(0));
 
         // 1. Biblioteca
@@ -711,12 +647,7 @@ mod integracion {
         if let Modo::Vincular(v) = &app.modo {
             assert!(v.candidatos.last().unwrap().media_id.is_none());
         }
-        let dibujar = |app: &mut App| {
-            let mut t =
-                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
-            t.draw(|f| crate::tui::vista::dibujar(f, app)).unwrap();
-            println!("{}", t.backend());
-        };
+        let dibujar = |app: &mut App| println!("{}", pantalla(app, 120, 30));
         // Corregir la búsqueda a mano, como haría el usuario.
         for _ in 0..40 {
             pulsar(&mut app, KeyCode::Backspace);
@@ -758,9 +689,7 @@ mod integracion {
             antes - 1
         );
 
-        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 24)).unwrap();
         app.vista_biblioteca = VistaBiblioteca::Todos;
-        t.draw(|f| crate::tui::vista::dibujar(f, &mut app)).unwrap();
-        println!("{}", t.backend());
+        println!("{}", pantalla(&mut app, 120, 24));
     }
 }

@@ -1,7 +1,6 @@
 //! Lógica sobre la lista que no depende de la interfaz.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
+use aw_comun::ahora;
 use aw_comun::anilist::{Cambios, Entrada, Estado};
 
 /// Aplica un nuevo progreso a la entrada (localmente) y devuelve los cambios a enviar a AniList,
@@ -137,14 +136,6 @@ pub fn emision(e: &Entrada) -> Emision {
         Some("CANCELLED") => Emision::Cancelado,
         _ => Emision::Desconocida,
     }
-}
-
-/// Marca de tiempo Unix actual.
-pub fn ahora() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 /// Cuántos episodios ya emitidos quedan por ver (si se sabe).

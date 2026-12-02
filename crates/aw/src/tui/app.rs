@@ -1,10 +1,13 @@
 //! Estado de la interfaz y manejo de teclas.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use aw_comun::anilist::{self, Cambios, Cliente, Entrada, Estado, Ficha, ResultadoBusqueda};
-use aw_comun::api::{Archivo, Biblioteca, Seguimiento};
+use aw_comun::api::{
+    Archivo, Biblioteca, Descarga, PlanOrganizar, ResultadoBorrar, ResultadoOrganizar, Seguimiento,
+};
+use aw_comun::nyaa;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use image::DynamicImage;
 use ratatui::layout::Size;
@@ -21,6 +24,8 @@ use crate::tui::campo::{Campo, Edicion};
 
 mod biblioteca;
 mod borrado;
+#[cfg(test)]
+pub(crate) mod pruebas;
 mod reproduccion;
 mod torrents;
 
@@ -51,19 +56,19 @@ pub enum Mensaje {
         episodio: u32,
         evento: reproductor::Evento,
     },
-    Borrado(Result<aw_comun::api::ResultadoBorrar, String>),
+    Borrado(Result<ResultadoBorrar, String>),
     /// Resultados de nyaa (con su número de petición).
-    Nyaa(u64, Result<Vec<aw_comun::nyaa::Resultado>, String>),
+    Nyaa(u64, Result<Vec<nyaa::Resultado>, String>),
     /// Comprobación de subtítulos de un torrent de nyaa (por id).
-    Comprobado(u64, Result<Option<aw_comun::nyaa::Comprobacion>, String>),
-    Descargas(Result<Vec<aw_comun::api::Descarga>, String>),
+    Comprobado(u64, Result<Option<nyaa::Comprobacion>, String>),
+    Descargas(Result<Vec<Descarga>, String>),
     Descargado(Result<(), String>),
     /// Respuesta al activar o desactivar una descarga automática (texto del aviso).
     Seguido(Result<String, String>),
     /// Anime de AniList para la ficha de un torrent (texto buscado, id encontrado).
     InfoTorrent(String, Result<Option<u64>, String>),
-    PlanOrganizar(Result<aw_comun::api::PlanOrganizar, String>),
-    Organizado(Result<aw_comun::api::ResultadoOrganizar, String>),
+    PlanOrganizar(Result<PlanOrganizar, String>),
+    Organizado(Result<ResultadoOrganizar, String>),
 }
 
 /// Estado de la conexión con aw-servidor.
@@ -142,7 +147,7 @@ pub enum Modo {
     Orden(ListState),
     OrdenTorrents(ListState),
     Grupos(Box<EditorGrupos>),
-    Organizar(Box<aw_comun::api::PlanOrganizar>),
+    Organizar(Box<PlanOrganizar>),
     Puntuacion(String),
     Vincular(Box<Vinculo>),
     Confirmar(Box<Confirmacion>),
@@ -234,11 +239,11 @@ pub struct App {
     pub filtro: Campo,
     pub filtro_biblioteca: Campo,
     /// Archivos marcados en la Biblioteca (para borrar varios a la vez).
-    pub marcados: std::collections::HashSet<String>,
+    pub marcados: HashSet<String>,
 
     // Torrents
     pub torrents: VistaTorrents,
-    config_descargas: crate::config::ConfigDescargas,
+    config_descargas: config::ConfigDescargas,
     pub orden: Orden,
     pub modo: Modo,
 
@@ -261,7 +266,7 @@ pub struct App {
     /// Anime con descarga automática (según el servidor).
     pub seguimientos: Vec<Seguimiento>,
     /// Archivos cuyos subtítulos ya se conocían (para avisar solo de lo nuevo).
-    subs_vistos: Option<std::collections::HashSet<String>>,
+    subs_vistos: Option<HashSet<String>>,
     pub vista_biblioteca: VistaBiblioteca,
     pub tabla_biblioteca: TableState,
     cargando_biblioteca: bool,
@@ -293,21 +298,12 @@ impl App {
             .as_ref()
             .map(|s| Servidor::new(&s.url, &s.token));
         let cliente = Cliente::new(Some(sesion.token.clone()));
-        let entradas = config::cargar_cache_lista().unwrap_or_default();
-        // Cambios que quedaron sin enviar en la sesión anterior: se envían enseguida.
-        let pendientes = config::cargar_pendientes()
-            .into_iter()
-            .map(|(id, cambios)| {
-                let enviar_en = Instant::now();
-                (id, Pendiente { cambios, enviar_en })
-            })
-            .collect();
-        let mut app = Self {
+        Self {
             sesion,
             cliente,
             tx,
             seccion: Seccion::Lista,
-            entradas,
+            entradas: Vec::new(),
             grupo: Grupo::Viendo,
             tabla: TableState::default(),
             filtro: Campo::default(),
@@ -341,16 +337,27 @@ impl App {
             busquedas: 0,
             config_reproductor: config.reproductor,
             reproduciendo: None,
-            pendientes,
+            pendientes: HashMap::new(),
             enviando: 0,
             cargando: false,
             aviso: None,
             saliendo: None,
             forzar_salida: false,
-        };
-        app.aplicar_pendientes_locales();
-        app.ajustar_seleccion();
-        app
+        }
+    }
+
+    /// Carga la lista guardada de la última vez (para arrancar al instante y sin conexión) y
+    /// los cambios que quedaron sin enviar, que se envían enseguida.
+    pub fn con_datos_guardados(mut self) -> Self {
+        self.entradas = config::cargar_cache_lista().unwrap_or_default();
+        let enviar_en = Instant::now();
+        self.pendientes = config::cargar_pendientes()
+            .into_iter()
+            .map(|(id, cambios)| (id, Pendiente { cambios, enviar_en }))
+            .collect();
+        self.aplicar_pendientes_locales();
+        self.ajustar_seleccion();
+        self
     }
 
     // ---------- consultas para la vista ----------
@@ -476,6 +483,28 @@ impl App {
             let r = cliente.guardar(media_id, &cambios).await;
             let _ = tx.send(Mensaje::Guardado(media_id, cambios, Box::new(r)));
         });
+    }
+
+    /// Lanza una petición a aw-servidor y manda su resultado a la interfaz como `mensaje`.
+    /// Devuelve false (sin hacer nada) si no hay servidor configurado.
+    fn al_servidor<T, F>(
+        &self,
+        peticion: impl FnOnce(Servidor) -> F + Send + 'static,
+        mensaje: impl FnOnce(Result<T, String>) -> Mensaje + Send + 'static,
+    ) -> bool
+    where
+        F: Future<Output = anyhow::Result<T>> + Send,
+        T: Send + 'static,
+    {
+        let Some(servidor) = self.servidor.clone() else {
+            return false;
+        };
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let r = peticion(servidor).await.map_err(|e| format!("{e:#}"));
+            let _ = tx.send(mensaje(r));
+        });
+        true
     }
 
     fn pedir_ficha(&mut self, media_id: u64) {
@@ -816,12 +845,7 @@ impl App {
 
     fn ajustar_seleccion(&mut self) {
         let n = self.visibles().len();
-        match (n, self.tabla.selected()) {
-            (0, _) => self.tabla.select(None),
-            (_, None) => self.tabla.select(Some(0)),
-            (_, Some(s)) if s >= n => self.tabla.select(Some(n - 1)),
-            _ => {}
-        }
+        ajustar(&mut self.tabla, n);
     }
 
     fn reseleccionar(&mut self, media_id: Option<u64>) {
@@ -840,12 +864,7 @@ impl App {
 
     fn mover(&mut self, delta: isize) {
         let n = self.visibles().len();
-        if n == 0 {
-            return;
-        }
-        let actual = self.tabla.selected().unwrap_or(0) as isize;
-        let nuevo = (actual + delta).clamp(0, n as isize - 1) as usize;
-        self.tabla.select(Some(nuevo));
+        mover(&mut self.tabla, n, delta);
     }
 
     fn cambiar_grupo(&mut self, i: usize) {
@@ -980,11 +999,7 @@ impl App {
                     None => self.seleccionada().map(|e| e.media.url.clone()),
                 };
                 if let Some(url) = url {
-                    let _ = std::process::Command::new("xdg-open")
-                        .arg(url)
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .spawn();
+                    crate::abrir_url(&url);
                 }
             }
             KeyCode::Char('r') => {
@@ -1016,12 +1031,7 @@ impl App {
                 self.cambiar_grupo(self.indice_grupo() + Grupo::TODOS.len() - 1)
             }
             KeyCode::Char(c @ '1'..='5') => self.cambiar_grupo(c as usize - '1' as usize),
-            KeyCode::Down | KeyCode::Char('j') => self.mover(1),
-            KeyCode::Up | KeyCode::Char('k') => self.mover(-1),
-            KeyCode::PageDown => self.mover(10),
-            KeyCode::PageUp => self.mover(-10),
-            KeyCode::Home | KeyCode::Char('g') => self.mover(isize::MIN / 2),
-            KeyCode::End | KeyCode::Char('G') => self.mover(isize::MAX / 2),
+            _ if let Some(d) = desplazamiento(&t) => self.mover(d),
             KeyCode::Enter | KeyCode::Char('i') => {
                 if let Some(id) = self.seleccionada().map(|e| e.media.id) {
                     self.abrir_ficha(id);
@@ -1144,6 +1154,41 @@ impl App {
     }
 }
 
+/// Deja la selección de una tabla de `n` filas dentro de los límites (la primera si no había).
+fn ajustar(tabla: &mut TableState, n: usize) {
+    match (n, tabla.selected()) {
+        (0, _) => tabla.select(None),
+        (_, None) => tabla.select(Some(0)),
+        (_, Some(s)) if s >= n => tabla.select(Some(n - 1)),
+        _ => {}
+    }
+}
+
+/// Mueve la selección de una tabla de `n` filas `delta` posiciones, sin salirse. Devuelve la
+/// nueva posición.
+fn mover(tabla: &mut TableState, n: usize, delta: isize) -> Option<usize> {
+    if n == 0 {
+        return None;
+    }
+    let actual = tabla.selected().unwrap_or(0).min(n - 1);
+    let nuevo = actual.saturating_add_signed(delta).min(n - 1);
+    tabla.select(Some(nuevo));
+    Some(nuevo)
+}
+
+/// Teclas de desplazamiento de las tablas: cuántas filas moverse.
+fn desplazamiento(t: &KeyEvent) -> Option<isize> {
+    Some(match t.code {
+        KeyCode::Down | KeyCode::Char('j') => 1,
+        KeyCode::Up | KeyCode::Char('k') => -1,
+        KeyCode::PageDown => 10,
+        KeyCode::PageUp => -10,
+        KeyCode::Home | KeyCode::Char('g') => isize::MIN,
+        KeyCode::End | KeyCode::Char('G') => isize::MAX,
+        _ => return None,
+    })
+}
+
 enum Menu {
     Abierto,
     Elegido(usize),
@@ -1173,46 +1218,22 @@ fn tecla_menu(t: KeyEvent, lista: &mut ListState, n: usize) -> Menu {
 
 #[cfg(test)]
 mod tests {
+    use super::pruebas::{app_con, archivo, config_con_servidor, pantalla, pulsar};
     use super::*;
-    use aw_comun::anilist::{Media, ProximoEpisodio, Titulo};
-    use crossterm::event::KeyCode;
+    use aw_comun::anilist::ProximoEpisodio;
 
     fn entrada(id: u64, titulo: &str, emision: &str, proximo: Option<i64>) -> Entrada {
-        Entrada {
-            id,
-            estado: Estado::Current,
-            progreso: 0,
-            puntuacion: 0.0,
-            actualizado: 0,
-            media: Media {
-                id,
-                titulo: Titulo {
-                    preferido: titulo.into(),
-                    romaji: None,
-                    english: None,
-                    native: None,
-                },
-                episodios: None,
-                formato: None,
-                emision: Some(emision.into()),
-                proximo: proximo.map(|t| ProximoEpisodio {
-                    episodio: 1,
-                    emision: t,
-                }),
-                url: String::new(),
-                synonyms: vec![],
-            },
-        }
+        let mut e = pruebas::entrada(id, titulo);
+        e.media.emision = Some(emision.into());
+        e.media.proximo = proximo.map(|t| ProximoEpisodio {
+            episodio: 1,
+            emision: t,
+        });
+        e
     }
 
     fn app() -> App {
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let sesion = Sesion {
-            token: "x".into(),
-            usuario_id: 1,
-            usuario: "prueba".into(),
-        };
-        let mut app = App::new(sesion, Config::default(), tx, Picker::halfblocks());
+        let mut app = app_con(Config::default());
         app.entradas = vec![
             entrada(1, "Zeta", "FINISHED", None),
             entrada(2, "Beta", "RELEASING", Some(500)),
@@ -1227,10 +1248,6 @@ mod tests {
             .iter()
             .map(|&i| app.entradas[i].media.titulo.preferido.as_str())
             .collect()
-    }
-
-    fn pulsar(app: &mut App, codigo: KeyCode) {
-        app.evento(Event::Key(codigo.into()));
     }
 
     #[test]
@@ -1266,36 +1283,17 @@ mod tests {
 
     fn archivo_de(ruta: &str, media_id: u64, ep: u32) -> Archivo {
         Archivo {
-            ruta: ruta.into(),
             tamaño: 1_073_741_824,
-            modificado: 0,
             analisis: Default::default(),
             media_id: Some(media_id),
-            titulo_anime: None,
             episodio: Some(ep),
-            origen: None,
-            ignorado: false,
-            descargando: None,
-            subs: None,
+            ..archivo(ruta)
         }
     }
 
     /// App con servidor configurado (las peticiones no llegan a hacerse en estos tests).
     fn app_con_servidor() -> App {
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let sesion = Sesion {
-            token: "x".into(),
-            usuario_id: 1,
-            usuario: "prueba".into(),
-        };
-        let config = Config {
-            servidor: Some(crate::config::ConfigServidor {
-                url: "http://127.0.0.1:9".into(),
-                token: "t".into(),
-            }),
-            ..Default::default()
-        };
-        let mut app = App::new(sesion, config, tx, Picker::halfblocks());
+        let mut app = app_con(config_con_servidor());
         let mut e = entrada(7, "Serie", "FINISHED", None);
         e.progreso = 2;
         app.entradas = vec![e];
@@ -1315,7 +1313,7 @@ mod tests {
         let mut app = app_con_servidor();
         let biblioteca = |subs: Option<Subs>| Biblioteca {
             archivos: vec![Archivo {
-                modificado: crate::lista::ahora(),
+                modificado: aw_comun::ahora(),
                 subs: subs.map(|s| Comprobacion {
                     subs: s,
                     confirmado: true,
@@ -1435,9 +1433,7 @@ mod tests {
             omitidos: vec![("c/04.mkv".into(), "se está descargando".into())],
             torrents: 1,
         })));
-        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 34)).unwrap();
-        t.draw(|f| crate::tui::vista::dibujar(f, &mut app)).unwrap();
-        let pantalla = format!("{}", t.backend());
+        let pantalla = pantalla(&mut app, 110, 34);
         for texto in [
             "Se moverán 3 archivo(s) a 2 carpeta(s)",
             "Sousou no Frieren/  (2)",
@@ -1494,21 +1490,10 @@ mod tests {
     #[test]
     fn filtro_de_la_biblioteca() {
         let mut app = app();
-        let archivo = |ruta: &str, media_id: Option<u64>| {
-            let analisis = aw_comun::nombre::analizar(ruta.rsplit('/').next().unwrap());
-            Archivo {
-                ruta: ruta.into(),
-                tamaño: 1,
-                modificado: 0,
-                episodio: analisis.episodio,
-                analisis,
-                media_id,
-                titulo_anime: media_id.map(|_| "Beta (anime)".into()),
-                origen: None,
-                ignorado: false,
-                descargando: None,
-                subs: None,
-            }
+        let archivo = |ruta: &str, media_id: Option<u64>| Archivo {
+            media_id,
+            titulo_anime: media_id.map(|_| "Beta (anime)".into()),
+            ..archivo(ruta)
         };
         app.archivos = vec![
             archivo(
