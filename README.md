@@ -158,7 +158,7 @@ token = "el token de /etc/aw-servidor/config.toml"
 
 [reproductor]
 # mpv = "mpv"
-# argumentos = ["--fullscreen"]
+# argumentos = ["--fullscreen"]   # aw ya pasa --hwdec=auto-safe; "--hwdec=no" lo quita
 # umbral_visto = 0.85        # a partir del 85 % el episodio cuenta como visto
 ```
 

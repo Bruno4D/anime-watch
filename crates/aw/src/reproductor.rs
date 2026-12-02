@@ -80,6 +80,11 @@ async fn reproducir_(
         .arg(format!("--input-ipc-server={}", socket.display()))
         .arg(format!("--include={}", opciones.0.display()))
         .arg(format!("--force-media-title={}", peticion.titulo))
+        // mpv decodifica por software si no se le dice otra cosa, y un HEVC 1080p de 10 bits
+        // puede no llegar a tiempo (tirones). auto-safe usa el hardware solo donde va bien.
+        // Solo si el mpv.conf del usuario no elige ya (lo de la línea de órdenes manda), y antes
+        // de `argumentos` para que se pueda cambiar desde [reproductor].
+        .args((!hwdec_en_mpv_conf()).then_some("--hwdec=auto-safe"))
         .args(&config.argumentos)
         .arg("--")
         .arg(&peticion.url)
@@ -132,6 +137,32 @@ async fn reproducir_(
         let _ = std::fs::remove_file(&socket);
     }
     Ok(())
+}
+
+/// ¿Elige el `mpv.conf` del usuario cómo decodificar (`hwdec=…`)?
+fn hwdec_en_mpv_conf() -> bool {
+    let dir = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("mpv"))
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .map(|d| d.join("mpv"))
+    };
+    dir.and_then(|d| std::fs::read_to_string(d.join("mpv.conf")).ok())
+        .is_some_and(|t| elige_hwdec(&t))
+}
+
+/// ¿Hay una opción `hwdec` en este mpv.conf (fuera de los perfiles)?
+fn elige_hwdec(conf: &str) -> bool {
+    conf.lines()
+        .map(str::trim)
+        .take_while(|l| !l.starts_with('['))
+        .any(|l| {
+            let l = l.strip_prefix("--").unwrap_or(l);
+            l.strip_prefix("hwdec")
+                .is_some_and(|r| r.trim_start().starts_with('='))
+        })
 }
 
 /// Archivo temporal (permisos 600) con la cabecera de autenticación para mpv. Se borra al
@@ -202,6 +233,15 @@ mod tests {
         assert!(ArchivoOpciones::crear(&ruta, "a\"\nb").is_err());
         assert!(!ruta.exists());
         std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn hwdec_del_mpv_conf() {
+        assert!(elige_hwdec("slang=es\nhwdec=vaapi\n"));
+        assert!(elige_hwdec("  hwdec = no"));
+        assert!(!elige_hwdec("# hwdec=vaapi\nhwdec-codecs=all\n"));
+        assert!(!elige_hwdec("slang=es\n[perfil]\nhwdec=vaapi\n"));
+        assert!(!elige_hwdec(""));
     }
 
     #[test]
