@@ -263,6 +263,20 @@ pub fn guardar_pendientes(pendientes: &HashMap<u64, Cambios>) -> Result<()> {
     escribir(&ruta, &serde_json::to_vec(pendientes)?, false)
 }
 
+fn ruta_posiciones() -> Result<PathBuf> {
+    Ok(dirs()?.cache_dir().join("posiciones.json"))
+}
+
+/// Por dónde ibas en cada episodio a medias (ver `posiciones`).
+pub fn cargar_posiciones<T: serde::de::DeserializeOwned>() -> Option<T> {
+    let texto = fs::read_to_string(ruta_posiciones().ok()?).ok()?;
+    serde_json::from_str(&texto).ok()
+}
+
+pub fn guardar_posiciones(posiciones: &impl Serialize) -> Result<()> {
+    escribir(&ruta_posiciones()?, &serde_json::to_vec(posiciones)?, false)
+}
+
 fn ruta_portada(media_id: u64) -> Result<PathBuf> {
     Ok(dirs()?
         .cache_dir()

@@ -194,7 +194,8 @@ Un `*` amarillo indica un cambio aún no enviado a AniList.
 
 `p` reproduce en mpv el siguiente episodio (desde la lista o la ficha). Al pasar el 85 % se
 marca como visto en AniList, con los cambios de estado automáticos (Pendiente → Viendo,
-último episodio → Completado; empezar de nuevo algo completado → Reviendo).
+último episodio → Completado; empezar de nuevo algo completado → Reviendo). Si cierras mpv a
+mitad de episodio, la próxima vez sigue por donde ibas (unos segundos antes).
 
 `Intro` abre la **ficha** del anime: portada, sinopsis, géneros, títulos alternativos,
 etiquetas, estudio, fechas, episodios en el servidor y relacionados (navegables con

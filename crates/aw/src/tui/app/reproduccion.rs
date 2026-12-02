@@ -1,6 +1,7 @@
 //! Reproducir episodios del servidor en mpv y marcarlos como vistos en AniList.
 
 use super::*;
+use crate::posiciones;
 use crate::reproductor::{Evento, Peticion};
 
 impl App {
@@ -39,10 +40,14 @@ impl App {
             return self.avisar_error("Ya hay un episodio abierto en mpv".into());
         }
         self.reproduciendo = Some((media_id, ep));
+        let inicio = (media_id != 0)
+            .then(|| self.posiciones.inicio(media_id, ep))
+            .flatten();
         let peticion = Peticion {
             url: servidor.url_ver(&archivo.ruta),
             token: servidor.token().to_string(),
             titulo: format!("{titulo} — {ep}"),
+            inicio,
         };
         let (rep, umbral) = (self.reproductor.clone(), self.umbral_visto);
         let tx = self.tx.clone();
@@ -56,12 +61,23 @@ impl App {
             })
             .await;
         });
-        self.avisar(format!("Reproduciendo «{titulo}», episodio {ep}"));
+        let desde = inicio.map_or(String::new(), |s| {
+            format!(" (sigue en {})", posiciones::texto_tiempo(s))
+        });
+        if media_id == 0 {
+            self.avisar(format!("Reproduciendo «{titulo}»"));
+        } else {
+            self.avisar(format!("Reproduciendo «{titulo}», episodio {ep}{desde}"));
+        }
     }
 
     pub(super) fn evento_reproductor(&mut self, media_id: u64, episodio: u32, evento: Evento) {
         match evento {
-            Evento::Visto => self.marcar_visto(media_id, episodio),
+            Evento::Visto => {
+                self.posiciones.olvidar(media_id, episodio);
+                self.marcar_visto(media_id, episodio);
+            }
+            Evento::Posicion(s) => self.posiciones.apuntar(media_id, episodio, s),
             Evento::Cerrado => self.reproduciendo = None,
             Evento::Error(e) => self.avisar_error(e),
         }

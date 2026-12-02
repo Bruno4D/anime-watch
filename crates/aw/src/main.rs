@@ -3,6 +3,7 @@ mod configurar;
 mod entradas;
 #[cfg(feature = "local")]
 mod local;
+mod posiciones;
 mod qbit_local;
 mod reproductor;
 mod servicio;

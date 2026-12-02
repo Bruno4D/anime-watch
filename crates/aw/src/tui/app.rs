@@ -18,6 +18,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::{self, Config, Sesion};
 use crate::entradas;
+use crate::posiciones::Posiciones;
 use crate::reproductor;
 use crate::servidor::{self, Descargados, Servidor};
 use crate::sincro::{Guardado, MiLista};
@@ -197,6 +198,8 @@ pub struct App {
     /// Fracción a partir de la cual un episodio cuenta como visto.
     umbral_visto: f64,
     pub reproduciendo: Option<(u64, u32)>,
+    /// Por dónde ibas en los episodios a medias.
+    posiciones: Posiciones,
 
     pub aviso: Option<Aviso>,
 
@@ -250,6 +253,7 @@ impl App {
             reproductor: reproductor::desde_config(&config.reproductor),
             umbral_visto: config.reproductor.umbral_visto,
             reproduciendo: None,
+            posiciones: Posiciones::default(),
             aviso: None,
             saliendo: None,
             forzar_salida: false,
@@ -260,6 +264,7 @@ impl App {
     /// los cambios que quedaron sin enviar, que se envían enseguida.
     pub fn con_datos_guardados(mut self) -> Self {
         self.mi_lista = MiLista::guardada();
+        self.posiciones = Posiciones::cargar();
         self.ajustar_seleccion();
         self
     }

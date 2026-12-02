@@ -10,7 +10,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
-use super::{FuturoReproduccion, Peticion, Reproductor};
+use super::{FuturoReproduccion, Peticion, Posicion, Reproductor};
 
 pub struct Mpv {
     /// Ejecutable.
@@ -27,7 +27,7 @@ impl Reproductor for Mpv {
     fn reproducir<'a>(
         &'a self,
         peticion: Peticion,
-        posicion: &'a (dyn Fn(f64) + Send + Sync),
+        posicion: &'a (dyn Fn(Posicion) + Send + Sync),
     ) -> FuturoReproduccion<'a> {
         Box::pin(self.reproducir_(peticion, posicion))
     }
@@ -67,7 +67,7 @@ impl Mpv {
     async fn reproducir_(
         &self,
         peticion: Peticion,
-        posicion: &(dyn Fn(f64) + Send + Sync),
+        posicion: &(dyn Fn(Posicion) + Send + Sync),
     ) -> Result<()> {
         let (socket, ruta_opciones) = rutas_ipc();
         // El token va en un archivo de opciones privado y no en la línea de órdenes, que
@@ -77,6 +77,7 @@ impl Mpv {
             .arg(format!("--input-ipc-server={}", socket.display()))
             .arg(format!("--include={}", opciones.0.display()))
             .arg(format!("--force-media-title={}", peticion.titulo))
+            .args(peticion.inicio.map(|s| format!("--start={s:.1}")))
             // mpv decodifica por software si no se le dice otra cosa; por hardware gasta mucha menos
             // CPU y batería. auto-safe usa el hardware solo donde va bien.
             // Solo si el mpv.conf del usuario no elige ya (lo de la línea de órdenes manda), y antes
@@ -117,13 +118,25 @@ impl Mpv {
         drop(opciones);
         let (lectura, mut escritura) = tokio::io::split(conexion);
         escritura
-            .write_all(b"{\"command\":[\"observe_property\",1,\"percent-pos\"]}\n")
+            .write_all(
+                b"{\"command\":[\"observe_property\",1,\"percent-pos\"]}\n\
+                  {\"command\":[\"observe_property\",2,\"time-pos\"]}\n",
+            )
             .await?;
 
+        let (mut pct, mut seg) = (None, None);
         let mut lineas = BufReader::new(lectura).lines();
         while let Ok(Some(linea)) = lineas.next_line().await {
-            if let Some(pos) = porcentaje(&linea) {
-                posicion(pos);
+            match propiedad(&linea) {
+                Some(("percent-pos", v)) => pct = Some(v),
+                Some(("time-pos", v)) => seg = Some(v),
+                _ => continue,
+            }
+            if let (Some(porcentaje), Some(segundos)) = (pct, seg) {
+                posicion(Posicion {
+                    porcentaje,
+                    segundos,
+                });
             }
         }
         let _ = hijo.wait().await;
@@ -194,13 +207,18 @@ impl Drop for ArchivoOpciones {
     }
 }
 
-/// Extrae `percent-pos` de un mensaje de mpv, si lo es.
-fn porcentaje(linea: &str) -> Option<f64> {
+/// Nombre y valor numérico de un cambio de propiedad de mpv, si lo es.
+fn propiedad(linea: &str) -> Option<(&'static str, f64)> {
     let v: Value = serde_json::from_str(linea).ok()?;
-    if v.get("event")?.as_str()? != "property-change" || v.get("name")?.as_str()? != "percent-pos" {
+    if v.get("event")?.as_str()? != "property-change" {
         return None;
     }
-    v.get("data")?.as_f64()
+    let nombre = match v.get("name")?.as_str()? {
+        "percent-pos" => "percent-pos",
+        "time-pos" => "time-pos",
+        _ => return None,
+    };
+    Some((nombre, v.get("data")?.as_f64()?))
 }
 
 #[cfg(test)]
@@ -240,15 +258,21 @@ mod tests {
     }
 
     #[test]
-    fn lee_porcentaje() {
+    fn lee_propiedades() {
         let l = r#"{"event":"property-change","id":1,"name":"percent-pos","data":86.5}"#;
-        assert_eq!(porcentaje(l), Some(86.5));
+        assert_eq!(propiedad(l), Some(("percent-pos", 86.5)));
+        let l = r#"{"event":"property-change","id":2,"name":"time-pos","data":12.25}"#;
+        assert_eq!(propiedad(l), Some(("time-pos", 12.25)));
         assert_eq!(
-            porcentaje(r#"{"event":"property-change","id":1,"name":"percent-pos"}"#),
+            propiedad(r#"{"event":"property-change","id":1,"name":"percent-pos"}"#),
             None
         );
         assert_eq!(
-            porcentaje(r#"{"data":null,"error":"success","request_id":0}"#),
+            propiedad(r#"{"event":"property-change","id":3,"name":"volume","data":50}"#),
+            None
+        );
+        assert_eq!(
+            propiedad(r#"{"data":null,"error":"success","request_id":0}"#),
             None
         );
     }
