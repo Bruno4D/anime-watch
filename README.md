@@ -127,7 +127,9 @@ Los archivos del servidor, con dos vistas: **Sin identificar** y **Todos** (`←
 
 **Borrar episodios del servidor**: en la Biblioteca, `Espacio` marca archivos, `*` marca todos
 los visibles (combínalo con `/`), y `d` o `Supr` borra los marcados (o el seleccionado si no hay
-marcas). En la Lista o la ficha, `x` borra los episodios ya vistos de ese anime. Siempre pide
+marcas). En la Lista o la ficha, `x` borra los episodios ya vistos de ese anime y `X` el **anime
+entero** (lo mismo con `D` sobre un archivo en la Biblioteca); también se llevan los extras
+ignorados de sus carpetas si no hay nada de otro anime, para que las carpetas desaparezcan. Siempre pide
 confirmación (con cuántos archivos y GB) y borra también los subtítulos externos y las carpetas
 que queden vacías. El usuario del servicio necesita permiso de escritura en esas carpetas.
 

@@ -127,7 +127,7 @@ impl App {
         }
     }
 
-    fn archivo_seleccionado(&self) -> Option<&Archivo> {
+    pub(super) fn archivo_seleccionado(&self) -> Option<&Archivo> {
         let i = *self
             .archivos_visibles()
             .get(self.tabla_biblioteca.selected()?)?;
@@ -487,6 +487,7 @@ impl App {
             KeyCode::Char(' ') => self.alternar_marca(),
             KeyCode::Char('*') => self.alternar_marca_todos(),
             KeyCode::Char('d') | KeyCode::Delete => self.borrar_seleccion_biblioteca(),
+            KeyCode::Char('D') => self.borrar_anime_de_archivo(),
             KeyCode::Right | KeyCode::Left | KeyCode::Char('l') | KeyCode::Char('h') => {
                 self.vista_biblioteca = match self.vista_biblioteca {
                     VistaBiblioteca::SinIdentificar => VistaBiblioteca::Todos,

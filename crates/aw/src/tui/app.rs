@@ -987,6 +987,7 @@ impl App {
             }
             KeyCode::Char('p') => self.reproducir_siguiente(),
             KeyCode::Char('x') => self.borrar_vistos(),
+            KeyCode::Char('X') => self.borrar_anime_seleccionado(),
             KeyCode::Char('b') => self.buscar_torrents_de(),
             _ => return false,
         }
@@ -1350,6 +1351,64 @@ mod tests {
         // Cualquier tecla que no sea «s» cancela.
         pulsar(&mut app, KeyCode::Enter);
         assert!(matches!(app.modo, Modo::Normal));
+    }
+
+    #[test]
+    fn borrar_el_anime_entero() {
+        let mut app = app_con_servidor();
+        let ignorado = |ruta: &str| Archivo {
+            media_id: None,
+            episodio: None,
+            ignorado: true,
+            ..archivo_de(ruta, 0, 0)
+        };
+        app.archivos.extend([
+            ignorado("Serie/NCOP.mkv"),
+            // Carpeta compartida con otro anime: su extra no se toca.
+            archivo_de("Mezcla/Serie 04.mkv", 7, 4),
+            archivo_de("Mezcla/Otra 02.mkv", 8, 2),
+            ignorado("Mezcla/NCED.mkv"),
+            // En la raíz de la biblioteca: tampoco.
+            ignorado("Trailer.mkv"),
+            Archivo {
+                titulo_anime: Some("Serie".into()),
+                ..archivo_de("Serie 05.mkv", 7, 5)
+            },
+        ]);
+        pulsar(&mut app, KeyCode::Char('X'));
+        let Modo::Confirmar(c) = &app.modo else {
+            panic!("debería pedir confirmación")
+        };
+        assert_eq!(
+            c.rutas,
+            [
+                "Serie/01.mkv",
+                "Serie/02.mkv",
+                "Serie/03.mkv",
+                "Mezcla/Serie 04.mkv",
+                "Serie 05.mkv",
+                "Serie/NCOP.mkv"
+            ]
+        );
+        assert!(c.titulo.contains("TODO «Serie»"), "{}", c.titulo);
+        assert!(c.lineas[0].contains("1 extra"), "{:?}", c.lineas);
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(matches!(app.modo, Modo::Normal));
+
+        // Desde la Biblioteca, con «D» sobre un archivo del anime.
+        app.seccion = Seccion::Biblioteca;
+        app.vista_biblioteca = VistaBiblioteca::Todos;
+        let pos = app
+            .archivos_visibles()
+            .iter()
+            .position(|&i| app.archivos[i].ruta == "Serie 05.mkv")
+            .unwrap();
+        app.tabla_biblioteca.select(Some(pos));
+        pulsar(&mut app, KeyCode::Char('D'));
+        let Modo::Confirmar(c) = &app.modo else {
+            panic!("debería pedir confirmación")
+        };
+        assert_eq!(c.rutas.len(), 6);
     }
 
     #[test]

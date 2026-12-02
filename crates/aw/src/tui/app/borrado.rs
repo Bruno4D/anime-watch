@@ -5,6 +5,13 @@ use aw_comun::api::ResultadoBorrar;
 
 use super::*;
 
+/// Qué se va a borrar (para el texto de la confirmación).
+enum QueBorrar {
+    Archivos,
+    Vistos(String),
+    Anime(String),
+}
+
 /// Diálogo de confirmación antes de borrar.
 pub struct Confirmacion {
     pub titulo: String,
@@ -63,7 +70,89 @@ impl App {
                 .map(|a| a.ruta.clone())
                 .collect()
         };
-        self.preparar_borrado(None, rutas);
+        self.preparar_borrado(QueBorrar::Archivos, rutas, Vec::new());
+    }
+
+    /// Biblioteca: borrar entero el anime del archivo seleccionado.
+    pub(super) fn borrar_anime_de_archivo(&mut self) {
+        let Some(a) = self.archivo_seleccionado() else {
+            return;
+        };
+        match (a.media_id, a.titulo_anime.clone()) {
+            (Some(id), Some(t)) => self.borrar_anime(id, t),
+            _ => self.avisar_error("Este archivo no está vinculado a ningún anime".into()),
+        }
+    }
+
+    /// Lista o ficha: borrar del servidor todos los episodios del anime.
+    pub(super) fn borrar_anime_seleccionado(&mut self) {
+        let (id, titulo) = match (self.objetivo(), self.ficha().map(|f| f.media_id)) {
+            (Some(i), _) => (
+                self.entradas[i].media.id,
+                self.entradas[i].media.titulo.preferido.clone(),
+            ),
+            // Ficha de un anime que no está en tu lista (p. ej. desde Torrents).
+            (None, Some(id)) => {
+                let titulo = match self.fichas.get(&id) {
+                    Some(Carga::Lista(f)) => f.titulo.preferido.clone(),
+                    _ => format!("anime {id}"),
+                };
+                (id, titulo)
+            }
+            (None, None) => return,
+        };
+        self.borrar_anime(id, titulo);
+    }
+
+    /// Todos los archivos del anime y, en sus carpetas, los extras ignorados (openings,
+    /// endings…) si no hay nada de otro anime, para que las carpetas queden vacías.
+    fn borrar_anime(&mut self, id: u64, titulo: String) {
+        let carpeta = |ruta: &str| ruta.rsplit_once('/').map_or("", |(c, _)| c).to_string();
+        let del_anime: Vec<&Archivo> = self
+            .archivos
+            .iter()
+            .filter(|a| a.media_id == Some(id))
+            .collect();
+        if del_anime.is_empty() {
+            return self.avisar(format!("No hay nada de «{titulo}» en el servidor"));
+        }
+        let carpetas: std::collections::HashSet<String> =
+            del_anime.iter().map(|a| carpeta(&a.ruta)).collect();
+        // Carpetas en las que todo es de este anime o está ignorado (la raíz nunca).
+        let limpias: std::collections::HashSet<&String> = carpetas
+            .iter()
+            .filter(|c| !c.is_empty())
+            .filter(|c| {
+                self.archivos
+                    .iter()
+                    .filter(|a| &carpeta(&a.ruta) == *c)
+                    .all(|a| a.media_id == Some(id) || a.ignorado)
+            })
+            .collect();
+        let mut rutas: Vec<String> = del_anime.iter().map(|a| a.ruta.clone()).collect();
+        let extras: Vec<String> = self
+            .archivos
+            .iter()
+            .filter(|a| a.ignorado && a.media_id != Some(id))
+            .filter(|a| limpias.contains(&carpeta(&a.ruta)))
+            .map(|a| a.ruta.clone())
+            .collect();
+        rutas.extend(extras.iter().cloned());
+        let mut avisos = Vec::new();
+        if !extras.is_empty() {
+            avisos.push(format!(
+                "Incluye {} extra(s) ignorado(s) de sus carpetas (openings, endings…).",
+                extras.len()
+            ));
+        }
+        if self.seguimiento(id).is_some() {
+            avisos.push(
+                "⚠ Tiene la descarga automática activa: seguirá bajando episodios nuevos \
+                 (desactívala con s en Torrents)."
+                    .into(),
+            );
+        }
+        self.preparar_borrado(QueBorrar::Anime(titulo), rutas, avisos);
     }
 
     /// Lista o ficha: borrar los episodios ya vistos del anime.
@@ -87,10 +176,10 @@ impl App {
                 "No hay episodios vistos de «{titulo}» en el servidor"
             ));
         }
-        self.preparar_borrado(Some(titulo), rutas);
+        self.preparar_borrado(QueBorrar::Vistos(titulo), rutas, Vec::new());
     }
 
-    fn preparar_borrado(&mut self, anime: Option<String>, rutas: Vec<String>) {
+    fn preparar_borrado(&mut self, que: QueBorrar, rutas: Vec<String>, avisos: Vec<String>) {
         if self.servidor.is_none() {
             return self.avisar_error("No hay servidor configurado".into());
         }
@@ -104,22 +193,24 @@ impl App {
             .map(|a| a.tamaño)
             .sum();
         let n = rutas.len();
-        let titulo = match &anime {
-            Some(t) => format!(
-                "¿Borrar del servidor {n} episodio(s) visto(s) de «{t}» ({})?",
-                servidor::texto_tamaño(bytes)
-            ),
-            None => format!(
-                "¿Borrar {n} archivo(s) del servidor ({})?",
-                servidor::texto_tamaño(bytes)
-            ),
+        let tamaño = servidor::texto_tamaño(bytes);
+        let titulo = match &que {
+            QueBorrar::Vistos(t) => {
+                format!("¿Borrar del servidor {n} episodio(s) visto(s) de «{t}» ({tamaño})?")
+            }
+            QueBorrar::Anime(t) => {
+                format!("¿Borrar del servidor TODO «{t}»: {n} archivo(s), {tamaño}?")
+            }
+            QueBorrar::Archivos => format!("¿Borrar {n} archivo(s) del servidor ({tamaño})?"),
         };
         const MOSTRAR: usize = 10;
-        let mut lineas: Vec<String> = rutas
-            .iter()
-            .take(MOSTRAR)
-            .map(|r| r.rsplit('/').next().unwrap_or(r).to_string())
-            .collect();
+        let mut lineas: Vec<String> = avisos;
+        lineas.extend(
+            rutas
+                .iter()
+                .take(MOSTRAR)
+                .map(|r| r.rsplit('/').next().unwrap_or(r).to_string()),
+        );
         if n > MOSTRAR {
             lineas.push(format!("…y {} más", n - MOSTRAR));
         }

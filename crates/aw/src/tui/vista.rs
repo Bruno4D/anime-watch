@@ -835,7 +835,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
                 " Esc volver · +/- episodio · e estado · s nota · ? ayuda"
             }
             (Seccion::Biblioteca, _) => {
-                " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · espacio marcar · d borrar · ? ayuda"
+                " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · espacio marcar · d borrar · D borrar anime · ? ayuda"
             }
             (Seccion::Torrents, _) => {
                 " Tab sección · / nueva búsqueda · e editar · Intro descargar · i info · o orden · f grupos · s automática · c comprobar · a ver en nyaa · ? ayuda"
@@ -922,9 +922,15 @@ fn dibujar_ayuda(f: &mut Frame) {
         ),
         ("p", "reproducir el siguiente episodio"),
         ("b", "buscar torrents del siguiente episodio"),
-        ("x", "borrar del servidor los episodios vistos"),
+        (
+            "x  X",
+            "borrar del servidor los episodios vistos / el anime entero",
+        ),
         ("espacio  *", "biblioteca: marcar uno / todos"),
-        ("d  Supr", "biblioteca: borrar marcados"),
+        (
+            "d  Supr  D",
+            "biblioteca: borrar marcados / el anime entero",
+        ),
         ("+  /  -", "episodio siguiente / anterior"),
         ("e", "cambiar estado · Torrents: editar la búsqueda"),
         ("s", "puntuar (0-10) · Torrents: descarga automática"),
