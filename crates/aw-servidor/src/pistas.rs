@@ -97,6 +97,10 @@ async fn analizar(ruta: &Path) -> Result<aw_comun::nyaa::Comprobacion> {
         Duration::from_secs(60),
         Command::new("ffprobe")
             .args([
+                // Los vídeos vienen de torrents: que ffprobe solo pueda leer archivos locales,
+                // aunque uno sea en realidad una lista de reproducción con enlaces.
+                "-protocol_whitelist",
+                "file",
                 "-v",
                 "error",
                 "-select_streams",

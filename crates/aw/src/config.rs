@@ -247,6 +247,12 @@ fn escribir(ruta: &PathBuf, datos: &[u8], privado: bool) -> Result<()> {
         let mut f = opts
             .open(&tmp)
             .with_context(|| format!("no se pudo escribir {}", tmp.display()))?;
+        // `mode` solo cuenta al crear: si quedó un temporal de antes, ajustarlo también.
+        #[cfg(unix)]
+        if privado {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
         f.write_all(datos)?;
         f.sync_all()?;
     }

@@ -73,6 +73,10 @@ impl Estado {
     /// Añade un torrent a qBittorrent, en `biblioteca/<carpeta>`, y vincula esa carpeta al
     /// anime para que los episodios se reconozcan al llegar.
     pub async fn descargar(&self, p: &aw_comun::api::PeticionDescarga) -> Result<()> {
+        let url = p.url_torrent.trim();
+        if !qbit::url_torrent_valida(url) {
+            anyhow::bail!("solo se pueden descargar torrents de nyaa.si o enlaces magnet: {url}");
+        }
         let base = self
             .config
             .qbittorrent
@@ -88,7 +92,7 @@ impl Estado {
             Some(s) => base.join(s),
             None => base,
         };
-        self.qbit.añadir(p.url_torrent.trim(), &destino).await?;
+        self.qbit.añadir(url, &destino).await?;
         info!("descargando {} en {}", p.url_torrent, destino.display());
         if let (Some(id), Some(_)) = (p.media_id, &sub)
             && let Ok(rel) = destino.strip_prefix(&self.config.biblioteca)

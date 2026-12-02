@@ -54,12 +54,12 @@ async fn reproducir_(
     avisar: &impl Fn(Evento),
 ) -> Result<()> {
     let socket = ruta_socket();
+    // El token va en un archivo de opciones privado y no en la línea de órdenes, que
+    // cualquier usuario del equipo puede ver con `ps`.
+    let opciones = ArchivoOpciones::crear(&socket.with_extension("conf"), &peticion.token)?;
     let mut hijo = Command::new(&config.mpv)
         .arg(format!("--input-ipc-server={}", socket.display()))
-        .arg(format!(
-            "--http-header-fields=Authorization: Bearer {}",
-            peticion.token
-        ))
+        .arg(format!("--include={}", opciones.0.display()))
         .arg(format!("--force-media-title={}", peticion.titulo))
         .args(&config.argumentos)
         .arg("--")
@@ -87,6 +87,8 @@ async fn reproducir_(
         anyhow::bail!("no se pudo conectar con mpv");
     };
 
+    // Con el socket abierto, mpv ya ha leído sus opciones: el archivo sobra.
+    drop(opciones);
     let (lectura, mut escritura) = conexion.into_split();
     escritura
         .write_all(b"{\"command\":[\"observe_property\",1,\"percent-pos\"]}\n")
@@ -111,6 +113,39 @@ async fn reproducir_(
     Ok(())
 }
 
+/// Archivo temporal (permisos 600) con la cabecera de autenticación para mpv. Se borra al
+/// soltarlo.
+struct ArchivoOpciones(PathBuf);
+
+impl ArchivoOpciones {
+    fn crear(ruta: &std::path::Path, token: &str) -> Result<Self> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        // Un token con comillas o saltos de línea rompería (o ampliaría) el archivo.
+        if token
+            .chars()
+            .any(|c| c.is_control() || c == '"' || c == ',')
+        {
+            anyhow::bail!("el token del servidor tiene caracteres no válidos");
+        }
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(ruta)
+            .with_context(|| format!("no se pudo crear {}", ruta.display()))?;
+        let archivo = Self(ruta.to_path_buf());
+        writeln!(f, "http-header-fields=\"Authorization: Bearer {token}\"")?;
+        Ok(archivo)
+    }
+}
+
+impl Drop for ArchivoOpciones {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// Extrae `percent-pos` de un mensaje de mpv, si lo es.
 fn porcentaje(linea: &str) -> Option<f64> {
     let v: Value = serde_json::from_str(linea).ok()?;
@@ -123,6 +158,26 @@ fn porcentaje(linea: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archivo_de_opciones_privado_y_temporal() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("aw-prueba-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ruta = dir.join("mpv.conf");
+        let a = ArchivoOpciones::crear(&ruta, "abc123").unwrap();
+        let meta = std::fs::metadata(&ruta).unwrap();
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::read_to_string(&ruta).unwrap(),
+            "http-header-fields=\"Authorization: Bearer abc123\"\n"
+        );
+        drop(a);
+        assert!(!ruta.exists());
+        assert!(ArchivoOpciones::crear(&ruta, "a\"\nb").is_err());
+        assert!(!ruta.exists());
+        std::fs::remove_dir(&dir).unwrap();
+    }
 
     #[test]
     fn lee_porcentaje() {

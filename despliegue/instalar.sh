@@ -37,9 +37,11 @@ echo "==> Instalando (pedirá la contraseña de sudo)…"
 ssh -t "${ssh_opts[@]}" "$destino" "
 set -e
 cd '$tmp'
+nueva=0
 sudo install -m 755 aw-servidor /usr/local/bin/aw-servidor
 sed 's/@USUARIO@/$usuario_servicio/' aw-servidor.service | sudo tee /etc/systemd/system/aw-servidor.service >/dev/null
 if [ ! -f /etc/aw-servidor/config.toml ]; then
+    nueva=1
     sudo install -d -m 755 /etc/aw-servidor
     token=\$(/usr/local/bin/aw-servidor token)
     sed \"s/CAMBIAME/\$token/\" config.ejemplo.toml | sudo tee /etc/aw-servidor/config.toml >/dev/null
@@ -49,8 +51,20 @@ if [ ! -f /etc/aw-servidor/config.toml ]; then
     echo '*** Configuración nueva en /etc/aw-servidor/config.toml'
     echo '*** Revisa la ruta de «biblioteca» y luego: sudo systemctl enable --now aw-servidor'
     echo \"*** Token para ~/.config/aw/config.toml del PC: \$token\"
+fi
+# El servicio solo puede escribir en la biblioteca (ProtectSystem=strict): darle permiso
+# en la ruta que diga config.toml. El «-» evita que falle si la carpeta aún no existe.
+biblioteca=\$(sudo sed -n 's/^[[:space:]]*biblioteca[[:space:]]*=[[:space:]]*\"\\([^\"]*\\)\".*\$/\\1/p' /etc/aw-servidor/config.toml | head -n1)
+if [ -z \"\$biblioteca\" ]; then
+    echo '*** No encuentro «biblioteca» en /etc/aw-servidor/config.toml' >&2
+    exit 1
+fi
+sudo install -d -m 755 /etc/systemd/system/aw-servidor.service.d
+printf '[Service]\nReadWritePaths=\"-%s\"\n' \"\$biblioteca\" | sudo tee /etc/systemd/system/aw-servidor.service.d/biblioteca.conf >/dev/null
+sudo systemctl daemon-reload
+if [ \"\$nueva\" = 1 ]; then
+    echo '*** Si cambias la ruta de «biblioteca», vuelve a ejecutar este script.'
 else
-    sudo systemctl daemon-reload
     sudo systemctl restart aw-servidor
     echo '*** aw-servidor actualizado y reiniciado'
 fi

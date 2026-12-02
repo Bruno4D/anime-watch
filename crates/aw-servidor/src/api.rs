@@ -126,9 +126,15 @@ struct ConsultaNyaa {
 async fn nyaa_buscar(
     State(estado): State<Arc<Estado>>,
     Query(c): Query<ConsultaNyaa>,
-) -> Result<Json<Vec<aw_comun::nyaa::Resultado>>, ErrorApi> {
+) -> Result<Response, ErrorApi> {
     let categoria = c.c.as_deref().unwrap_or(aw_comun::nyaa::CAT_ANIME);
-    Ok(Json(estado.buscador.buscar(&c.q, categoria).await?))
+    // Categorías de nyaa: «1_0», «1_2»… (va tal cual en la URL).
+    let valida =
+        matches!(categoria.as_bytes(), [a, b'_', b] if a.is_ascii_digit() && b.is_ascii_digit());
+    if !valida {
+        return Ok((StatusCode::BAD_REQUEST, "categoría de nyaa no válida").into_response());
+    }
+    Ok(Json(estado.buscador.buscar(&c.q, categoria).await?).into_response())
 }
 
 #[derive(serde::Deserialize)]
@@ -166,8 +172,7 @@ async fn descargar(
     State(estado): State<Arc<Estado>>,
     Json(p): Json<aw_comun::api::PeticionDescarga>,
 ) -> Result<StatusCode, ErrorApi> {
-    let url = p.url_torrent.trim();
-    if !(url.starts_with("https://nyaa.si/download/") || url.starts_with("magnet:")) {
+    if !crate::qbit::url_torrent_valida(p.url_torrent.trim()) {
         return Ok(StatusCode::BAD_REQUEST);
     }
     estado.descargar(&p).await?;

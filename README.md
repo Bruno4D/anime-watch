@@ -48,6 +48,9 @@ journalctl -u aw-servidor -f            # ver qué va identificando
 ```
 
 Las siguientes veces, el mismo script actualiza el binario y reinicia el servicio.
+El servicio está aislado: solo puede escribir en su base de datos y en la carpeta de la
+`biblioteca`, que el script lee de `config.toml`. **Si cambias la ruta de `biblioteca`, vuelve a
+ejecutar el script** para que el servicio pueda borrar y organizar en la carpeta nueva.
 `aw-servidor -c /etc/aw-servidor/config.toml escanear` muestra cómo ha identificado cada archivo.
 
 ### Configuración del cliente

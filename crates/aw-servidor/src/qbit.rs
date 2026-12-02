@@ -190,6 +190,21 @@ impl Qbit {
     }
 }
 
+/// ¿Es un torrent que se puede pedir a qBittorrent? Solo el `.torrent` de un torrent de nyaa
+/// (`https://nyaa.si/download/<número>.torrent`) o un enlace magnet. Sin espacios ni saltos
+/// de línea: qBittorrent separa varias URL por líneas, y así se colaría cualquier otra.
+pub fn url_torrent_valida(url: &str) -> bool {
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    if let Some(resto) = url.strip_prefix("https://nyaa.si/download/") {
+        let id = resto.strip_suffix(".torrent").unwrap_or(resto);
+        return !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+    }
+    url.strip_prefix("magnet:?")
+        .is_some_and(|q| q.split('&').any(|p| p.starts_with("xt=urn:bt")))
+}
+
 /// Nombre de carpeta seguro a partir del título de un anime.
 pub fn nombre_carpeta(titulo: &str) -> String {
     let limpio: String = titulo
@@ -208,6 +223,33 @@ pub fn nombre_carpeta(titulo: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn urls_de_torrent() {
+        assert!(url_torrent_valida(
+            "https://nyaa.si/download/1234567.torrent"
+        ));
+        assert!(url_torrent_valida("https://nyaa.si/download/1234567"));
+        assert!(url_torrent_valida(
+            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=x"
+        ));
+        assert!(!url_torrent_valida(
+            "https://nyaa.si/download/1.torrent\nhttp://192.168.0.1/x.torrent"
+        ));
+        assert!(!url_torrent_valida("https://nyaa.si/download/../../x"));
+        assert!(!url_torrent_valida(
+            "https://nyaa.si.evil.com/download/1.torrent"
+        ));
+        assert!(!url_torrent_valida("http://nyaa.si/download/1.torrent"));
+        assert!(!url_torrent_valida("https://nyaa.si/download/.torrent"));
+        assert!(!url_torrent_valida("magnet:?dn=solo-nombre"));
+        assert!(!url_torrent_valida("file:///etc/passwd"));
+        // Los enlaces reales del RSS de nyaa pasan.
+        let rs =
+            aw_comun::nyaa::parsear_rss(include_str!("../../aw-comun/tests/datos/nyaa_rss.xml"));
+        assert!(!rs.is_empty());
+        assert!(rs.iter().all(|r| url_torrent_valida(&r.url_torrent)));
+    }
 
     #[test]
     fn nombres_de_carpeta_seguros() {

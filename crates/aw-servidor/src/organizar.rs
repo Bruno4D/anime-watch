@@ -303,6 +303,11 @@ fn mover(raiz: &Path, desde: &str, hasta: &str) -> Result<(), String> {
     }
     let dir_destino = destino.parent().ok_or("ruta no válida")?;
     std::fs::create_dir_all(dir_destino).map_err(|e| describir(&e))?;
+    // Que la carpeta de destino, resolviendo enlaces simbólicos, también esté en la biblioteca.
+    let dir_real = dir_destino.canonicalize().map_err(|e| e.to_string())?;
+    if !dir_real.starts_with(&raiz_real) {
+        return Err("la carpeta de destino está fuera de la biblioteca".into());
+    }
     std::fs::rename(&origen, &destino).map_err(|e| describir(&e))?;
 
     // Subtítulos externos con el mismo nombre (`Ep 01.ass`, `Ep 01.es.srt`…).
@@ -553,5 +558,12 @@ mod tests {
         assert!(mover(raiz, "A/01.mkv", "../fuera.mkv").is_err());
         assert!(mover(raiz, "../x.mkv", "A/x.mkv").is_err());
         assert!(raiz.join("A/01.mkv").exists());
+
+        // Una carpeta de destino que es un enlace hacia fuera de la biblioteca.
+        let fuera = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(fuera.path(), raiz.join("Enlace")).unwrap();
+        assert!(mover(raiz, "A/01.mkv", "Enlace/01.mkv").is_err());
+        assert!(raiz.join("A/01.mkv").exists());
+        assert!(!fuera.path().join("01.mkv").exists());
     }
 }

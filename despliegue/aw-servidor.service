@@ -13,17 +13,31 @@ RestartSec=5
 # Base de datos en /var/lib/aw-servidor (systemd crea la carpeta con el dueño correcto).
 StateDirectory=aw-servidor
 
-# Endurecimiento. La biblioteca puede estar en cualquier sitio (/srv, /mnt, /home…) y el
-# servicio necesita poder borrar episodios en ella, así que el sistema de archivos solo se
-# protege en /usr, /boot y /etc; los permisos normales del usuario hacen el resto.
-NoNewPrivileges=yes
+# Endurecimiento. Todo el sistema de archivos es de solo lectura salvo la base de datos y la
+# biblioteca (para borrar y organizar episodios). La biblioteca se añade con
+# `ReadWritePaths=` en aw-servidor.service.d/biblioteca.conf, que instalar.sh genera a
+# partir de `biblioteca` en config.toml: si cambias esa ruta, vuelve a ejecutar instalar.sh.
+ProtectSystem=strict
 PrivateTmp=yes
-ProtectSystem=full
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
+ProtectKernelLogs=yes
 ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
 RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# Una llamada no permitida falla con un error en lugar de matar el proceso.
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target
