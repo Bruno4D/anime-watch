@@ -175,8 +175,8 @@ token = "el token de /etc/aw-servidor/config.toml"
 
 ## Interfaz
 
-Barra superior con secciones: **Lista**, **Biblioteca** y **Torrents**.
-`Tab` o `F1`/`F2`/`F3` para cambiar. A la derecha, el estado de la conexión con el servidor.
+Barra superior con secciones: **Lista**, **Biblioteca**, **Torrents** y **Buscar**.
+`Tab` o `F1`-`F4` para cambiar. A la derecha, el estado de la conexión con el servidor.
 
 ### Lista
 
@@ -198,12 +198,13 @@ marca como visto en AniList, con los cambios de estado automáticos (Pendiente �
 
 `Intro` abre la **ficha** del anime: portada, sinopsis, géneros, títulos alternativos,
 etiquetas, estudio, fechas, episodios en el servidor y relacionados (navegables con
-`←/→` + `Intro`; `Esc` vuelve). La portada se ve como imagen real en terminales con
-protocolo gráfico (kitty, WezTerm, Ghostty, foot, Konsole…) y con bloques de colores en el resto.
+`←/→` + `Intro`; `Esc` vuelve). Si el anime no está en tu lista, `e` lo añade. La portada se ve
+como imagen real en terminales con protocolo gráfico (kitty, WezTerm, Ghostty, foot, Konsole…) y
+con bloques de colores en el resto.
 
 Teclas: `←/→` listas · `↑/↓` moverse · `+`/`-` episodio · `p` reproducir · `e` estado · `s` nota ·
-`/` filtrar · `o` elegir orden (título, emisión, próximo episodio, actualizado, nota) ·
-`a` abrir en AniList · `r` recargar · `?` ayuda · `q` salir
+`/` filtrar (en todas las pestañas) · `o` elegir orden (título, emisión, próximo episodio,
+actualizado, nota) · `a` abrir en AniList · `r` recargar · `?` ayuda · `q` salir
 
 Los cambios se agrupan y se envían a AniList al cabo de ~1 s. Si no hay conexión se
 reintentan, y al salir se guardan en `~/.cache/aw/pendientes.json` para enviarlos la
@@ -249,8 +250,8 @@ puntuación, así que «re zero» encuentra «ReːZero»). `p` reproduce el arch
 
 Búsqueda en nyaa.si y descarga con el qBittorrent del servidor.
 
-- Desde la **Lista** o la **ficha**, `b` busca el anime seleccionado (por su título en romaji) y
-  resalta el **siguiente episodio** que te toca.
+- Desde la **Lista**, **Buscar** o la **ficha**, `b` busca el anime seleccionado (por su título
+  en romaji) y resalta el **siguiente episodio** que te toca (el 1 si no está en tu lista).
 - Al abrir la sección se ve **lo último publicado** en nyaa (también buscando con el texto vacío).
 - Los torrents de los anime que **estás viendo** llevan `★` (verde si es un episodio que aún no
   has visto) y salen **siempre primero**; después los de tus **grupos preferidos**, en su orden y
@@ -315,6 +316,21 @@ latino), no lo descarga y lo indica. Funciona aunque tu PC esté apagado.
   pasó en la última revisión. En la Lista y en la ficha aparece «descarga automática: grupo».
 - `s` otra vez sobre el mismo anime: `Intro` cambia de grupo/resolución, `d` la desactiva.
 - Como máximo 6 episodios por anime en cada revisión.
+
+### Buscar
+
+Explora AniList. Al entrar se ve lo que está en tendencia; `/` busca por nombre (mientras
+escribes) e `Intro` o `Esc` dejan de escribir. Al llegar al final de la tabla se cargan más
+resultados.
+
+`f` abre los **filtros**: orden (relevancia, tendencia, popularidad, nota media, más recientes),
+temporada y año, formato, emisión, géneros, etiquetas y ocultar lo que ya está en tu lista.
+`Intro` abre las opciones de cada uno (en las listas largas se filtra escribiendo); `t` pone la
+temporada actual, `x` quita un filtro y `Esc` cierra y aplica. Con varios géneros o etiquetas
+salen los que tienen **todos**.
+
+`Intro` abre la ficha, `e` añade el anime a tu lista (o cambia su estado), `b` busca sus torrents
+y `r` repite la búsqueda.
 
 ## Escribir
 
