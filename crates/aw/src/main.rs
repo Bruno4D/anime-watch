@@ -1,5 +1,7 @@
 mod config;
 mod lista;
+#[cfg(feature = "local")]
+mod local;
 mod reproductor;
 mod servidor;
 mod textos;
@@ -49,7 +51,8 @@ async fn main() -> Result<()> {
     match cli.orden {
         None => {
             let sesion = sesion_obligatoria()?;
-            tui::ejecutar(sesion, Config::cargar()?).await
+            let config = conexion(Config::cargar()?).await?;
+            tui::ejecutar(sesion, config).await
         }
         Some(Orden::Login) => login().await,
         Some(Orden::Logout) => {
@@ -68,6 +71,29 @@ async fn main() -> Result<()> {
         Some(Orden::Progreso { anime, episodio }) => {
             progreso(sesion_obligatoria()?, &anime, &episodio).await
         }
+    }
+}
+
+/// Con `[local]`, arranca el servidor dentro de `aw` y lo deja en `config.servidor`.
+async fn conexion(mut config: Config) -> Result<Config> {
+    let Some(local) = config.local.take() else {
+        return Ok(config);
+    };
+    if config.servidor.is_some() {
+        bail!(
+            "en {} hay [servidor] y [local] a la vez; deja solo uno",
+            config::ruta_config()?.display()
+        );
+    }
+    #[cfg(feature = "local")]
+    {
+        config.servidor = Some(local::arrancar(&local).await?);
+        Ok(config)
+    }
+    #[cfg(not(feature = "local"))]
+    {
+        let _ = local;
+        bail!("este aw se compiló sin el modo local; quita [local] o compila con --features local")
     }
 }
 

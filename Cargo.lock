@@ -127,6 +127,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "aw-comun",
+ "aw-servidor",
  "clap",
  "crossterm",
  "directories",
@@ -140,6 +141,8 @@ dependencies = [
  "tokio",
  "toml",
  "toml_edit",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

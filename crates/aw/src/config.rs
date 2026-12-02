@@ -34,6 +34,9 @@ pub struct Config {
     /// Conexión con aw-servidor (opcional: sin ella solo funciona la lista).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub servidor: Option<ConfigServidor>,
+    /// Modo standalone: la biblioteca está en este PC y el servidor va dentro de `aw`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local: Option<ConfigLocal>,
     #[serde(default)]
     pub reproductor: ConfigReproductor,
     #[serde(default)]
@@ -58,6 +61,46 @@ pub struct ConfigServidor {
     pub url: String,
     /// El mismo token que en la configuración del servidor.
     pub token: String,
+}
+
+/// `[local]`: lo mismo que `/etc/aw-servidor/config.toml`, sin token ni dirección (se escucha
+/// solo en 127.0.0.1, en un puerto libre, con un token nuevo en cada arranque).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigLocal {
+    /// Carpeta con el anime. Admite `~/`.
+    pub biblioteca: String,
+    /// Base de datos; por defecto `~/.local/share/aw/biblioteca.db`.
+    pub bd: Option<String>,
+    #[serde(default)]
+    pub qbittorrent: ConfigQbitLocal,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigQbitLocal {
+    /// Interfaz web de qBittorrent; por defecto `http://127.0.0.1:8080`.
+    pub url: Option<String>,
+    pub usuario: Option<String>,
+    pub contraseña: Option<String>,
+    /// Carpeta de descargas; por defecto la biblioteca. Admite `~/`.
+    pub carpeta: Option<String>,
+}
+
+/// Expande `~/` al directorio personal.
+#[cfg_attr(not(feature = "local"), allow(dead_code))]
+pub fn expandir(ruta: &str) -> PathBuf {
+    match ruta.strip_prefix("~/") {
+        Some(resto) => directories::BaseDirs::new()
+            .map(|d| d.home_dir().join(resto))
+            .unwrap_or_else(|| PathBuf::from(ruta)),
+        None => PathBuf::from(ruta),
+    }
+}
+
+#[cfg_attr(not(feature = "local"), allow(dead_code))]
+pub fn dir_datos() -> Result<PathBuf> {
+    Ok(dirs()?.data_dir().to_path_buf())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -273,6 +316,16 @@ mod tests {
             "[anilist]\nclient_id = \"1\"\n\n[servidor]\nurl = \"http://x:8081\"\ntoken = \"t\"\n";
         let c: Config = toml::from_str(bien).unwrap();
         assert_eq!(c.servidor.unwrap().url, "http://x:8081");
+    }
+
+    #[test]
+    fn seccion_local() {
+        let t = "[local]\nbiblioteca = \"~/Anime\"\n\n[local.qbittorrent]\nusuario = \"admin\"\n";
+        let c: Config = toml::from_str(t).unwrap();
+        let l = c.local.unwrap();
+        assert_eq!(l.qbittorrent.usuario.as_deref(), Some("admin"));
+        assert!(expandir(&l.biblioteca).ends_with("Anime"));
+        assert_eq!(expandir("/srv/anime"), PathBuf::from("/srv/anime"));
     }
 
     #[test]

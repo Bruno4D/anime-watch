@@ -8,6 +8,7 @@ solo con subtítulos en castellano).
 
 - `crates/aw`: interfaz de terminal (Ratatui) y órdenes de línea de comandos (tu PC).
 - `crates/aw-servidor`: servicio para el servidor: biblioteca, emparejamiento con AniList y streaming.
+  Es también una biblioteca que `aw` lleva dentro para el modo local.
 - `crates/aw-comun`: código compartido (cliente de AniList, análisis de nombres, tipos de la API).
 - `despliegue/`: unidad de systemd, configuración de ejemplo y script de instalación.
 
@@ -21,6 +22,33 @@ aw                               # abre la interfaz
 
 Para `aw login`, crea un cliente en <https://anilist.co/settings/developer> con
 **Redirect URL** `https://anilist.co/api/v2/oauth/pin`.
+
+## Dos modos: servidor aparte o todo en tu PC
+
+- **Con servidor** (`[servidor]` en la config): la biblioteca, qBittorrent y `aw-servidor` están
+  en otra máquina; `aw` se conecta por la red (ver [Servidor](#servidor)).
+- **Local** (`[local]`): no hace falta ninguna otra máquina. `aw` arranca el mismo servidor
+  dentro de sí mismo, escuchando solo en `127.0.0.1` (puerto libre y token nuevo en cada
+  arranque), y todo funciona igual. Necesitas qBittorrent con la interfaz web activada en tu PC
+  (y `ffprobe` para comprobar los subtítulos). La vigilancia de la carpeta y las descargas
+  automáticas solo funcionan mientras `aw` está abierto.
+
+```toml
+# ~/.config/aw/config.toml (en lugar de [servidor])
+[local]
+biblioteca = "~/Anime"
+# bd = "~/.local/share/aw/biblioteca.db"   # por defecto
+
+[local.qbittorrent]
+# url = "http://127.0.0.1:8080"
+# usuario = "admin"
+# contraseña = "…"
+# carpeta = "~/Descargas/anime"   # por defecto, la biblioteca
+```
+
+El registro del servidor local va a `~/.local/share/aw/servidor.log`. `[servidor]` y `[local]`
+no pueden estar a la vez. Para compilar `aw` sin el modo local (más ligero):
+`cargo install --path crates/aw --no-default-features`.
 
 ## Servidor
 
@@ -296,3 +324,4 @@ Para el móvil, la app oficial de WireGuard puede leer la configuración de un Q
 - `~/.config/aw/sesion.json`: token de AniList (permisos 600).
 - `~/.cache/aw/`: caché de la lista, portadas y cambios pendientes.
 - Servidor: `/etc/aw-servidor/config.toml` y `/var/lib/aw-servidor/aw.db`.
+- Modo local: `~/.local/share/aw/biblioteca.db` y `~/.local/share/aw/servidor.log`.
