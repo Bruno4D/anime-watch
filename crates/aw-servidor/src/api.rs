@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use aw_comun::api::{
-    Alcance, Biblioteca, Borrar, Estado as EstadoApi, ResultadoBorrar, Seguimiento, Vincular,
+    Alcance, Biblioteca, Borrar, Estado as EstadoApi, PREFIJO_API, PREFIJO_VER, ResultadoBorrar,
+    Seguimiento, Vincular,
 };
 use axum::{
     Json, Router,
@@ -36,8 +37,8 @@ pub fn rutas(estado: Arc<Estado>) -> Router {
         .route("/organizar", post(organizar))
         .route("/seguimientos/{id}", delete(dejar_de_seguir));
     Router::new()
-        .nest("/api", api)
-        .nest_service("/ver", ServeDir::new(&estado.config.biblioteca))
+        .nest(PREFIJO_API, api)
+        .nest_service(PREFIJO_VER, ServeDir::new(&estado.config.biblioteca))
         .layer(middleware::from_fn_with_state(estado.clone(), autenticar))
         .layer(TraceLayer::new_for_http())
         .with_state(estado)
@@ -225,11 +226,7 @@ async fn vincular(
     let valor = match v.alcance {
         Alcance::Archivo => v.ruta.clone(),
         Alcance::Titulo => clave,
-        Alcance::Carpeta => v
-            .ruta
-            .rsplit_once('/')
-            .map(|(c, _)| c.to_string())
-            .unwrap_or_default(),
+        Alcance::Carpeta => aw_comun::api::carpeta_de(&v.ruta).to_string(),
     };
     estado.bd.guardar_regla(&Regla {
         alcance: v.alcance,

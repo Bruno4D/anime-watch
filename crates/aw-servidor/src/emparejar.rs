@@ -6,13 +6,13 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use aw_comun::ahora;
 use aw_comun::anilist::{self, Cliente, ResultadoBusqueda};
 use aw_comun::nombre;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tracing::{info, warn};
 
 use crate::Estado;
-use crate::bd::ahora;
 
 /// Pausa entre búsquedas para respetar el límite de AniList (~30 por minuto).
 const PAUSA: Duration = Duration::from_millis(2500);

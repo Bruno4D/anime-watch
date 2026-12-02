@@ -6,12 +6,11 @@
 
 use std::collections::HashSet;
 use std::io::ErrorKind;
-use std::path::{Component, Path};
+use std::path::Path;
 
 use aw_comun::api::ResultadoBorrar;
 
-/// Extensiones de subtítulos externos que acompañan al vídeo.
-const SUBTITULOS: [&str; 6] = ["ass", "ssa", "srt", "vtt", "sub", "idx"];
+use crate::disco;
 
 pub fn borrar(raiz: &Path, indexados: &HashSet<String>, rutas: &[String]) -> ResultadoBorrar {
     let mut r = ResultadoBorrar::default();
@@ -31,14 +30,10 @@ fn borrar_uno(raiz: &Path, indexados: &HashSet<String>, ruta: &str) -> Result<u6
     if !indexados.contains(ruta) {
         return Err("no es un vídeo de la biblioteca".into());
     }
-    let relativa = Path::new(ruta);
-    if !relativa
-        .components()
-        .all(|c| matches!(c, Component::Normal(_)))
-    {
+    if !disco::ruta_relativa_valida(ruta) {
         return Err("ruta no válida".into());
     }
-    let archivo = raiz.join(relativa);
+    let archivo = raiz.join(ruta);
     // Comprobar que, resolviendo enlaces simbólicos, sigue dentro de la biblioteca.
     let raiz_real = raiz.canonicalize().map_err(|e| e.to_string())?;
     let real = archivo.canonicalize().map_err(|e| describir(&e))?;
@@ -49,31 +44,10 @@ fn borrar_uno(raiz: &Path, indexados: &HashSet<String>, ruta: &str) -> Result<u6
     let bytes = std::fs::metadata(&archivo).map(|m| m.len()).unwrap_or(0);
     std::fs::remove_file(&archivo).map_err(|e| describir(&e))?;
 
-    // Subtítulos externos con el mismo nombre (`Ep 01.ass`, `Ep 01.es.srt`…).
-    if let (Some(dir), Some(base)) = (archivo.parent(), archivo.file_stem()) {
-        let base = format!("{}.", base.to_string_lossy());
-        if let Ok(entradas) = std::fs::read_dir(dir) {
-            for e in entradas.flatten() {
-                let nombre = e.file_name().to_string_lossy().to_string();
-                let es_sub = nombre.starts_with(&base)
-                    && nombre
-                        .rsplit_once('.')
-                        .is_some_and(|(_, ext)| SUBTITULOS.contains(&ext.to_lowercase().as_str()));
-                if es_sub {
-                    let _ = std::fs::remove_file(e.path());
-                }
-            }
-        }
+    for sub in disco::subtitulos_de(&archivo) {
+        let _ = std::fs::remove_file(sub);
     }
-
-    // Borrar carpetas que hayan quedado vacías, sin salir nunca de la biblioteca.
-    let mut dir = archivo.parent().map(Path::to_path_buf);
-    while let Some(d) = dir {
-        if d == raiz || !d.starts_with(raiz) || std::fs::remove_dir(&d).is_err() {
-            break;
-        }
-        dir = d.parent().map(Path::to_path_buf);
-    }
+    disco::borrar_carpetas_vacias(raiz, archivo.parent());
     Ok(bytes)
 }
 

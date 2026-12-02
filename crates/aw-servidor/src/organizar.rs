@@ -8,28 +8,20 @@
 //! nada), porque si no se quedarían como «archivos no encontrados».
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Component, Path};
+use std::path::Path;
 
 use anyhow::Result;
-use aw_comun::api::{Archivo, Movimiento, PlanOrganizar, ResultadoOrganizar};
+use aw_comun::api::{
+    Archivo, Movimiento, PlanOrganizar, ResultadoOrganizar, carpeta_de, nombre_de,
+};
 use tracing::{info, warn};
 
-use crate::Estado;
 use crate::bd::{Base, Regla};
 use crate::qbit::{Torrent, nombre_carpeta};
-
-const SUBTITULOS: [&str; 6] = ["ass", "ssa", "srt", "vtt", "sub", "idx"];
-
-fn carpeta(ruta: &str) -> &str {
-    ruta.rsplit_once('/').map_or("", |(c, _)| c)
-}
-
-fn nombre(ruta: &str) -> &str {
-    ruta.rsplit_once('/').map_or(ruta, |(_, n)| n)
-}
+use crate::{Estado, disco};
 
 /// Carpeta (relativa a la biblioteca) de cada anime.
-fn carpeta_de(base: &str, titulo: &str) -> String {
+fn carpeta_anime(base: &str, titulo: &str) -> String {
     let n = nombre_carpeta(titulo);
     if base.is_empty() {
         n
@@ -59,7 +51,7 @@ pub fn planificar(
     let mut animes_por_carpeta: HashMap<&str, HashSet<Option<u64>>> = HashMap::new();
     for a in archivos.iter().filter(|a| !a.ignorado) {
         animes_por_carpeta
-            .entry(carpeta(&a.ruta))
+            .entry(carpeta_de(&a.ruta))
             .or_default()
             .insert(a.media_id);
     }
@@ -67,24 +59,27 @@ pub fn planificar(
         .iter()
         .filter(|a| !a.ignorado && a.media_id.is_some())
         .filter(|a| {
-            let c = carpeta(&a.ruta);
+            let c = carpeta_de(&a.ruta);
             !c.is_empty() && animes_por_carpeta.get(c).is_some_and(|s| s.len() == 1)
         })
-        .map(|a| (carpeta(&a.ruta), a))
+        .map(|a| (carpeta_de(&a.ruta), a))
         .collect();
 
     for a in archivos {
         let destino = if a.ignorado {
             // Extra: solo si su carpeta es de un único anime.
-            match destino_extras.get(carpeta(&a.ruta)).and_then(|x| titulo(x)) {
-                Some(t) => carpeta_de(base, &t),
+            match destino_extras
+                .get(carpeta_de(&a.ruta))
+                .and_then(|x| titulo(x))
+            {
+                Some(t) => carpeta_anime(base, &t),
                 None => continue,
             }
         } else if a.media_id.is_none() {
             continue; // sin identificar: se queda donde está
         } else {
             match titulo(a) {
-                Some(t) => carpeta_de(base, &t),
+                Some(t) => carpeta_anime(base, &t),
                 None => {
                     omitidos.push((a.ruta.clone(), "no se sabe el título del anime".into()));
                     continue;
@@ -101,7 +96,7 @@ pub fn planificar(
         }
         movs.push(Movimiento {
             desde: a.ruta.clone(),
-            hasta: format!("{destino}/{}", nombre(&a.ruta)),
+            hasta: format!("{destino}/{}", nombre_de(&a.ruta)),
         });
     }
 
@@ -120,7 +115,7 @@ pub fn planificar(
         if quedan.iter().any(|r| r.to_lowercase() == clave) || !ocupados.insert(clave) {
             omitidos.push((
                 m.desde.clone(),
-                format!("ya hay un «{}» allí", nombre(&m.hasta)),
+                format!("ya hay un «{}» allí", nombre_de(&m.hasta)),
             ));
             false
         } else {
@@ -259,7 +254,7 @@ fn aplicar(
                 r.movidos += 1;
                 if let Some((Some(id), t)) = medio_de.get(&m.desde) {
                     carpetas_nuevas
-                        .entry(carpeta(&m.hasta).to_string())
+                        .entry(carpeta_de(&m.hasta).to_string())
                         .or_insert((*id, t.clone()));
                 }
             }
@@ -283,13 +278,8 @@ fn aplicar(
 /// Mueve un vídeo (y sus subtítulos externos) dentro de la biblioteca, sin sobrescribir nada
 /// y sin salir nunca de ella. Borra las carpetas que queden vacías.
 fn mover(raiz: &Path, desde: &str, hasta: &str) -> Result<(), String> {
-    for r in [desde, hasta] {
-        if !Path::new(r)
-            .components()
-            .all(|c| matches!(c, Component::Normal(_)))
-        {
-            return Err("ruta no válida".into());
-        }
+    if !disco::ruta_relativa_valida(desde) || !disco::ruta_relativa_valida(hasta) {
+        return Err("ruta no válida".into());
     }
     let origen = raiz.join(desde);
     let destino = raiz.join(hasta);
@@ -310,31 +300,15 @@ fn mover(raiz: &Path, desde: &str, hasta: &str) -> Result<(), String> {
     }
     std::fs::rename(&origen, &destino).map_err(|e| describir(&e))?;
 
-    // Subtítulos externos con el mismo nombre (`Ep 01.ass`, `Ep 01.es.srt`…).
-    if let (Some(dir), Some(base)) = (origen.parent(), origen.file_stem()) {
-        let prefijo = format!("{}.", base.to_string_lossy());
-        if let Ok(entradas) = std::fs::read_dir(dir) {
-            for e in entradas.flatten() {
-                let n = e.file_name().to_string_lossy().to_string();
-                let es_sub = n.starts_with(&prefijo)
-                    && n.rsplit_once('.')
-                        .is_some_and(|(_, ext)| SUBTITULOS.contains(&ext.to_lowercase().as_str()));
-                let otro = dir_destino.join(&n);
-                if es_sub && !otro.exists() {
-                    let _ = std::fs::rename(e.path(), otro);
-                }
+    for sub in disco::subtitulos_de(&origen) {
+        if let Some(n) = sub.file_name() {
+            let otro = dir_destino.join(n);
+            if !otro.exists() {
+                let _ = std::fs::rename(&sub, otro);
             }
         }
     }
-
-    // Carpetas vacías que quedan atrás, sin salir de la biblioteca.
-    let mut dir = origen.parent().map(Path::to_path_buf);
-    while let Some(d) = dir {
-        if d == raiz || !d.starts_with(raiz) || std::fs::remove_dir(&d).is_err() {
-            break;
-        }
-        dir = d.parent().map(Path::to_path_buf);
-    }
+    disco::borrar_carpetas_vacias(raiz, origen.parent());
     Ok(())
 }
 

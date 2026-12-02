@@ -6,12 +6,12 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
+use aw_comun::ahora;
 use aw_comun::pistas::{self, Pista};
 use tokio::process::Command;
 use tracing::{info, warn};
 
 use crate::Estado;
-use crate::bd::ahora;
 
 /// No analizar archivos modificados hace menos de esto (pueden estar copiándose aún).
 const RECIENTE: i64 = 120;

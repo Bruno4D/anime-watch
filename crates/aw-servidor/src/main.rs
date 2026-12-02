@@ -6,6 +6,7 @@ mod bd;
 mod borrado;
 mod buscador;
 mod config;
+mod disco;
 mod emparejar;
 mod escaner;
 mod organizar;

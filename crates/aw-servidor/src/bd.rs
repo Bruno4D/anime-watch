@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use aw_comun::ahora;
 use aw_comun::anilist::InfoMedio;
 use aw_comun::api::{Alcance, Archivo, Origen, Seguimiento};
 use aw_comun::nombre::{self, Analisis};
@@ -46,13 +46,6 @@ pub struct Busqueda {
     pub media_id: Option<u64>,
     pub titulo: Option<String>,
     pub fecha: i64,
-}
-
-pub fn ahora() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 /// Clave con la que se agrupan los archivos de una misma serie.
@@ -243,9 +236,8 @@ impl Bd {
         Ok(v)
     }
 
-    /// Comprobación de subtítulos guardada de un torrent de nyaa: None si no se ha hecho,
-    /// Some(None) si se hizo y la página no decía nada.
-    /// Comprobación guardada de un torrent y cuándo se hizo.
+    /// Comprobación de subtítulos guardada de un torrent de nyaa y cuándo se hizo: None si no
+    /// se ha hecho; la comprobación es None si la página no decía nada.
     pub fn comprobacion(
         &self,
         id: u64,
@@ -366,13 +358,7 @@ impl Bd {
     }
 
     pub fn guardar_regla(&self, r: &Regla) -> Result<()> {
-        self.con().execute(
-            "INSERT INTO reglas (alcance, valor, media_id, titulo, desfase, creada)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(alcance, valor) DO UPDATE SET media_id = ?3, titulo = ?4, desfase = ?5, creada = ?6",
-            params![alcance_texto(r.alcance), r.valor, r.media_id, r.titulo, r.desfase, ahora()],
-        )?;
-        Ok(())
+        insertar_regla(&self.con(), r)
     }
 
     /// Tras mover un archivo: su regla de archivo pasa a la ruta nueva con la identificación
@@ -385,12 +371,15 @@ impl Bd {
             [desde],
         )?;
         if base.media_id.is_some() || base.ignorado {
-            tx.execute(
-                "INSERT INTO reglas (alcance, valor, media_id, titulo, desfase, creada)
-                 VALUES ('archivo', ?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(alcance, valor) DO UPDATE SET media_id = ?2, titulo = ?3,
-                     desfase = ?4, creada = ?5",
-                params![hasta, base.media_id, base.titulo, base.desfase, ahora()],
+            insertar_regla(
+                &tx,
+                &Regla {
+                    alcance: Alcance::Archivo,
+                    valor: hasta.to_string(),
+                    media_id: base.media_id,
+                    titulo: base.titulo.clone(),
+                    desfase: base.desfase,
+                },
             )?;
         }
         tx.execute(
@@ -666,6 +655,16 @@ impl Bd {
             })
             .optional()?)
     }
+}
+
+fn insertar_regla(con: &Connection, r: &Regla) -> Result<()> {
+    con.execute(
+        "INSERT INTO reglas (alcance, valor, media_id, titulo, desfase, creada)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(alcance, valor) DO UPDATE SET media_id = ?3, titulo = ?4, desfase = ?5, creada = ?6",
+        params![alcance_texto(r.alcance), r.valor, r.media_id, r.titulo, r.desfase, ahora()],
+    )?;
+    Ok(())
 }
 
 /// Numeración continua entre temporadas (p. ej. Erai-raws «01 ~ 24» con el título de la 1.ª):

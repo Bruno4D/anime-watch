@@ -75,7 +75,7 @@ impl Buscador {
     pub async fn comprobar(&self, bd: &Bd, id: u64, forzar: bool) -> Result<Option<Comprobacion>> {
         if !forzar
             && let Some((guardada, fecha)) = bd.comprobacion(id)?
-            && (guardada.is_some() || crate::bd::ahora() - fecha < CADUCIDAD_SIN_DATOS)
+            && (guardada.is_some() || aw_comun::ahora() - fecha < CADUCIDAD_SIN_DATOS)
         {
             return Ok(guardada);
         }
