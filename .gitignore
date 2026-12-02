@@ -5,3 +5,6 @@ config.toml
 *.key
 *.conf
 .env
+
+# Notas propias
+PENDIENTE.md
