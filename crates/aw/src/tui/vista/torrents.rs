@@ -8,7 +8,11 @@ use super::*;
 use crate::servidor::texto_tamaño;
 use aw_comun::api::Seguimiento;
 
-use crate::tui::app::{ConfirmarDescarga, ConfirmarSeguir, etiqueta_subs};
+use crate::tui::app::{ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, etiqueta_subs};
+
+/// Marca de los torrents de anime que estás viendo: verde si es un episodio que aún no has
+/// visto, gris si ya lo viste.
+const MARCA_VIENDO: &str = "★ ";
 
 /// «Erai-raws 1080p · desde ep 5»
 pub(super) fn texto_seguimiento(s: &Seguimiento) -> String {
@@ -143,6 +147,61 @@ fn dibujar_automaticas(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(tabla, interior);
 }
 
+pub(super) fn dibujar_editor_grupos(f: &mut Frame, ed: &mut EditorGrupos) {
+    let alto = (ed.grupos.len().max(1) as u16 + 8).min(f.area().height.saturating_sub(2));
+    let area = centrado(f.area(), 64.min(f.area().width.saturating_sub(4)), alto);
+    f.render_widget(Clear, area);
+    let bloque = bloque(" Grupos preferidos ").title_bottom(
+        Line::from(" a añadir · d quitar · Shift+↑/↓ mover · Esc guardar ").right_aligned(),
+    );
+    let interior = bloque.inner(area);
+    f.render_widget(bloque, area);
+    let [explicacion, lista, entrada] = Layout::vertical([
+        Constraint::Length(3),
+        Constraint::Min(1),
+        Constraint::Length(1),
+    ])
+    .areas(interior.inner(ratatui::layout::Margin::new(1, 0)));
+    f.render_widget(
+        Paragraph::new(
+            "Sus torrents salen primero (tras los de lo que estás viendo), en este orden. \
+             Se guardan en ~/.config/aw/config.toml.",
+        )
+        .style(Style::new().fg(Color::Gray))
+        .wrap(Wrap { trim: true }),
+        explicacion,
+    );
+    if ed.grupos.is_empty() {
+        f.render_widget(
+            Paragraph::new("Ninguno todavía: pulsa a para añadir (p. ej. Erai-raws).").dark_gray(),
+            lista,
+        );
+    } else {
+        let items: Vec<ListItem> = ed
+            .grupos
+            .iter()
+            .enumerate()
+            .map(|(i, g)| ListItem::new(format!("{}. {g}", i + 1)))
+            .collect();
+        f.render_stateful_widget(
+            List::new(items)
+                .highlight_style(Style::new().fg(ACENTO).bold().reversed())
+                .highlight_symbol("› "),
+            lista,
+            &mut ed.lista,
+        );
+    }
+    if let Some(campo) = &ed.nuevo {
+        let mut spans = vec![Span::styled("Nuevo: ", Style::new().fg(ACENTO))];
+        spans.extend(campo.spans(Style::new().bold(), Some(Style::new().fg(ACENTO))));
+        spans.push(Span::styled(
+            "  Intro añadir · Esc cancelar",
+            Style::new().dark_gray(),
+        ));
+        f.render_widget(Paragraph::new(Line::from(spans)), entrada);
+    }
+}
+
 pub(super) fn dibujar_confirmar_seguir(f: &mut Frame, c: &ConfirmarSeguir, comprobando: bool) {
     let mut lineas = vec![
         Line::from(Span::styled(c.titulo_anime.clone(), Style::new().bold())),
@@ -255,7 +314,7 @@ fn dibujar_busqueda(f: &mut Frame, app: &App, area: Rect) {
         spans.push(Span::styled("   buscando…", Style::new().dark_gray()));
     } else if t.consulta.is_empty() {
         spans.push(Span::styled(
-            "pulsa / para buscar (o b desde la Lista)",
+            "lo último publicado · / buscar (o b desde la Lista)",
             Style::new().dark_gray(),
         ));
     } else {
@@ -316,12 +375,33 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
             } else {
                 Style::new()
             };
+            let mut titulo = Vec::new();
+            if let Some(e) = app.anime_de_torrent(r) {
+                let nuevo = r
+                    .analisis
+                    .episodio_fin
+                    .or(r.analisis.episodio)
+                    .is_none_or(|ep| ep > e.progreso);
+                let color = if nuevo { Color::Green } else { Color::Gray };
+                titulo.push(Span::styled(MARCA_VIENDO, Style::new().fg(color).bold()));
+            }
+            // El grupo, resaltado si es uno de tus preferidos.
+            match (app.grupo_preferido(r), r.titulo.find(']')) {
+                (Some(_), Some(fin)) if r.titulo.starts_with('[') => {
+                    titulo.push(Span::styled(
+                        r.titulo[..=fin].to_string(),
+                        estilo_titulo.fg(ACENTO).bold(),
+                    ));
+                    titulo.push(Span::styled(r.titulo[fin + 1..].to_string(), estilo_titulo));
+                }
+                _ => titulo.push(Span::styled(r.titulo.clone(), estilo_titulo)),
+            }
             Row::new(vec![
                 Cell::from(Line::from(vec![
                     apertura,
                     Span::styled(texto, Style::new().fg(color).bold()),
                 ])),
-                Cell::from(Span::styled(r.titulo.clone(), estilo_titulo)),
+                Cell::from(Line::from(titulo)),
                 Cell::from(Line::from(texto_tamaño(r.tamaño)).alignment(Alignment::Right)),
                 Cell::from(
                     Line::from(r.seeders.to_string())
@@ -438,6 +518,18 @@ fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
         Span::styled(format!("{texto}  {origen}"), Style::new().fg(color))
     };
     lineas.push(Line::from(subs));
+    if let Some(e) = app.anime_de_torrent(r) {
+        lineas.push(Line::from(vec![
+            Span::styled(MARCA_VIENDO, Style::new().fg(Color::Green).bold()),
+            Span::styled(
+                format!(
+                    "Lo estás viendo: {} · vas por el ep {}",
+                    e.media.titulo.preferido, e.progreso
+                ),
+                Style::new().fg(Color::Green),
+            ),
+        ]));
+    }
     if !c.detalle.is_empty() {
         lineas.push(Line::from(Span::styled(
             c.detalle.join(" · "),

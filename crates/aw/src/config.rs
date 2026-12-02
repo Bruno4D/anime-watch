@@ -118,6 +118,32 @@ impl Config {
     }
 }
 
+/// Guarda los grupos preferidos en `[descargas]` del archivo de configuración, sin tocar el
+/// resto (comentarios y orden incluidos).
+pub fn guardar_grupos_preferidos(grupos: &[String]) -> Result<()> {
+    let ruta = ruta_config()?;
+    let texto = match fs::read_to_string(&ruta) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("no se pudo leer {}", ruta.display())),
+    };
+    let nuevo = con_grupos_preferidos(&texto, grupos)
+        .with_context(|| format!("error en el archivo de configuración {}", ruta.display()))?;
+    escribir(&ruta, nuevo.as_bytes(), true)
+}
+
+fn con_grupos_preferidos(texto: &str, grupos: &[String]) -> Result<String> {
+    let mut doc: toml_edit::DocumentMut = texto.parse()?;
+    let tabla = doc
+        .entry("descargas")
+        .or_insert_with(toml_edit::table)
+        .as_table_like_mut()
+        .context("«descargas» no es una tabla")?;
+    let lista: toml_edit::Array = grupos.iter().map(String::as_str).collect();
+    tabla.insert("grupos_preferidos", toml_edit::value(lista));
+    Ok(doc.to_string())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Sesion {
     pub token: String,
@@ -241,5 +267,21 @@ mod tests {
             "[anilist]\nclient_id = \"1\"\n\n[servidor]\nurl = \"http://x:8081\"\ntoken = \"t\"\n";
         let c: Config = toml::from_str(bien).unwrap();
         assert_eq!(c.servidor.unwrap().url, "http://x:8081");
+    }
+
+    #[test]
+    fn guarda_grupos_sin_tocar_lo_demas() {
+        let original = "# mi config\n[servidor]\nurl = \"http://x:8081\" # casa\ntoken = \"t\"\n";
+        let g = vec!["Erai-raws".to_string(), "SubsPlease".to_string()];
+        let nuevo = con_grupos_preferidos(original, &g).unwrap();
+        assert!(nuevo.starts_with(original), "{nuevo}");
+        let c: Config = toml::from_str(&nuevo).unwrap();
+        assert_eq!(c.descargas.grupos_preferidos, g);
+        // Con [descargas] ya existente: se sustituye la lista y se conserva la resolución.
+        let con = "[descargas]\ngrupos_preferidos = [\"A\"]\nresolucion = \"1080p\"\n";
+        let nuevo = con_grupos_preferidos(con, &g[1..]).unwrap();
+        let c: Config = toml::from_str(&nuevo).unwrap();
+        assert_eq!(c.descargas.grupos_preferidos, ["SubsPlease"]);
+        assert_eq!(c.descargas.resolucion.as_deref(), Some("1080p"));
     }
 }

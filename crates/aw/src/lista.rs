@@ -62,6 +62,28 @@ pub fn coincide(e: &Entrada, texto: &str) -> bool {
         .any(|s| s.to_lowercase().contains(texto))
 }
 
+/// Títulos normalizados del anime (con las variantes de temporada) para reconocerlo en los
+/// nombres de los torrents.
+pub fn claves(e: &Entrada) -> Vec<String> {
+    let t = &e.media.titulo;
+    let mut v = Vec::new();
+    for s in std::iter::once(&t.preferido)
+        .chain(t.romaji.iter())
+        .chain(t.english.iter())
+        .chain(e.media.synonyms.iter())
+    {
+        let k = aw_comun::nombre::normalizar(s);
+        if k.is_empty() {
+            continue;
+        }
+        if let Some(var) = aw_comun::nombre::variante_temporada(&k) {
+            v.push(var);
+        }
+        v.push(k);
+    }
+    v
+}
+
 pub fn texto_progreso(e: &Entrada) -> String {
     match e.media.episodios {
         Some(total) => format!("{}/{}", e.progreso, total),

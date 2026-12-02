@@ -140,6 +140,13 @@ Búsqueda en nyaa.si y descarga con el qBittorrent del servidor.
 
 - Desde la **Lista** o la **ficha**, `b` busca el anime seleccionado (por su título en romaji) y
   resalta el **siguiente episodio** que te toca.
+- Al abrir la sección se ve **lo último publicado** en nyaa (también buscando con el texto vacío).
+- Los torrents de los anime que **estás viendo** llevan `★` (verde si es un episodio que aún no
+  has visto) y salen **siempre primero**; después los de tus **grupos preferidos**, en su orden y
+  con el grupo resaltado. Dentro de cada bloque, el orden elegido con `o`.
+- `f` abre tus **grupos preferidos**: `a` añade (propone el grupo del torrent seleccionado),
+  `d` quita, `Shift+↑/↓` cambia el orden y `Esc` guarda en `[descargas]` de la config, sin
+  tocar el resto del archivo.
 - En la sección, `/` empieza una búsqueda nueva (en blanco y sin anime asociado) y `e` edita la
   actual; `Intro` busca y `Esc` deja la búsqueda como estaba.
 - La columna **Subs** indica si hay subtítulos en español:

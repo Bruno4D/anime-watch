@@ -68,6 +68,14 @@ impl OrdenTorrents {
     }
 }
 
+/// Ventana para ordenar, añadir y quitar los grupos preferidos (`f`).
+pub struct EditorGrupos {
+    pub grupos: Vec<String>,
+    pub lista: ListState,
+    /// Escribiendo un grupo nuevo.
+    pub nuevo: Option<Campo>,
+}
+
 /// Diálogo de la descarga automática del anime buscado.
 pub struct ConfirmarSeguir {
     pub titulo_anime: String,
@@ -96,6 +104,10 @@ pub struct VistaTorrents {
     pub comprobaciones: HashMap<u64, Carga<Option<Comprobacion>>>,
     pub objetivo: Option<Objetivo>,
     pub orden: OrdenTorrents,
+    /// Torrents que son de un anime que estás viendo (id de nyaa → id de AniList).
+    pub de_mi_lista: HashMap<u64, u64>,
+    /// Ya se ha hecho la primera búsqueda (lo último publicado) al abrir la sección.
+    cargado: bool,
     pub descargas: Vec<Descarga>,
     pub error_descargas: Option<String>,
     peticion: u64,
@@ -153,6 +165,8 @@ impl VistaTorrents {
         };
         use std::cmp::Reverse;
         let mut v = std::mem::take(&mut self.resultados);
+        // Siempre primero lo que estás viendo y, después, tus grupos preferidos (en su orden);
+        // dentro de eso, el orden elegido. sort_by es estable, así que basta ordenar dos veces.
         match self.orden {
             OrdenTorrents::Fecha => v.sort_by_key(|r| (Reverse(r.fecha), Reverse(r.seeders))),
             OrdenTorrents::Semillas => v.sort_by_key(|r| (Reverse(r.seeders), Reverse(r.fecha))),
@@ -169,6 +183,7 @@ impl VistaTorrents {
                 )
             }),
         }
+        v.sort_by_cached_key(|r| (Reverse(self.de_mi_lista.contains_key(&r.id)), grupo(r)));
         self.resultados = v;
         let pos = sel
             .and_then(|id| self.resultados.iter().position(|r| r.id == id))
@@ -225,10 +240,9 @@ impl App {
         let Some(servidor) = self.servidor.clone() else {
             return self.avisar_error("No hay servidor configurado".into());
         };
+        // Vacía = lo último publicado en nyaa.
         let consulta = self.torrents.consulta.trim().to_string();
-        if consulta.is_empty() {
-            return;
-        }
+        self.torrents.cargado = true;
         self.busquedas += 1;
         let n = self.busquedas;
         self.torrents.peticion = n;
@@ -252,6 +266,7 @@ impl App {
         match r {
             Ok(rs) => {
                 self.torrents.resultados = rs;
+                self.calcular_de_mi_lista();
                 let prefs = self.config_descargas.clone();
                 self.torrents.ordenar(&prefs, false);
                 // Comprobar automáticamente los primeros.
@@ -326,7 +341,69 @@ impl App {
         }
     }
 
+    /// Qué resultados son de anime que estás viendo (por el título del torrent).
+    fn calcular_de_mi_lista(&mut self) {
+        let mut claves: HashMap<String, u64> = HashMap::new();
+        for e in self
+            .entradas
+            .iter()
+            .filter(|e| matches!(e.estado, Estado::Current | Estado::Repeating))
+        {
+            for k in lista::claves(e) {
+                claves.entry(k).or_insert(e.media.id);
+            }
+        }
+        self.torrents.de_mi_lista = self
+            .torrents
+            .resultados
+            .iter()
+            .filter_map(|r| {
+                let k = aw_comun::nombre::normalizar(&r.analisis.busqueda());
+                let exacta = claves.get(&k).or_else(|| {
+                    aw_comun::nombre::variante_temporada(&k).and_then(|v| claves.get(&v))
+                });
+                // Si no, que el título del torrent empiece por el del anime y lo que sigue no
+                // sea otra temporada («Sayonara Lara さよならララ», «Sayonara Lara 2026 S01E12»).
+                let id = exacta.or_else(|| {
+                    claves
+                        .iter()
+                        .filter(|(clave, _)| {
+                            k.strip_prefix(clave.as_str())
+                                .and_then(|resto| resto.strip_prefix(' '))
+                                .is_some_and(|resto| !resto.contains("season"))
+                        })
+                        .max_by_key(|(clave, _)| clave.len())
+                        .map(|(_, id)| id)
+                })?;
+                Some((r.id, *id))
+            })
+            .collect();
+    }
+
+    /// Anime de tu lista al que pertenece un torrent (si lo estás viendo).
+    pub fn anime_de_torrent(&self, r: &Resultado) -> Option<&Entrada> {
+        let id = self.torrents.de_mi_lista.get(&r.id)?;
+        self.entradas.iter().find(|e| e.media.id == *id)
+    }
+
+    /// Posición del grupo del torrent entre tus preferidos.
+    pub fn grupo_preferido(&self, r: &Resultado) -> Option<usize> {
+        let g = r.analisis.grupo.as_deref()?;
+        self.config_descargas
+            .grupos_preferidos
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(g))
+    }
+
     pub(super) fn tick_torrents(&mut self, ahora: Instant) {
+        // Al abrir la sección por primera vez, lo último publicado.
+        if self.seccion == Seccion::Torrents
+            && !self.torrents.cargado
+            && !self.torrents.editando
+            && self.servidor.is_some()
+        {
+            self.buscar_torrents();
+        }
         if let Some((id, t)) = self.torrents.comprobar_en
             && t <= ahora
         {
@@ -448,6 +525,94 @@ impl App {
         self.refrescar_biblioteca();
     }
 
+    pub(super) fn tecla_grupos(&mut self, t: KeyEvent, mut ed: Box<EditorGrupos>) {
+        if let Some(campo) = &mut ed.nuevo {
+            match t.code {
+                KeyCode::Enter => {
+                    let g = campo.trim().to_string();
+                    ed.nuevo = None;
+                    if !g.is_empty() {
+                        match ed.grupos.iter().position(|x| x.eq_ignore_ascii_case(&g)) {
+                            Some(i) => ed.lista.select(Some(i)),
+                            None => {
+                                ed.grupos.push(g);
+                                ed.lista.select(Some(ed.grupos.len() - 1));
+                            }
+                        }
+                    }
+                }
+                KeyCode::Esc => ed.nuevo = None,
+                _ => {
+                    campo.tecla(&t);
+                }
+            }
+            self.modo = Modo::Grupos(ed);
+            return;
+        }
+        let n = ed.grupos.len();
+        let sel = ed.lista.selected().filter(|&i| i < n);
+        let shift = t.modifiers.contains(KeyModifiers::SHIFT);
+        match t.code {
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char('f') => {
+                return self.guardar_grupos(ed.grupos);
+            }
+            KeyCode::Up | KeyCode::Char('K') if shift || t.code == KeyCode::Char('K') => {
+                if let Some(i) = sel.filter(|&i| i > 0) {
+                    ed.grupos.swap(i, i - 1);
+                    ed.lista.select(Some(i - 1));
+                }
+            }
+            KeyCode::Down | KeyCode::Char('J') if shift || t.code == KeyCode::Char('J') => {
+                if let Some(i) = sel.filter(|&i| i + 1 < n) {
+                    ed.grupos.swap(i, i + 1);
+                    ed.lista.select(Some(i + 1));
+                }
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                ed.lista.select(sel.map(|i| i.saturating_sub(1)));
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                ed.lista
+                    .select(sel.map(|i| (i + 1).min(n.saturating_sub(1))));
+            }
+            KeyCode::Char('a') | KeyCode::Char('+') => {
+                // Propone el grupo del torrent seleccionado si aún no está.
+                let propuesto = self
+                    .torrents
+                    .seleccionado()
+                    .and_then(|r| r.analisis.grupo.clone())
+                    .filter(|g| !ed.grupos.iter().any(|x| x.eq_ignore_ascii_case(g)))
+                    .unwrap_or_default();
+                ed.nuevo = Some(Campo::new(propuesto));
+            }
+            KeyCode::Char('d') | KeyCode::Char('-') | KeyCode::Delete | KeyCode::Backspace => {
+                if let Some(i) = sel {
+                    ed.grupos.remove(i);
+                    let n = ed.grupos.len();
+                    ed.lista.select((n > 0).then(|| i.min(n - 1)));
+                }
+            }
+            _ => {}
+        }
+        self.modo = Modo::Grupos(ed);
+    }
+
+    fn guardar_grupos(&mut self, grupos: Vec<String>) {
+        if grupos == self.config_descargas.grupos_preferidos {
+            return;
+        }
+        self.config_descargas.grupos_preferidos = grupos.clone();
+        let prefs = self.config_descargas.clone();
+        self.torrents.ordenar(&prefs, true);
+        if cfg!(test) {
+            return;
+        }
+        match crate::config::guardar_grupos_preferidos(&grupos) {
+            Ok(()) => self.avisar("Grupos preferidos guardados".into()),
+            Err(e) => self.avisar_error(format!("No se pudieron guardar los grupos: {e:#}")),
+        }
+    }
+
     pub(super) fn tecla_orden_torrents(&mut self, t: KeyEvent, mut lista: ListState) {
         match tecla_menu(t, &mut lista, OrdenTorrents::TODOS.len()) {
             Menu::Abierto => self.modo = Modo::OrdenTorrents(lista),
@@ -551,6 +716,15 @@ impl App {
             }
             KeyCode::Char('r') => self.buscar_torrents(),
             KeyCode::Char('s') => self.preparar_seguir(),
+            KeyCode::Char('f') => {
+                let grupos = self.config_descargas.grupos_preferidos.clone();
+                let sel = (!grupos.is_empty()).then_some(0);
+                self.modo = Modo::Grupos(Box::new(EditorGrupos {
+                    grupos,
+                    lista: ListState::default().with_selected(sel),
+                    nuevo: None,
+                }));
+            }
             KeyCode::Char('o') => {
                 let pos = OrdenTorrents::TODOS
                     .iter()
@@ -623,6 +797,8 @@ mod tests {
         };
         let mut app = App::new(sesion, Config::default(), tx, Picker::halfblocks());
         app.seccion = Seccion::Torrents;
+        // Sin la caché de la lista del usuario real.
+        app.entradas.clear();
         app
     }
 
@@ -816,6 +992,116 @@ mod tests {
         assert_eq!(app.torrents.seleccionado().unwrap().id, sel);
     }
 
+    fn viendo(id: u64, titulo: &str, progreso: u32) -> Entrada {
+        use aw_comun::anilist::{Media, Titulo};
+        Entrada {
+            id,
+            estado: Estado::Current,
+            progreso,
+            puntuacion: 0.0,
+            actualizado: 0,
+            media: Media {
+                id,
+                titulo: Titulo {
+                    preferido: titulo.into(),
+                    romaji: Some(titulo.into()),
+                    english: None,
+                    native: None,
+                },
+                episodios: Some(12),
+                formato: None,
+                emision: None,
+                proximo: None,
+                url: String::new(),
+                synonyms: vec![],
+            },
+        }
+    }
+
+    fn resultado(id: u64, titulo: &str, fecha: i64) -> Resultado {
+        let mut r = aw_comun::nyaa::parsear_rss(include_str!(
+            "../../../../aw-comun/tests/datos/nyaa_rss.xml"
+        ))
+        .remove(0);
+        r.id = id;
+        r.titulo = titulo.into();
+        r.fecha = fecha;
+        r.analisis = aw_comun::nombre::analizar(titulo);
+        r
+    }
+
+    #[test]
+    fn lo_que_estas_viendo_y_tus_grupos_primero() {
+        let mut app = app();
+        app.entradas = vec![
+            viendo(1, "Sayonara Lara", 5),
+            viendo(2, "Kusuriya no Hitorigoto 2nd Season", 3),
+            Entrada {
+                estado: Estado::Planning,
+                ..viendo(3, "Otra Serie", 0)
+            },
+        ];
+        app.config_descargas.grupos_preferidos = vec!["SubsPlease".into(), "Erai-raws".into()];
+        app.nyaa_recibido(
+            0,
+            Ok(vec![
+                resultado(10, "[ASW] Algo Nuevo - 01 [1080p]", 900),
+                resultado(11, "[Erai-raws] Otra Serie - 03 [1080p]", 800),
+                resultado(
+                    12,
+                    "[Erai-raws] Kusuriya no Hitorigoto S2 - 04 [1080p]",
+                    700,
+                ),
+                resultado(13, "[SubsPlease] Kusuriya no Hitorigoto - 30 (1080p)", 650),
+                resultado(14, "[SubsPlease] Algo Nuevo - 02 (1080p)", 600),
+                resultado(15, "Sayonara.Lara.2026.S01E04.1080p.WEB", 500),
+                resultado(16, "[X] Sayonara Lara Season 2 - 01", 400),
+            ]),
+        );
+        let ids: Vec<u64> = app.torrents.resultados.iter().map(|r| r.id).collect();
+        // Primero lo que estás viendo (12: S2 = «2nd Season»; 15: con cosas detrás del título),
+        // por fecha; después SubsPlease, después Erai-raws y el resto, por fecha.
+        // 13 no es de tu lista: «Kusuriya no Hitorigoto» sin temporada es la primera.
+        // 16 tampoco: es otra temporada de Sayonara Lara.
+        assert_eq!(ids, [12, 15, 13, 14, 11, 10, 16]);
+        let r15 = app.torrents.resultados[1].clone();
+        assert_eq!(app.anime_de_torrent(&r15).unwrap().media.id, 1);
+        let r12 = app.torrents.resultados[0].clone();
+        assert_eq!(app.grupo_preferido(&r12), Some(1));
+    }
+
+    #[test]
+    fn editar_grupos_preferidos() {
+        let mut app = app();
+        app.nyaa_recibido(
+            0,
+            Ok(vec![resultado(1, "[Erai-raws] Serie - 01 [1080p]", 1)]),
+        );
+        app.config_descargas.grupos_preferidos = vec!["SubsPlease".into()];
+        pulsar(&mut app, KeyCode::Char('f'));
+        assert!(matches!(app.modo, Modo::Grupos(_)));
+        // «a» propone el grupo del torrent seleccionado.
+        pulsar(&mut app, KeyCode::Char('a'));
+        pulsar(&mut app, KeyCode::Enter);
+        // Otro escrito a mano, luego subirlo al principio y quitar SubsPlease.
+        pulsar(&mut app, KeyCode::Char('a'));
+        for c in "ASW".chars() {
+            pulsar(&mut app, KeyCode::Char(c));
+        }
+        pulsar(&mut app, KeyCode::Enter);
+        app.evento(Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)));
+        app.evento(Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)));
+        let Modo::Grupos(ed) = &app.modo else {
+            panic!()
+        };
+        assert_eq!(ed.grupos, ["ASW", "SubsPlease", "Erai-raws"]);
+        pulsar(&mut app, KeyCode::Down);
+        pulsar(&mut app, KeyCode::Char('d'));
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(matches!(app.modo, Modo::Normal));
+        assert_eq!(app.config_descargas.grupos_preferidos, ["ASW", "Erai-raws"]);
+    }
+
     #[test]
     fn busqueda_nueva_y_editar() {
         let mut app = app();
@@ -847,6 +1133,50 @@ mod tests {
         pulsar(&mut app, KeyCode::Backspace);
         assert_eq!(app.torrents.consulta, "sayonaralara");
         assert!(app.torrents.objetivo.is_some());
+    }
+}
+
+/// Con tu configuración, tu lista en caché y lo último de nyaa (solo lee):
+/// `AW_VER=1 cargo test -p aw lo_ultimo_real -- --ignored --nocapture`
+#[cfg(test)]
+mod real {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore]
+    async fn lo_ultimo_real() {
+        let config = Config::cargar().unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let sesion = Sesion {
+            token: "x".into(),
+            usuario_id: 1,
+            usuario: "prueba".into(),
+        };
+        let mut app = App::new(sesion, config, tx, Picker::halfblocks());
+        assert!(!app.entradas.is_empty(), "sin caché de la lista");
+        app.seccion = Seccion::Torrents;
+        app.tick_torrents(Instant::now());
+        let fin = Instant::now() + Duration::from_secs(20);
+        while app.torrents.resultados.is_empty() && Instant::now() < fin {
+            if let Ok(Some(m)) = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+                app.recibir(m);
+            }
+        }
+        println!(
+            "{} resultados, {} de lo que estás viendo",
+            app.torrents.resultados.len(),
+            app.torrents.de_mi_lista.len()
+        );
+        for r in app.torrents.resultados.iter().take(12) {
+            let marca = app
+                .anime_de_torrent(r)
+                .map(|e| format!("★ {} (vas por {})", e.media.titulo.preferido, e.progreso))
+                .unwrap_or_default();
+            println!("{:<90} {marca}", r.titulo.chars().take(88).collect::<String>());
+        }
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 30)).unwrap();
+        t.draw(|f| crate::tui::vista::dibujar(f, &mut app)).unwrap();
+        println!("{}", t.backend());
     }
 }
 

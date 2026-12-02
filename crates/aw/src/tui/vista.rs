@@ -128,6 +128,7 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
         }
         Modo::Vincular(_) => biblioteca::dibujar_vincular(f, app),
         Modo::Confirmar(c) => dibujar_confirmacion(f, c),
+        Modo::Grupos(ed) => torrents::dibujar_editor_grupos(f, ed),
         Modo::Seguir(c) => {
             let comprobando = c.torrent.is_some_and(|id| app.torrents.comprobando(id));
             torrents::dibujar_confirmar_seguir(f, c, comprobando)
@@ -837,7 +838,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
                 " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · espacio marcar · d borrar · ? ayuda"
             }
             (Seccion::Torrents, _) => {
-                " Tab sección · / nueva búsqueda · e editar · Intro descargar · s descarga automática · o orden · c comprobar · a ver en nyaa · ? ayuda"
+                " Tab sección · / nueva búsqueda · e editar · Intro descargar · o orden · f grupos · s automática · c comprobar · a ver en nyaa · ? ayuda"
             }
         };
         Line::from(Span::styled(ayuda, Style::new().dark_gray()))
@@ -930,6 +931,7 @@ fn dibujar_ayuda(f: &mut Frame) {
             "al escribir: mover el cursor (Ctrl+W/U borra)",
         ),
         ("o", "elegir orden (también en Torrents)"),
+        ("f", "Torrents: tus grupos preferidos"),
         ("a", "abrir en AniList"),
         ("r", "recargar desde AniList"),
         ("q  Esc", "volver / salir"),
