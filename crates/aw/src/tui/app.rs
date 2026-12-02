@@ -60,6 +60,8 @@ pub enum Mensaje {
     Descargado(Result<(), String>),
     /// Respuesta al activar o desactivar una descarga automática (texto del aviso).
     Seguido(Result<String, String>),
+    /// Anime de AniList para la ficha de un torrent (texto buscado, id encontrado).
+    InfoTorrent(String, Result<Option<u64>, String>),
 }
 
 /// Estado de la conexión con aw-servidor.
@@ -237,7 +239,9 @@ pub struct App {
     pub orden: Orden,
     pub modo: Modo,
 
-    pub ficha: Option<VistaFicha>,
+    /// Ficha abierta en la Lista y en Torrents (cada sección tiene la suya).
+    ficha_lista: Option<VistaFicha>,
+    pub(super) ficha_torrents: Option<VistaFicha>,
     pub fichas: HashMap<u64, Carga<Ficha>>,
     pub portadas: HashMap<u64, Carga<Portada>>,
     pub picker: Picker,
@@ -310,7 +314,8 @@ impl App {
             config_descargas: config.descargas,
             orden: Orden::Titulo,
             modo: Modo::Normal,
-            ficha: None,
+            ficha_lista: None,
+            ficha_torrents: None,
             fichas: HashMap::new(),
             portadas: HashMap::new(),
             picker,
@@ -598,6 +603,7 @@ impl App {
             Mensaje::Descargas(r) => self.descargas_recibidas(r),
             Mensaje::Descargado(r) => self.descargado_recibido(r),
             Mensaje::Seguido(r) => self.seguido_recibido(r),
+            Mensaje::InfoTorrent(texto, r) => self.info_torrent_recibida(texto, r),
         }
     }
 
@@ -672,7 +678,7 @@ impl App {
 
     /// Anime sobre el que actúan las teclas: el de la ficha abierta o el seleccionado.
     fn objetivo(&self) -> Option<usize> {
-        let id = match &self.ficha {
+        let id = match self.ficha() {
             Some(f) => f.media_id,
             None => self.seleccionada()?.media.id,
         };
@@ -741,15 +747,30 @@ impl App {
 
     // ---------- ficha ----------
 
+    /// Ficha abierta en la sección actual.
+    pub fn ficha(&self) -> Option<&VistaFicha> {
+        match self.seccion {
+            Seccion::Torrents => self.ficha_torrents.as_ref(),
+            _ => self.ficha_lista.as_ref(),
+        }
+    }
+
+    pub fn ficha_mut(&mut self) -> &mut Option<VistaFicha> {
+        match self.seccion {
+            Seccion::Torrents => &mut self.ficha_torrents,
+            _ => &mut self.ficha_lista,
+        }
+    }
+
     fn abrir_ficha(&mut self, media_id: u64) {
-        let historial = match self.ficha.take() {
+        let historial = match self.ficha_mut().take() {
             Some(mut f) => {
                 f.historial.push(f.media_id);
                 f.historial
             }
             None => Vec::new(),
         };
-        self.ficha = Some(VistaFicha {
+        *self.ficha_mut() = Some(VistaFicha {
             media_id,
             scroll: 0,
             relacion: 0,
@@ -759,11 +780,11 @@ impl App {
     }
 
     fn cerrar_ficha(&mut self) {
-        let Some(mut f) = self.ficha.take() else {
+        let Some(mut f) = self.ficha_mut().take() else {
             return;
         };
         if let Some(anterior) = f.historial.pop() {
-            self.ficha = Some(VistaFicha {
+            *self.ficha_mut() = Some(VistaFicha {
                 media_id: anterior,
                 scroll: 0,
                 relacion: 0,
@@ -774,7 +795,7 @@ impl App {
 
     /// Relaciones de anime (no manga) de la ficha abierta.
     pub fn relaciones_ficha(&self) -> Vec<&anilist::Relacion> {
-        let Some(f) = &self.ficha else { return vec![] };
+        let Some(f) = self.ficha() else { return vec![] };
         match self.fichas.get(&f.media_id) {
             Some(Carga::Lista(ficha)) => ficha
                 .relations
@@ -921,7 +942,7 @@ impl App {
             _ => {}
         }
         match self.seccion {
-            Seccion::Lista if self.ficha.is_some() => self.tecla_ficha(t),
+            Seccion::Lista | Seccion::Torrents if self.ficha().is_some() => self.tecla_ficha(t),
             Seccion::Lista => self.tecla_lista(t),
             Seccion::Biblioteca => self.tecla_biblioteca(t),
             Seccion::Torrents => self.tecla_torrents(t),
@@ -948,7 +969,7 @@ impl App {
                 }
             }
             KeyCode::Char('a') => {
-                let url = match &self.ficha {
+                let url = match self.ficha() {
                     Some(f) => Some(format!("https://anilist.co/anime/{}", f.media_id)),
                     None => self.seleccionada().map(|e| e.media.url.clone()),
                 };
@@ -1013,7 +1034,9 @@ impl App {
             return;
         }
         let num_relaciones = self.relaciones_ficha().len();
-        let Some(f) = self.ficha.as_mut() else { return };
+        let Some(f) = self.ficha_mut().as_mut() else {
+            return;
+        };
         match t.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace => self.cerrar_ficha(),
             KeyCode::Down | KeyCode::Char('j') => f.scroll = f.scroll.saturating_add(1),

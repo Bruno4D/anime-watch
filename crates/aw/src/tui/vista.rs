@@ -56,7 +56,9 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
 
     dibujar_nav(f, app, nav);
     match app.seccion {
-        Seccion::Lista if app.ficha.is_some() => dibujar_ficha(f, app, cuerpo),
+        Seccion::Lista | Seccion::Torrents if app.ficha().is_some() => {
+            dibujar_ficha(f, app, cuerpo)
+        }
         Seccion::Lista => dibujar_lista(f, app, cuerpo),
         Seccion::Biblioteca => biblioteca::dibujar_biblioteca(f, app, cuerpo),
         Seccion::Torrents => torrents::dibujar_torrents(f, app, cuerpo),
@@ -462,7 +464,7 @@ fn texto_episodios(n: Option<u32>) -> String {
 // ---------- ficha ----------
 
 fn dibujar_ficha(f: &mut Frame, app: &mut App, area: Rect) {
-    let Some(vista) = &app.ficha else { return };
+    let Some(vista) = app.ficha() else { return };
     let id = vista.media_id;
     let ficha = match app.fichas.get(&id) {
         Some(Carga::Lista(ficha)) => ficha.clone(),
@@ -513,13 +515,9 @@ fn dibujar_ficha(f: &mut Frame, app: &mut App, area: Rect) {
     let parrafo = Paragraph::new(lineas).wrap(Wrap { trim: false });
     let total = parrafo.line_count(der.width) as u16;
     let maximo = total.saturating_sub(der.height);
-    let scroll = app
-        .ficha
-        .as_ref()
-        .map(|v| v.scroll.min(maximo))
-        .unwrap_or(0);
+    let scroll = app.ficha().map(|v| v.scroll.min(maximo)).unwrap_or(0);
     f.render_widget(parrafo.scroll((scroll, 0)), der);
-    if let Some(v) = app.ficha.as_mut() {
+    if let Some(v) = app.ficha_mut().as_mut() {
         v.scroll = scroll;
     }
 }
@@ -770,7 +768,7 @@ fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> {
 
     let relaciones = app.relaciones_ficha();
     if !relaciones.is_empty() {
-        let sel = app.ficha.as_ref().map(|f| f.relacion).unwrap_or(0);
+        let sel = app.ficha().map(|f| f.relacion).unwrap_or(0);
         v.push(Line::default());
         v.push(encabezado("Relacionados"));
         for (i, r) in relaciones.iter().enumerate() {
@@ -829,16 +827,18 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
             Style::new().fg(color),
         ))
     } else {
-        let ayuda = match (app.seccion, app.ficha.is_some()) {
+        let ayuda = match (app.seccion, app.ficha().is_some()) {
             (Seccion::Lista, false) => {
                 " Tab sección · ←/→ lista · Intro ficha · +/- episodio · e estado · s nota · ? ayuda"
             }
-            (Seccion::Lista, true) => " Esc volver · +/- episodio · e estado · s nota · ? ayuda",
+            (Seccion::Lista | Seccion::Torrents, true) => {
+                " Esc volver · +/- episodio · e estado · s nota · ? ayuda"
+            }
             (Seccion::Biblioteca, _) => {
                 " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · espacio marcar · d borrar · ? ayuda"
             }
             (Seccion::Torrents, _) => {
-                " Tab sección · / nueva búsqueda · e editar · Intro descargar · o orden · f grupos · s automática · c comprobar · a ver en nyaa · ? ayuda"
+                " Tab sección · / nueva búsqueda · e editar · Intro descargar · i info · o orden · f grupos · s automática · c comprobar · a ver en nyaa · ? ayuda"
             }
         };
         Line::from(Span::styled(ayuda, Style::new().dark_gray()))
@@ -916,7 +916,10 @@ fn dibujar_ayuda(f: &mut Frame) {
         ("←/→  h/l  1-5", "cambiar de lista"),
         ("↑/↓  j/k", "moverse"),
         ("g / G", "inicio / final"),
-        ("Intro  i", "ver ficha / vincular archivo"),
+        (
+            "Intro  i",
+            "ver ficha / vincular archivo · Torrents: i ficha del anime",
+        ),
         ("p", "reproducir el siguiente episodio"),
         ("b", "buscar torrents del siguiente episodio"),
         ("x", "borrar del servidor los episodios vistos"),
@@ -1232,7 +1235,7 @@ mod tests {
         // La primera fila (por título) es Cowboy Bebop: hacer que sea Frieren.
         app.entradas[3].media.id = id;
         app.evento(Event::Key(KeyCode::Enter.into()));
-        assert!(app.ficha.is_some());
+        assert!(app.ficha().is_some());
         for (ancho, alto) in [(120, 35), (50, 12), (10, 4)] {
             let mut t = Terminal::new(TestBackend::new(ancho, alto)).unwrap();
             t.draw(|f| dibujar(f, &mut app)).unwrap();

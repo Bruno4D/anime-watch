@@ -231,6 +231,8 @@ impl App {
         });
         self.torrents.consulta = Campo::new(consulta);
         self.torrents.editando = false;
+        // Desde la ficha abierta en Torrents: cerrarla para ver los resultados.
+        self.ficha_torrents = None;
         self.torrents.anterior = None;
         self.seccion = Seccion::Torrents;
         self.buscar_torrents();
@@ -347,41 +349,67 @@ impl App {
 
     /// Qué resultados son de anime que estás viendo (por el título del torrent).
     fn calcular_de_mi_lista(&mut self) {
-        let mut claves: HashMap<String, u64> = HashMap::new();
+        let claves = self.claves_lista(true);
+        self.torrents.de_mi_lista = self
+            .torrents
+            .resultados
+            .iter()
+            .filter_map(|r| Some((r.id, emparejar_con_lista(&claves, r)?)))
+            .collect();
+    }
+
+    /// Títulos normalizados de tu lista → id de AniList (solo lo que estás viendo, o todo).
+    fn claves_lista(&self, solo_viendo: bool) -> HashMap<String, u64> {
+        let mut claves = HashMap::new();
         for e in self
             .entradas
             .iter()
-            .filter(|e| matches!(e.estado, Estado::Current | Estado::Repeating))
+            .filter(|e| !solo_viendo || matches!(e.estado, Estado::Current | Estado::Repeating))
         {
             for k in lista::claves(e) {
                 claves.entry(k).or_insert(e.media.id);
             }
         }
-        self.torrents.de_mi_lista = self
-            .torrents
-            .resultados
-            .iter()
-            .filter_map(|r| {
-                let k = aw_comun::nombre::normalizar(&r.analisis.busqueda());
-                let exacta = claves.get(&k).or_else(|| {
-                    aw_comun::nombre::variante_temporada(&k).and_then(|v| claves.get(&v))
-                });
-                // Si no, que el título del torrent empiece por el del anime y lo que sigue no
-                // sea otra temporada («Sayonara Lara さよならララ», «Sayonara Lara 2026 S01E12»).
-                let id = exacta.or_else(|| {
-                    claves
-                        .iter()
-                        .filter(|(clave, _)| {
-                            k.strip_prefix(clave.as_str())
-                                .and_then(|resto| resto.strip_prefix(' '))
-                                .is_some_and(|resto| !resto.contains("season"))
-                        })
-                        .max_by_key(|(clave, _)| clave.len())
-                        .map(|(_, id)| id)
-                })?;
-                Some((r.id, *id))
-            })
-            .collect();
+        claves
+    }
+
+    /// `i`: ficha del anime del torrent seleccionado. Se busca en tu lista y, si no está,
+    /// en AniList por el título del torrent.
+    fn info_torrent(&mut self) {
+        let Some(r) = self.torrents.seleccionado().cloned() else {
+            return;
+        };
+        if let Some(id) = emparejar_con_lista(&self.claves_lista(false), &r) {
+            return self.abrir_ficha(id);
+        }
+        let texto = r.analisis.busqueda();
+        if texto.trim().is_empty() {
+            return self.avisar_error("No se sabe de qué anime es este torrent".into());
+        }
+        self.avisar(format!("Buscando «{texto}» en AniList…"));
+        let cliente = self.cliente.clone();
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let r = cliente
+                .buscar(&texto, 8)
+                .await
+                .map(|rs| elegir_resultado(&texto, &rs))
+                .map_err(|e| e.to_string());
+            let _ = tx.send(Mensaje::InfoTorrent(texto, r));
+        });
+    }
+
+    pub(super) fn info_torrent_recibida(&mut self, texto: String, r: Result<Option<u64>, String>) {
+        match r {
+            // Solo si sigues en Torrents y sin otra ficha abierta.
+            Ok(Some(id)) if self.seccion == Seccion::Torrents && self.ficha().is_none() => {
+                self.aviso = None;
+                self.abrir_ficha(id);
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => self.avisar_error(format!("«{texto}» no aparece en AniList")),
+            Err(e) => self.avisar_error(format!("No se pudo buscar en AniList: {e}")),
+        }
     }
 
     /// Anime de tu lista al que pertenece un torrent (si lo estás viendo).
@@ -694,7 +722,8 @@ impl App {
             KeyCode::Esc if self.torrents.objetivo.is_some() => self.torrents.objetivo = None,
             KeyCode::Esc => self.salir(),
             KeyCode::Char('/') => self.torrents.empezar_a_escribir(true),
-            KeyCode::Char('e') | KeyCode::Char('i') => self.torrents.empezar_a_escribir(false),
+            KeyCode::Char('e') => self.torrents.empezar_a_escribir(false),
+            KeyCode::Char('i') => self.info_torrent(),
             KeyCode::Down | KeyCode::Char('j') => self.mover_torrents(1),
             KeyCode::Up | KeyCode::Char('k') => self.mover_torrents(-1),
             KeyCode::PageDown => self.mover_torrents(10),
@@ -737,6 +766,39 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// Anime de la lista (`claves` de `claves_lista`) al que pertenece un torrent: por el título
+/// exacto (con las variantes de temporada) o porque el título del torrent empieza por el del
+/// anime y lo que sigue no es otra temporada («Sayonara Lara さよならララ», «… 2026 S01E12»).
+fn emparejar_con_lista(claves: &HashMap<String, u64>, r: &Resultado) -> Option<u64> {
+    let k = aw_comun::nombre::normalizar(&r.analisis.busqueda());
+    let exacta = claves
+        .get(&k)
+        .or_else(|| aw_comun::nombre::variante_temporada(&k).and_then(|v| claves.get(&v)));
+    exacta
+        .or_else(|| {
+            claves
+                .iter()
+                .filter(|(clave, _)| {
+                    k.strip_prefix(clave.as_str())
+                        .and_then(|resto| resto.strip_prefix(' '))
+                        .is_some_and(|resto| !resto.contains("season"))
+                })
+                .max_by_key(|(clave, _)| clave.len())
+                .map(|(_, id)| id)
+        })
+        .copied()
+}
+
+/// De los resultados de AniList, el que tiene exactamente ese título; si ninguno, el primero
+/// (AniList los ordena por parecido).
+fn elegir_resultado(texto: &str, rs: &[aw_comun::anilist::ResultadoBusqueda]) -> Option<u64> {
+    let k = aw_comun::nombre::normalizar(texto);
+    rs.iter()
+        .find(|r| r.titulos().any(|t| aw_comun::nombre::normalizar(t) == k))
+        .or(rs.first())
+        .map(|r| r.id)
 }
 
 /// Descarga automática con el grupo y la resolución del torrent `r`, desde su episodio (o el
@@ -1071,6 +1133,59 @@ mod tests {
         assert_eq!(app.anime_de_torrent(&r15).unwrap().media.id, 1);
         let r12 = app.torrents.resultados[0].clone();
         assert_eq!(app.grupo_preferido(&r12), Some(1));
+    }
+
+    #[tokio::test]
+    async fn ficha_del_anime_del_torrent() {
+        let mut app = app();
+        // En tu lista aunque no lo estés viendo.
+        app.entradas = vec![Entrada {
+            estado: Estado::Planning,
+            ..viendo(5, "Sayonara Lara", 0)
+        }];
+        app.nyaa_recibido(
+            0,
+            Ok(vec![resultado(
+                1,
+                "[Erai-raws] Sayonara Lara - 03 [1080p]",
+                1,
+            )]),
+        );
+        pulsar(&mut app, KeyCode::Char('i'));
+        assert_eq!(app.ficha().map(|f| f.media_id), Some(5));
+        // La ficha es de Torrents: la Lista sigue sin ficha.
+        app.seccion = Seccion::Lista;
+        assert!(app.ficha().is_none());
+        app.seccion = Seccion::Torrents;
+        // Esc vuelve a los resultados (sin salir de la app).
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(app.ficha().is_none());
+        assert!(!app.saliendo());
+        // «e» sigue editando la búsqueda.
+        pulsar(&mut app, KeyCode::Char('e'));
+        assert!(app.torrents.editando);
+    }
+
+    #[test]
+    fn elige_el_resultado_de_anilist_con_ese_titulo() {
+        let r = |id: u64, titulo: &str| aw_comun::anilist::ResultadoBusqueda {
+            id,
+            titulo: aw_comun::anilist::Titulo {
+                preferido: titulo.into(),
+                romaji: None,
+                english: None,
+                native: None,
+            },
+            synonyms: vec![],
+            format: None,
+            episodes: None,
+            season_year: None,
+            status: None,
+        };
+        let rs = [r(1, "Dark Machine"), r(2, "Dark Machine the Animation")];
+        assert_eq!(elegir_resultado("Dark Machine the Animation", &rs), Some(2));
+        assert_eq!(elegir_resultado("Algo distinto", &rs), Some(1));
+        assert_eq!(elegir_resultado("x", &[]), None);
     }
 
     #[test]

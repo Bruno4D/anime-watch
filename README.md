@@ -162,6 +162,9 @@ Búsqueda en nyaa.si y descarga con el qBittorrent del servidor.
 - `Intro` descarga: se guarda en `biblioteca/<título del anime>` y esa carpeta queda vinculada al
   anime, así que los episodios se reconocen al llegar. Abajo se ven las descargas en curso.
   Lo que qBittorrent aún está descargando no cuenta como disponible (no hace falta `.!qB`).
+- `i` abre la **ficha del anime** del torrent seleccionado (portada, sinopsis, títulos,
+  relacionados…), igual que en la Lista: si está en tu lista la reconoce por el título y, si no,
+  lo busca en AniList. `Esc` vuelve a los resultados; desde la ficha funcionan `b`, `p`, `+/-`, etc.
 - `a` abre el torrent en nyaa.
 
 ```toml
