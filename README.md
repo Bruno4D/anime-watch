@@ -133,6 +133,16 @@ ignorados de sus carpetas si no hay nada de otro anime, para que las carpetas de
 confirmación (con cuántos archivos y GB) y borra también los subtítulos externos y las carpetas
 que queden vacías. El usuario del servicio necesita permiso de escritura en esas carpetas.
 
+**Organizar en carpetas** (`o`): deja una carpeta por anime (`<título>/`, con el mismo nombre
+que usan las descargas, o dentro de `[qbittorrent] carpeta` si la tienes). Primero enseña qué
+movería y a dónde, y no toca nada hasta que confirmas con `s`. Cada archivo sigue identificado
+igual (anime, episodio, desfase, paso a la secuela, ignorado) y se mueve con sus subtítulos
+externos; las carpetas que quedan vacías se borran. No se mueve lo que no está identificado, lo
+que aún se descarga ni lo que chocaría con un archivo del mismo nombre. Los extras ignorados se
+van con su anime si su carpeta no tiene nada de otro. Los torrents ya terminados de esos
+archivos se quitan de la lista de qBittorrent (sin borrar nada), porque si no se quedarían como
+«archivos no encontrados». El usuario del servicio necesita permiso de escritura en la biblioteca.
+
 `/` filtra por nombre (ruta, carpeta, título detectado o anime vinculado; ignora la
 puntuación, así que «re zero» encuentra «ReːZero»). `p` reproduce el archivo seleccionado; `r` recarga.
 

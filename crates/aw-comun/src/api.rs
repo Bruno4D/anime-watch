@@ -72,6 +72,37 @@ pub struct Biblioteca {
     pub seguimientos: Vec<Seguimiento>,
 }
 
+/// Organizar la biblioteca en una carpeta por anime. `titulos` da el nombre de la carpeta de
+/// cada anime (el título que usa el cliente, el mismo que en las descargas); si falta, el
+/// servidor usa el suyo.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PeticionOrganizar {
+    pub titulos: std::collections::HashMap<u64, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Movimiento {
+    pub desde: String,
+    pub hasta: String,
+}
+
+/// Lo que se haría al organizar (sin tocar nada).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PlanOrganizar {
+    pub movimientos: Vec<Movimiento>,
+    /// Archivos que no se pueden mover y por qué.
+    pub omitidos: Vec<(String, String)>,
+    /// Torrents terminados de qBittorrent que se quitarían de la lista (sin borrar archivos).
+    pub torrents: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ResultadoOrganizar {
+    pub movidos: usize,
+    pub errores: Vec<(String, String)>,
+    pub torrents_quitados: usize,
+}
+
 /// Descarga automática de los episodios nuevos de un anime, de un grupo concreto y solo si
 /// el torrent tiene subtítulos en castellano confirmados.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

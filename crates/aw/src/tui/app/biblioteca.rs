@@ -488,6 +488,7 @@ impl App {
             KeyCode::Char('*') => self.alternar_marca_todos(),
             KeyCode::Char('d') | KeyCode::Delete => self.borrar_seleccion_biblioteca(),
             KeyCode::Char('D') => self.borrar_anime_de_archivo(),
+            KeyCode::Char('o') => self.pedir_plan_organizar(),
             KeyCode::Right | KeyCode::Left | KeyCode::Char('l') | KeyCode::Char('h') => {
                 self.vista_biblioteca = match self.vista_biblioteca {
                     VistaBiblioteca::SinIdentificar => VistaBiblioteca::Todos,

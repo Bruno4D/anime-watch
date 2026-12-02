@@ -1,4 +1,4 @@
-//! Borrar episodios del servidor: archivos marcados en la Biblioteca o los episodios ya
+//! Organizar la biblioteca en una carpeta por anime y borrar episodios del servidor: archivos marcados en la Biblioteca o los episodios ya
 //! vistos de un anime desde la Lista o la ficha. Siempre con confirmación.
 
 use aw_comun::api::ResultadoBorrar;
@@ -261,5 +261,102 @@ impl App {
             }
             Err(e) => self.avisar_error(format!("No se pudo borrar: {e}")),
         }
+    }
+}
+
+impl App {
+    /// Biblioteca, `o`: pedir al servidor qué movería para dejar una carpeta por anime.
+    pub(super) fn pedir_plan_organizar(&mut self) {
+        let Some(servidor) = self.servidor.clone() else {
+            return self.avisar_error("No hay servidor configurado".into());
+        };
+        let peticion = self.peticion_organizar();
+        self.avisar("Preparando la organización…".into());
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let r = servidor
+                .organizar_plan(&peticion)
+                .await
+                .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(Mensaje::PlanOrganizar(r));
+        });
+    }
+
+    /// Nombre de carpeta de cada anime: el título que ves (el mismo que usan las descargas).
+    fn peticion_organizar(&self) -> aw_comun::api::PeticionOrganizar {
+        let mut titulos: HashMap<u64, String> = HashMap::new();
+        for (id, f) in &self.fichas {
+            if let Carga::Lista(f) = f {
+                titulos.insert(*id, f.titulo.preferido.clone());
+            }
+        }
+        for e in &self.entradas {
+            titulos.insert(e.media.id, e.media.titulo.preferido.clone());
+        }
+        aw_comun::api::PeticionOrganizar { titulos }
+    }
+
+    pub(super) fn plan_organizar_recibido(
+        &mut self,
+        r: Result<aw_comun::api::PlanOrganizar, String>,
+    ) {
+        match r {
+            Ok(p) if p.movimientos.is_empty() => {
+                let extra = if p.omitidos.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({} archivo(s) no se pueden mover)", p.omitidos.len())
+                };
+                self.avisar(format!("La biblioteca ya está organizada{extra}"));
+            }
+            Ok(p) => {
+                self.aviso = None;
+                self.modo = Modo::Organizar(Box::new(p));
+            }
+            Err(e) => self.avisar_error(format!("No se pudo preparar: {e}")),
+        }
+    }
+
+    pub(super) fn tecla_organizar(&mut self, t: KeyEvent, _plan: aw_comun::api::PlanOrganizar) {
+        if !matches!(t.code, KeyCode::Char('s') | KeyCode::Char('S')) {
+            return self.avisar("No se ha movido nada".into());
+        }
+        let Some(servidor) = self.servidor.clone() else {
+            return;
+        };
+        // El servidor rehace el plan con los datos del momento (no se fía de rutas del cliente).
+        let peticion = self.peticion_organizar();
+        self.avisar("Organizando la biblioteca…".into());
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let r = servidor
+                .organizar(&peticion)
+                .await
+                .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(Mensaje::Organizado(r));
+        });
+    }
+
+    pub(super) fn organizado_recibido(
+        &mut self,
+        r: Result<aw_comun::api::ResultadoOrganizar, String>,
+    ) {
+        match r {
+            Ok(r) if r.errores.is_empty() => {
+                self.avisar(format!("Organizado: {} archivo(s) movido(s)", r.movidos))
+            }
+            Ok(r) => {
+                let (ruta, motivo) = &r.errores[0];
+                self.avisar_error(format!(
+                    "{} movido(s), {} con error (p. ej. {}: {motivo})",
+                    r.movidos,
+                    r.errores.len(),
+                    ruta.rsplit('/').next().unwrap_or(ruta)
+                ))
+            }
+            Err(e) => self.avisar_error(format!("No se pudo organizar: {e}")),
+        }
+        self.marcados.clear();
+        self.refrescar_biblioteca();
     }
 }

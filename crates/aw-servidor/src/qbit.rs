@@ -149,6 +149,21 @@ impl Qbit {
         Ok(resp.json().await?)
     }
 
+    /// Quita torrents de la lista de qBittorrent **sin borrar sus archivos**.
+    pub async fn quitar(&self, hashes: &[String]) -> Result<()> {
+        if hashes.is_empty() {
+            return Ok(());
+        }
+        let url = format!("{}/api/v2/torrents/delete", self.url);
+        let lista = hashes.join("|");
+        self.peticion(|h| {
+            h.post(&url)
+                .form(&[("hashes", lista.as_str()), ("deleteFiles", "false")])
+        })
+        .await?;
+        Ok(())
+    }
+
     /// Añade un torrent por URL (p. ej. el `.torrent` de nyaa) para guardarlo en `carpeta`.
     pub async fn añadir(&self, url_torrent: &str, carpeta: &Path) -> Result<()> {
         // Crear la categoría si no existe (si ya existe, qBittorrent responde 409; da igual).

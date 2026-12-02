@@ -140,6 +140,39 @@ impl Servidor {
         Ok(())
     }
 
+    pub async fn organizar_plan(
+        &self,
+        p: &aw_comun::api::PeticionOrganizar,
+    ) -> Result<aw_comun::api::PlanOrganizar> {
+        let resp = self
+            .http
+            .post(format!("{}/api/organizar/plan", self.url))
+            .bearer_auth(&self.token)
+            .json(p)
+            .timeout(Duration::from_secs(60))
+            .send()
+            .await
+            .context("no se pudo conectar con el servidor")?;
+        Ok(Self::comprobar(resp).await?.json().await?)
+    }
+
+    pub async fn organizar(
+        &self,
+        p: &aw_comun::api::PeticionOrganizar,
+    ) -> Result<aw_comun::api::ResultadoOrganizar> {
+        let resp = self
+            .http
+            .post(format!("{}/api/organizar", self.url))
+            .bearer_auth(&self.token)
+            .json(p)
+            // Mover cientos de archivos y volver a escanear puede tardar.
+            .timeout(Duration::from_secs(600))
+            .send()
+            .await
+            .context("no se pudo conectar con el servidor")?;
+        Ok(Self::comprobar(resp).await?.json().await?)
+    }
+
     pub async fn borrar(&self, rutas: Vec<String>) -> Result<ResultadoBorrar> {
         let resp = self
             .http

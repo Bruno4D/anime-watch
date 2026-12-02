@@ -30,6 +30,16 @@ pub struct Regla {
     pub desfase: i32,
 }
 
+/// Identificación de un archivo antes de pasar los episodios de más a la secuela: lo que hay
+/// que conservar en una regla si el archivo cambia de sitio.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Base {
+    pub media_id: Option<u64>,
+    pub titulo: Option<String>,
+    pub desfase: i32,
+    pub ignorado: bool,
+}
+
 /// Resultado guardado de buscar una clave en AniList (`media_id` None = sin coincidencia clara).
 #[derive(Debug, Clone)]
 pub struct Busqueda {
@@ -365,6 +375,40 @@ impl Bd {
         Ok(())
     }
 
+    /// Tras mover un archivo: su regla de archivo pasa a la ruta nueva con la identificación
+    /// que tenía, y su análisis de subtítulos también.
+    pub fn archivo_movido(&self, desde: &str, hasta: &str, base: &Base) -> Result<()> {
+        let mut con = self.con();
+        let tx = con.transaction()?;
+        tx.execute(
+            "DELETE FROM reglas WHERE alcance = 'archivo' AND valor = ?1",
+            [desde],
+        )?;
+        if base.media_id.is_some() || base.ignorado {
+            tx.execute(
+                "INSERT INTO reglas (alcance, valor, media_id, titulo, desfase, creada)
+                 VALUES ('archivo', ?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(alcance, valor) DO UPDATE SET media_id = ?2, titulo = ?3,
+                     desfase = ?4, creada = ?5",
+                params![hasta, base.media_id, base.titulo, base.desfase, ahora()],
+            )?;
+        }
+        tx.execute(
+            "UPDATE OR REPLACE pistas SET ruta = ?2 WHERE ruta = ?1",
+            [desde, hasta],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// ¿Hay ya una regla para esa carpeta?
+    pub fn hay_regla_carpeta(&self, carpeta: &str) -> Result<bool> {
+        Ok(self
+            .con()
+            .prepare("SELECT 1 FROM reglas WHERE alcance = 'carpeta' AND valor = ?1")?
+            .exists([carpeta])?)
+    }
+
     pub fn busqueda(&self, clave: &str) -> Result<Option<Busqueda>> {
         Ok(self
             .con()
@@ -398,6 +442,15 @@ impl Bd {
 
     /// Lista de archivos con su anime resuelto (reglas del usuario > búsqueda automática).
     pub fn biblioteca(&self) -> Result<Vec<Archivo>> {
+        Ok(self
+            .biblioteca_con_base()?
+            .into_iter()
+            .map(|(a, _)| a)
+            .collect())
+    }
+
+    /// La biblioteca con la identificación base de cada archivo (ver `Base`).
+    pub fn biblioteca_con_base(&self) -> Result<Vec<(Archivo, Base)>> {
         let con = self.con();
         let reglas: Vec<Regla> = {
             let mut st =
@@ -463,7 +516,9 @@ impl Bd {
                 descargando: None,
                 subs: None,
             };
+            let mut desfase = 0;
             if let Some(regla) = regla_para(&reglas, &archivo.ruta, &clave) {
+                desfase = regla.desfase;
                 archivo.origen = Some(Origen::Regla);
                 archivo.media_id = regla.media_id;
                 archivo.titulo_anime = regla.titulo.clone();
@@ -486,13 +541,19 @@ impl Bd {
                 archivo.titulo_anime = titulo.clone();
                 archivo.episodio = archivo.analisis.episodio;
             }
+            let base = Base {
+                media_id: archivo.media_id,
+                titulo: archivo.titulo_anime.clone(),
+                desfase,
+                ignorado: archivo.ignorado,
+            };
             pasar_a_secuela(&mut archivo, &medios);
             if let Some((t, m, json)) = pistas.get(&archivo.ruta)
                 && (*t, *m) == (archivo.tamaño, archivo.modificado)
             {
                 archivo.subs = serde_json::from_str(json).ok();
             }
-            archivos.push(archivo);
+            archivos.push((archivo, base));
         }
         Ok(archivos)
     }

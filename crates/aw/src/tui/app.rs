@@ -62,6 +62,8 @@ pub enum Mensaje {
     Seguido(Result<String, String>),
     /// Anime de AniList para la ficha de un torrent (texto buscado, id encontrado).
     InfoTorrent(String, Result<Option<u64>, String>),
+    PlanOrganizar(Result<aw_comun::api::PlanOrganizar, String>),
+    Organizado(Result<aw_comun::api::ResultadoOrganizar, String>),
 }
 
 /// Estado de la conexión con aw-servidor.
@@ -140,6 +142,7 @@ pub enum Modo {
     Orden(ListState),
     OrdenTorrents(ListState),
     Grupos(Box<EditorGrupos>),
+    Organizar(Box<aw_comun::api::PlanOrganizar>),
     Puntuacion(String),
     Vincular(Box<Vinculo>),
     Confirmar(Box<Confirmacion>),
@@ -604,6 +607,8 @@ impl App {
             Mensaje::Descargado(r) => self.descargado_recibido(r),
             Mensaje::Seguido(r) => self.seguido_recibido(r),
             Mensaje::InfoTorrent(texto, r) => self.info_torrent_recibida(texto, r),
+            Mensaje::PlanOrganizar(r) => self.plan_organizar_recibido(r),
+            Mensaje::Organizado(r) => self.organizado_recibido(r),
         }
     }
 
@@ -911,6 +916,7 @@ impl App {
             Modo::Orden(lista) => self.tecla_orden(tecla, lista),
             Modo::OrdenTorrents(lista) => self.tecla_orden_torrents(tecla, lista),
             Modo::Grupos(ed) => self.tecla_grupos(tecla, ed),
+            Modo::Organizar(p) => self.tecla_organizar(tecla, *p),
             Modo::Puntuacion(texto) => self.tecla_puntuacion(tecla, texto),
             Modo::Vincular(v) => self.tecla_vincular(tecla, v),
             Modo::Confirmar(c) => self.tecla_confirmar(tecla, *c),
@@ -1409,6 +1415,46 @@ mod tests {
             panic!("debería pedir confirmación")
         };
         assert_eq!(c.rutas.len(), 6);
+    }
+
+    #[test]
+    fn dialogo_de_organizar() {
+        use aw_comun::api::{Movimiento, PlanOrganizar};
+        let mut app = app_con_servidor();
+        app.seccion = Seccion::Biblioteca;
+        let mov = |d: &str, h: &str| Movimiento {
+            desde: d.into(),
+            hasta: h.into(),
+        };
+        app.recibir(Mensaje::PlanOrganizar(Ok(PlanOrganizar {
+            movimientos: vec![
+                mov("a/01.mkv", "Sousou no Frieren/01.mkv"),
+                mov("b/02.mkv", "Sousou no Frieren/02.mkv"),
+                mov("03.mkv", "Dandadan/03.mkv"),
+            ],
+            omitidos: vec![("c/04.mkv".into(), "se está descargando".into())],
+            torrents: 1,
+        })));
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 34)).unwrap();
+        t.draw(|f| crate::tui::vista::dibujar(f, &mut app)).unwrap();
+        let pantalla = format!("{}", t.backend());
+        for texto in [
+            "Se moverán 3 archivo(s) a 2 carpeta(s)",
+            "Sousou no Frieren/  (2)",
+            "Dandadan/  (1)",
+            "qBittorrent",
+            "04.mkv: se está descargando",
+        ] {
+            assert!(pantalla.contains(texto), "falta «{texto}»:\n{pantalla}");
+        }
+        // Cualquier tecla que no sea «s» cancela sin pedir nada al servidor.
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(matches!(app.modo, Modo::Normal));
+        assert!(
+            app.aviso
+                .as_ref()
+                .is_some_and(|a| a.texto.contains("No se ha movido"))
+        );
     }
 
     #[test]

@@ -131,6 +131,7 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
         Modo::Vincular(_) => biblioteca::dibujar_vincular(f, app),
         Modo::Confirmar(c) => dibujar_confirmacion(f, c),
         Modo::Grupos(ed) => torrents::dibujar_editor_grupos(f, ed),
+        Modo::Organizar(p) => dibujar_plan_organizar(f, p),
         Modo::Seguir(c) => {
             let comprobando = c.torrent.is_some_and(|id| app.torrents.comprobando(id));
             torrents::dibujar_confirmar_seguir(f, c, comprobando)
@@ -835,7 +836,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
                 " Esc volver · +/- episodio · e estado · s nota · ? ayuda"
             }
             (Seccion::Biblioteca, _) => {
-                " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · espacio marcar · d borrar · D borrar anime · ? ayuda"
+                " Tab sección · ←/→ vista · / filtrar · Intro vincular · p reproducir · espacio marcar · d borrar · D borrar anime · o organizar · ? ayuda"
             }
             (Seccion::Torrents, _) => {
                 " Tab sección · / nueva búsqueda · e editar · Intro descargar · i info · o orden · f grupos · s automática · c comprobar · a ver en nyaa · ? ayuda"
@@ -867,6 +868,87 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(
         Paragraph::new(Line::from(derecha)).alignment(Alignment::Right),
         der,
+    );
+}
+
+fn dibujar_plan_organizar(f: &mut Frame, p: &aw_comun::api::PlanOrganizar) {
+    // Cuántos archivos van a cada carpeta.
+    let mut carpetas: Vec<(String, usize)> = Vec::new();
+    for m in &p.movimientos {
+        let c = m.hasta.rsplit_once('/').map_or("", |(c, _)| c).to_string();
+        match carpetas.iter_mut().find(|(x, _)| *x == c) {
+            Some((_, n)) => *n += 1,
+            None => carpetas.push((c, 1)),
+        }
+    }
+    carpetas.sort();
+    let mut lineas = vec![
+        Line::from(Span::styled(
+            format!(
+                "Se moverán {} archivo(s) a {} carpeta(s), una por anime:",
+                p.movimientos.len(),
+                carpetas.len()
+            ),
+            Style::new().bold(),
+        )),
+        Line::default(),
+    ];
+    let max = (f.area().height as usize).saturating_sub(18).clamp(3, 14);
+    for (c, n) in carpetas.iter().take(max) {
+        lineas.push(Line::from(vec![
+            Span::styled(format!("  {c}/"), Style::new().fg(ACENTO)),
+            Span::styled(format!("  ({n})"), Style::new().dark_gray()),
+        ]));
+    }
+    if carpetas.len() > max {
+        lineas.push(Line::from(Span::styled(
+            format!("  …y {} carpeta(s) más", carpetas.len() - max),
+            Style::new().dark_gray(),
+        )));
+    }
+    lineas.push(Line::default());
+    lineas.push(Line::from(Span::styled(
+        "Cada archivo se queda identificado igual (anime y episodio) y se mueve con sus \
+         subtítulos externos. Las carpetas que queden vacías se borran. Lo que no está \
+         identificado no se toca.",
+        Style::new().fg(Color::Gray),
+    )));
+    if p.torrents > 0 {
+        lineas.push(Line::from(Span::styled(
+            format!(
+                "{} torrent(s) ya terminado(s) se quitarán de la lista de qBittorrent \
+                 (sin borrar archivos), para que no se queden sin encontrar sus archivos.",
+                p.torrents
+            ),
+            Style::new().fg(Color::Yellow),
+        )));
+    }
+    if !p.omitidos.is_empty() {
+        let (ruta, motivo) = &p.omitidos[0];
+        lineas.push(Line::from(Span::styled(
+            format!(
+                "No se moverán {} archivo(s) (p. ej. {}: {motivo}).",
+                p.omitidos.len(),
+                ruta.rsplit('/').next().unwrap_or(ruta)
+            ),
+            Style::new().fg(Color::Gray),
+        )));
+    }
+    let ancho = f.area().width.saturating_sub(4).min(100);
+    let alto = (lineas.len() as u16 + 6).min(f.area().height.saturating_sub(2));
+    let area = centrado(f.area(), ancho, alto);
+    f.render_widget(Clear, area);
+    f.render_widget(
+        Paragraph::new(lineas)
+            .block(
+                bloque(" Organizar la biblioteca ")
+                    .title_bottom(
+                        Line::from(" s mover · cualquier otra tecla: cancelar ").right_aligned(),
+                    )
+                    .padding(Padding::new(2, 2, 1, 0)),
+            )
+            .wrap(Wrap { trim: true }),
+        area,
     );
 }
 
@@ -931,6 +1013,7 @@ fn dibujar_ayuda(f: &mut Frame) {
             "d  Supr  D",
             "biblioteca: borrar marcados / el anime entero",
         ),
+        ("o", "biblioteca: organizar en una carpeta por anime"),
         ("+  /  -", "episodio siguiente / anterior"),
         ("e", "cambiar estado · Torrents: editar la búsqueda"),
         ("s", "puntuar (0-10) · Torrents: descarga automática"),

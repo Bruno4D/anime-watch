@@ -8,6 +8,7 @@ mod buscador;
 mod config;
 mod emparejar;
 mod escaner;
+mod organizar;
 mod pistas;
 mod qbit;
 

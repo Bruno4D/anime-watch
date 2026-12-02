@@ -32,6 +32,8 @@ pub fn rutas(estado: Arc<Estado>) -> Router {
         .route("/descargas", get(descargas))
         .route("/descargar", post(descargar))
         .route("/seguimientos", get(seguimientos).post(seguir))
+        .route("/organizar/plan", post(organizar_plan))
+        .route("/organizar", post(organizar))
         .route("/seguimientos/{id}", delete(dejar_de_seguir));
     Router::new()
         .nest("/api", api)
@@ -259,6 +261,20 @@ async fn borrar(
     );
     crate::escaner::escanear(&estado).await?;
     Ok(Json(resultado))
+}
+
+async fn organizar_plan(
+    State(estado): State<Arc<Estado>>,
+    Json(p): Json<aw_comun::api::PeticionOrganizar>,
+) -> Result<Json<aw_comun::api::PlanOrganizar>, ErrorApi> {
+    Ok(Json(crate::organizar::plan(&estado, &p.titulos).await?))
+}
+
+async fn organizar(
+    State(estado): State<Arc<Estado>>,
+    Json(p): Json<aw_comun::api::PeticionOrganizar>,
+) -> Result<Json<aw_comun::api::ResultadoOrganizar>, ErrorApi> {
+    Ok(Json(crate::organizar::ejecutar(&estado, &p.titulos).await?))
 }
 
 async fn escanear(State(estado): State<Arc<Estado>>) -> Result<StatusCode, ErrorApi> {
