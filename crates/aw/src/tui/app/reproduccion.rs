@@ -9,7 +9,7 @@ impl App {
         let Some(i) = self.objetivo() else {
             return self.avisar_error("Este anime no está en tu lista".into());
         };
-        let e = &self.entradas[i];
+        let e = &self.mi_lista.entradas[i];
         let (id, titulo) = (e.media.id, e.media.titulo.preferido.clone());
         // Si ya está completado, «siguiente» es volver a empezar.
         let ep = if e.estado == Estado::Completed {
@@ -69,35 +69,15 @@ impl App {
 
     /// Pone el progreso en `episodio` si estaba por debajo (con los cambios de estado automáticos).
     fn marcar_visto(&mut self, media_id: u64, episodio: u32) {
-        let Some(i) = self.entradas.iter().position(|e| e.media.id == media_id) else {
-            return;
-        };
         // Antes de cambiar nada: el cambio de estado puede sacarla de la pestaña.
         let id_sel = self.seleccionada().map(|e| e.media.id);
-        let entrada = &mut self.entradas[i];
-        let titulo = entrada.media.titulo.preferido.clone();
-        // Al reempezar algo completado, el episodio 1 visto lo pasa a «Reviendo».
-        let reviendo = entrada.estado == Estado::Completed && episodio == 1;
-        if entrada.progreso >= episodio && !reviendo {
+        let Some(c) = self.mi_lista.marcar_visto(media_id, episodio) else {
             return;
-        }
-        let cambios = if reviendo {
-            entrada.estado = Estado::Repeating;
-            entrada.progreso = 1;
-            Some(Cambios {
-                progreso: Some(1),
-                estado: Some(Estado::Repeating),
-                ..Default::default()
-            })
-        } else {
-            lista::cambiar_progreso(entrada, i64::from(episodio))
         };
-        let Some(cambios) = cambios else { return };
-        let estado = entrada.estado;
-        self.encolar(media_id, cambios);
+        let estado = c.estado.map_or("", |e| e.nombre());
         self.avisar(format!(
-            "«{titulo}»: episodio {episodio} visto ({})",
-            estado.nombre()
+            "«{}»: episodio {episodio} visto ({estado})",
+            c.titulo
         ));
         self.reseleccionar(id_sel);
     }

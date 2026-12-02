@@ -88,8 +88,8 @@ impl App {
     pub(super) fn borrar_anime_seleccionado(&mut self) {
         let (id, titulo) = match (self.objetivo(), self.ficha().map(|f| f.media_id)) {
             (Some(i), _) => (
-                self.entradas[i].media.id,
-                self.entradas[i].media.titulo.preferido.clone(),
+                self.mi_lista.entradas[i].media.id,
+                self.mi_lista.entradas[i].media.titulo.preferido.clone(),
             ),
             // Ficha de un anime que no está en tu lista (p. ej. desde Torrents).
             (None, Some(id)) => {
@@ -158,7 +158,7 @@ impl App {
         let Some(i) = self.objetivo() else {
             return self.avisar_error("Este anime no está en tu lista".into());
         };
-        let e = &self.entradas[i];
+        let e = &self.mi_lista.entradas[i];
         let (id, progreso, titulo) = (e.media.id, e.progreso, e.media.titulo.preferido.clone());
         let rutas: Vec<String> = self
             .archivos
@@ -281,7 +281,7 @@ impl App {
                 titulos.insert(*id, f.titulo.preferido.clone());
             }
         }
-        for e in &self.entradas {
+        for e in &self.mi_lista.entradas {
             titulos.insert(e.media.id, e.media.titulo.preferido.clone());
         }
         PeticionOrganizar { titulos }

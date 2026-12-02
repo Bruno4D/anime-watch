@@ -4,6 +4,9 @@ mod app;
 mod campo;
 mod vista;
 
+#[cfg(test)]
+pub(crate) use app::pruebas;
+
 use std::time::Duration;
 
 use anyhow::Result;

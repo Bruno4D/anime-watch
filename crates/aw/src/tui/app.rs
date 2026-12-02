@@ -20,6 +20,7 @@ use crate::config::{self, Config, Sesion};
 use crate::lista;
 use crate::reproductor;
 use crate::servidor::{self, Descargados, Servidor};
+use crate::sincro::{Guardado, MiLista};
 use crate::tui::campo::{Campo, Edicion};
 
 mod biblioteca;
@@ -37,10 +38,6 @@ pub use torrents::{
     ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, OrdenTorrents, VistaTorrents, etiqueta_subs,
 };
 
-/// Tiempo de espera antes de enviar un cambio, para agrupar pulsaciones seguidas de `+`.
-const ESPERA_ENVIO: Duration = Duration::from_millis(1200);
-/// Tiempo antes de reintentar un envío fallido.
-const ESPERA_REINTENTO: Duration = Duration::from_secs(20);
 /// Tiempo máximo esperando a que terminen los envíos al salir.
 const ESPERA_SALIDA: Duration = Duration::from_secs(8);
 
@@ -230,11 +227,6 @@ pub struct VistaFicha {
     historial: Vec<u64>,
 }
 
-struct Pendiente {
-    cambios: Cambios,
-    enviar_en: Instant,
-}
-
 pub struct Aviso {
     pub texto: String,
     pub error: bool,
@@ -247,7 +239,8 @@ pub struct App {
     tx: UnboundedSender<Mensaje>,
 
     pub seccion: Seccion,
-    pub entradas: Vec<Entrada>,
+    /// Tu lista de AniList y los cambios por enviar.
+    pub mi_lista: MiLista,
     pub grupo: Grupo,
     pub tabla: TableState,
     pub filtro: Campo,
@@ -298,9 +291,6 @@ pub struct App {
     umbral_visto: f64,
     pub reproduciendo: Option<(u64, u32)>,
 
-    pendientes: HashMap<u64, Pendiente>,
-    pub enviando: usize,
-    pub cargando: bool,
     pub aviso: Option<Aviso>,
 
     saliendo: Option<Instant>,
@@ -324,7 +314,7 @@ impl App {
             cliente,
             tx,
             seccion: Seccion::Lista,
-            entradas: Vec::new(),
+            mi_lista: MiLista::default(),
             grupo: Grupo::Viendo,
             tabla: TableState::default(),
             filtro: Campo::default(),
@@ -362,9 +352,6 @@ impl App {
             reproductor: reproductor::desde_config(&config.reproductor),
             umbral_visto: config.reproductor.umbral_visto,
             reproduciendo: None,
-            pendientes: HashMap::new(),
-            enviando: 0,
-            cargando: false,
             aviso: None,
             saliendo: None,
             forzar_salida: false,
@@ -374,13 +361,7 @@ impl App {
     /// Carga la lista guardada de la última vez (para arrancar al instante y sin conexión) y
     /// los cambios que quedaron sin enviar, que se envían enseguida.
     pub fn con_datos_guardados(mut self) -> Self {
-        self.entradas = config::cargar_cache_lista().unwrap_or_default();
-        let enviar_en = Instant::now();
-        self.pendientes = config::cargar_pendientes()
-            .into_iter()
-            .map(|(id, cambios)| (id, Pendiente { cambios, enviar_en }))
-            .collect();
-        self.aplicar_pendientes_locales();
+        self.mi_lista = MiLista::guardada();
         self.ajustar_seleccion();
         self
     }
@@ -388,7 +369,8 @@ impl App {
     // ---------- consultas para la vista ----------
 
     pub fn cuenta(&self, grupo: Grupo) -> usize {
-        self.entradas
+        self.mi_lista
+            .entradas
             .iter()
             .filter(|e| grupo.contiene(e.estado))
             .count()
@@ -398,6 +380,7 @@ impl App {
     pub fn visibles(&self) -> Vec<usize> {
         let filtro = self.filtro.to_lowercase();
         let mut v: Vec<usize> = self
+            .mi_lista
             .entradas
             .iter()
             .enumerate()
@@ -405,7 +388,7 @@ impl App {
             .filter(|(_, e)| filtro.is_empty() || lista::coincide(e, &filtro))
             .map(|(i, _)| i)
             .collect();
-        let e = &self.entradas;
+        let e = &self.mi_lista.entradas;
         // Siempre se ordena primero por título, y el criterio elegido se aplica encima
         // con un orden estable: así los empates quedan alfabéticos.
         v.sort_by_cached_key(|&i| e[i].media.titulo.preferido.to_lowercase());
@@ -424,11 +407,11 @@ impl App {
 
     pub fn seleccionada(&self) -> Option<&Entrada> {
         let i = *self.visibles().get(self.tabla.selected()?)?;
-        self.entradas.get(i)
+        self.mi_lista.entradas.get(i)
     }
 
     pub fn entrada(&self, media_id: u64) -> Option<&Entrada> {
-        self.entradas.iter().find(|e| e.media.id == media_id)
+        self.mi_lista.entrada(media_id)
     }
 
     /// ¿Está ya en el servidor el siguiente episodio por ver?
@@ -449,11 +432,11 @@ impl App {
     }
 
     pub fn sin_guardar(&self, media_id: u64) -> bool {
-        self.pendientes.contains_key(&media_id)
+        self.mi_lista.sin_guardar(media_id)
     }
 
     pub fn num_pendientes(&self) -> usize {
-        self.pendientes.len()
+        self.mi_lista.num_pendientes()
     }
 
     pub fn saliendo(&self) -> bool {
@@ -464,34 +447,23 @@ impl App {
         match self.saliendo {
             None => false,
             Some(desde) => {
-                self.forzar_salida
-                    || (self.pendientes.is_empty() && self.enviando == 0)
-                    || desde.elapsed() > ESPERA_SALIDA
+                self.forzar_salida || self.mi_lista.al_dia() || desde.elapsed() > ESPERA_SALIDA
             }
         }
     }
 
     /// Guarda en disco lo que no se haya podido enviar. Devuelve cuántos cambios quedan.
     pub fn cerrar(&self) -> usize {
-        let pendientes: HashMap<u64, Cambios> = self
-            .pendientes
-            .iter()
-            .map(|(id, p)| (*id, p.cambios.clone()))
-            .collect();
-        if let Err(e) = config::guardar_pendientes(&pendientes) {
-            eprintln!("No se pudieron guardar los cambios pendientes: {e:#}");
-        }
-        let _ = config::guardar_cache_lista(&self.entradas);
-        pendientes.len()
+        self.mi_lista.guardar()
     }
 
     // ---------- red ----------
 
     pub fn refrescar(&mut self) {
-        if self.cargando {
+        if self.mi_lista.cargando {
             return;
         }
-        self.cargando = true;
+        self.mi_lista.cargando = true;
         let cliente = self.cliente.clone();
         let usuario = self.sesion.usuario_id;
         let tx = self.tx.clone();
@@ -501,7 +473,6 @@ impl App {
     }
 
     fn enviar(&mut self, media_id: u64, cambios: Cambios) {
-        self.enviando += 1;
         let cliente = self.cliente.clone();
         let tx = self.tx.clone();
         tokio::spawn(async move {
@@ -578,16 +549,9 @@ impl App {
 
     pub fn tick(&mut self) {
         let ahora = Instant::now();
-        let listos: Vec<u64> = self
-            .pendientes
-            .iter()
-            .filter(|(_, p)| self.saliendo.is_some() || p.enviar_en <= ahora)
-            .map(|(id, _)| *id)
-            .collect();
-        for id in listos {
-            if let Some(p) = self.pendientes.remove(&id) {
-                self.enviar(id, p.cambios);
-            }
+        // Al salir, todo lo pendiente sin esperar.
+        for (id, cambios) in self.mi_lista.por_enviar(ahora, self.saliendo.is_some()) {
+            self.enviar(id, cambios);
         }
         if self.aviso.as_ref().is_some_and(|a| a.hasta <= ahora) {
             self.aviso = None;
@@ -603,24 +567,15 @@ impl App {
     pub fn recibir(&mut self, msg: Mensaje) {
         match msg {
             Mensaje::Lista(Ok(entradas)) => {
-                self.cargando = false;
                 let id_sel = self.seleccionada().map(|e| e.media.id);
-                self.entradas = entradas;
-                self.aplicar_pendientes_locales();
-                let _ = config::guardar_cache_lista(&self.entradas);
+                self.mi_lista.recibida(entradas);
                 self.reseleccionar(id_sel);
             }
             Mensaje::Lista(Err(e)) => {
-                self.cargando = false;
+                self.mi_lista.cargando = false;
                 self.avisar_error(format!("No se pudo cargar la lista: {e}"));
             }
-            Mensaje::Guardado(id, cambios, r) => {
-                self.enviando -= 1;
-                match *r {
-                    Ok(entrada) => self.guardado_ok(id, entrada),
-                    Err(e) => self.guardado_error(id, cambios, e),
-                }
-            }
+            Mensaje::Guardado(id, cambios, r) => self.guardado(id, cambios, *r),
             Mensaje::Ficha(id, r) => match *r {
                 Ok(ficha) => {
                     let url = ficha
@@ -669,76 +624,25 @@ impl App {
         }
     }
 
-    fn guardado_ok(&mut self, id: u64, entrada: Entrada) {
-        // Si mientras tanto hubo más cambios locales, conservar la versión local.
-        if self.pendientes.contains_key(&id) {
-            return;
-        }
+    fn guardado(&mut self, id: u64, cambios: Cambios, r: Result<Entrada, anilist::Error>) {
         let id_sel = self.seleccionada().map(|e| e.media.id);
-        match self.entradas.iter_mut().find(|e| e.media.id == id) {
-            Some(e) => *e = entrada,
-            // Recién añadido desde Buscar (o desde la ficha de algo que no estaba en tu lista).
-            None => self.entradas.push(entrada),
-        }
-        self.reseleccionar(id_sel);
-    }
-
-    fn guardado_error(&mut self, id: u64, cambios: Cambios, e: anilist::Error) {
-        let reintentable = !matches!(e, anilist::Error::NoAutorizado | anilist::Error::Api(_));
-        if !reintentable {
-            self.avisar_error(format!("AniList rechazó el cambio: {e}"));
-            self.refrescar();
-            return;
-        }
-        let espera = match e {
-            anilist::Error::Limite(s) => Duration::from_secs(s),
-            _ => ESPERA_REINTENTO,
-        };
-        let previos = self
-            .pendientes
-            .remove(&id)
-            .map(|p| p.cambios)
-            .unwrap_or_default();
-        let cambios = lista::combinar(cambios, previos);
-        let enviar_en = Instant::now() + espera;
-        self.pendientes.insert(id, Pendiente { cambios, enviar_en });
-        if self.saliendo.is_some() {
-            // No esperar al reintento: se guardará en disco.
-            self.forzar_salida = self.enviando == 0;
-        }
-        self.avisar_error(format!("No se pudo guardar ({e}); se reintentará"));
-    }
-
-    // ---------- cambios ----------
-
-    /// Vuelve a aplicar los cambios no enviados sobre la lista recién descargada.
-    fn aplicar_pendientes_locales(&mut self) {
-        for e in &mut self.entradas {
-            if let Some(p) = self.pendientes.get(&e.media.id) {
-                if let Some(v) = p.cambios.progreso {
-                    e.progreso = v;
+        match self.mi_lista.guardado(id, cambios, r) {
+            Guardado::Hecho => self.reseleccionar(id_sel),
+            Guardado::Rechazado(e) => {
+                self.avisar_error(format!("AniList rechazó el cambio: {e}"));
+                self.refrescar();
+            }
+            Guardado::Reintento(e) => {
+                if self.saliendo.is_some() {
+                    // No esperar al reintento: se guardará en disco.
+                    self.forzar_salida = self.mi_lista.enviando == 0;
                 }
-                if let Some(v) = p.cambios.estado {
-                    e.estado = v;
-                }
-                if let Some(v) = p.cambios.puntuacion {
-                    e.puntuacion = f64::from(v);
-                }
+                self.avisar_error(format!("No se pudo guardar ({e}); se reintentará"));
             }
         }
     }
 
-    fn encolar(&mut self, media_id: u64, cambios: Cambios) {
-        let previos = self
-            .pendientes
-            .remove(&media_id)
-            .map(|p| p.cambios)
-            .unwrap_or_default();
-        let cambios = lista::combinar(previos, cambios);
-        let enviar_en = Instant::now() + ESPERA_ENVIO;
-        self.pendientes
-            .insert(media_id, Pendiente { cambios, enviar_en });
-    }
+    // ---------- cambios ----------
 
     /// Anime sobre el que actúan las teclas: el de la ficha abierta, el resultado de búsqueda
     /// seleccionado o el seleccionado en la lista. Puede no estar en tu lista.
@@ -753,7 +657,7 @@ impl App {
     /// Posición en `entradas` del anime sobre el que actúan las teclas, si está en tu lista.
     fn objetivo(&self) -> Option<usize> {
         let id = self.media_objetivo()?;
-        self.entradas.iter().position(|e| e.media.id == id)
+        self.mi_lista.entradas.iter().position(|e| e.media.id == id)
     }
 
     /// ¿Está en tu lista el anime sobre el que actúan las teclas?
@@ -762,48 +666,42 @@ impl App {
     }
 
     fn sumar_progreso(&mut self, delta: i64) {
-        let Some(i) = self.objetivo() else {
+        let Some(id) = self.objetivo().map(|i| self.mi_lista.entradas[i].media.id) else {
             return self.avisar_error("Este anime no está en tu lista".into());
         };
-        let entrada = &mut self.entradas[i];
-        let estado_antes = entrada.estado;
-        let nuevo = i64::from(entrada.progreso) + delta;
-        let Some(cambios) = lista::cambiar_progreso(entrada, nuevo) else {
-            return;
-        };
-        let (id, estado) = (entrada.media.id, entrada.estado);
-        let titulo = entrada.media.titulo.preferido.clone();
-        self.encolar(id, cambios);
-        if estado != estado_antes {
-            self.avisar(format!("«{titulo}» pasa a {}", estado.nombre()));
+        if let Some(c) = self.mi_lista.sumar_progreso(id, delta)
+            && let Some(estado) = c.estado
+        {
+            self.avisar(format!("«{}» pasa a {}", c.titulo, estado.nombre()));
             self.ajustar_seleccion();
         }
     }
 
+    /// Cambia el estado del anime objetivo, o lo añade a tu lista si no está.
     fn cambiar_estado(&mut self, estado: Estado) {
-        let Some(i) = self.objetivo() else {
-            return self.añadir_a_lista(estado);
+        let Some(id) = self.media_objetivo() else {
+            return;
         };
-        let entrada = &mut self.entradas[i];
-        if entrada.estado == estado {
+        let en_lista = self.entrada(id).is_some();
+        let datos = self.datos_anime(id);
+        let episodios = datos.as_ref().and_then(|d| d.episodios);
+        if self
+            .mi_lista
+            .cambiar_estado(id, estado, episodios)
+            .is_none()
+        {
             return;
         }
-        entrada.estado = estado;
-        let mut cambios = Cambios {
-            estado: Some(estado),
-            ..Default::default()
-        };
-        // Igual que en la web de AniList: completar pone el progreso al total.
-        if estado == Estado::Completed
-            && let Some(total) = entrada.media.episodios
-        {
-            entrada.progreso = total;
-            cambios.progreso = Some(total);
+        let titulo = datos.map_or_else(|| format!("anime {id}"), |d| d.titulo);
+        if en_lista {
+            self.avisar(format!("«{titulo}» pasa a {}", estado.nombre()));
+            self.ajustar_seleccion();
+        } else {
+            self.avisar(format!(
+                "«{titulo}» se añade a tu lista: {}",
+                estado.nombre()
+            ));
         }
-        let (id, titulo) = (entrada.media.id, entrada.media.titulo.preferido.clone());
-        self.encolar(id, cambios);
-        self.avisar(format!("«{titulo}» pasa a {}", estado.nombre()));
-        self.ajustar_seleccion();
     }
 
     fn cambiar_puntuacion(&mut self, texto: &str) {
@@ -812,15 +710,9 @@ impl App {
             Ok(v) if (0.0..=10.0).contains(&v) => (v * 10.0).round() as u32,
             _ => return self.avisar_error("La nota debe ser un número entre 0 y 10".into()),
         };
-        let Some(i) = self.objetivo() else { return };
-        let entrada = &mut self.entradas[i];
-        entrada.puntuacion = f64::from(valor);
-        let id = entrada.media.id;
-        let cambios = Cambios {
-            puntuacion: Some(valor),
-            ..Default::default()
-        };
-        self.encolar(id, cambios);
+        if let Some(id) = self.objetivo().map(|i| self.mi_lista.entradas[i].media.id) {
+            self.mi_lista.puntuar(id, valor);
+        }
     }
 
     // ---------- ficha ----------
@@ -899,7 +791,7 @@ impl App {
             let visibles = self.visibles();
             let pos = visibles
                 .iter()
-                .position(|&i| self.entradas[i].media.id == id);
+                .position(|&i| self.mi_lista.entradas[i].media.id == id);
             if pos.is_some() {
                 self.tabla.select(pos);
                 return;
@@ -1001,7 +893,7 @@ impl App {
     fn salir(&mut self) {
         if self.saliendo.is_none() {
             self.saliendo = Some(Instant::now());
-            if !self.pendientes.is_empty() || self.enviando > 0 {
+            if !self.mi_lista.al_dia() {
                 self.avisar("Guardando cambios en AniList…".into());
             }
         }
@@ -1042,7 +934,7 @@ impl App {
             KeyCode::Char('e') => {
                 // Si no está en tu lista, el menú sirve para añadirlo (por defecto, Pendiente).
                 let estado = match self.objetivo() {
-                    Some(i) => Some(self.entradas[i].estado),
+                    Some(i) => Some(self.mi_lista.entradas[i].estado),
                     None => self.media_objetivo().map(|_| Estado::Planning),
                 };
                 if let Some(estado) = estado {
@@ -1052,7 +944,7 @@ impl App {
             }
             KeyCode::Char('s') => {
                 if let Some(i) = self.objetivo() {
-                    let actual = lista::texto_puntuacion(&self.entradas[i]);
+                    let actual = lista::texto_puntuacion(&self.mi_lista.entradas[i]);
                     let texto = if actual == "-" { String::new() } else { actual };
                     self.modo = Modo::Puntuacion(texto);
                 }
@@ -1294,7 +1186,7 @@ mod tests {
 
     fn app() -> App {
         let mut app = app_con(Config::default());
-        app.entradas = vec![
+        app.mi_lista.entradas = vec![
             entrada(1, "Zeta", "FINISHED", None),
             entrada(2, "Beta", "RELEASING", Some(500)),
             entrada(3, "Alfa", "NOT_YET_RELEASED", Some(100)),
@@ -1306,7 +1198,7 @@ mod tests {
     fn titulos(app: &App) -> Vec<&str> {
         app.visibles()
             .iter()
-            .map(|&i| app.entradas[i].media.titulo.preferido.as_str())
+            .map(|&i| app.mi_lista.entradas[i].media.titulo.preferido.as_str())
             .collect()
     }
 
@@ -1356,7 +1248,7 @@ mod tests {
         let mut app = app_con(config_con_servidor());
         let mut e = entrada(7, "Serie", "FINISHED", None);
         e.progreso = 2;
-        app.entradas = vec![e];
+        app.mi_lista.entradas = vec![e];
         app.tabla.select(Some(0));
         app.archivos = vec![
             archivo_de("Serie/01.mkv", 7, 1),

@@ -445,31 +445,6 @@ impl App {
         })
     }
 
-    /// Añade a tu lista el anime de la ficha o el resultado seleccionado, con ese estado.
-    pub(super) fn añadir_a_lista(&mut self, estado: Estado) {
-        let Some(id) = self.media_objetivo() else {
-            return;
-        };
-        let datos = self.datos_anime(id);
-        let mut cambios = Cambios {
-            estado: Some(estado),
-            ..Default::default()
-        };
-        // Igual que en la web de AniList: completar pone el progreso al total.
-        if estado == Estado::Completed
-            && let Some(total) = datos.as_ref().and_then(|d| d.episodios)
-        {
-            cambios.progreso = Some(total);
-        }
-        // La entrada aparece en la lista cuando AniList confirma el cambio (ver `guardado_ok`).
-        self.encolar(id, cambios);
-        let titulo = datos.map_or_else(|| format!("anime {id}"), |d| d.titulo);
-        self.avisar(format!(
-            "«{titulo}» se añade a tu lista: {}",
-            estado.nombre()
-        ));
-    }
-
     fn mover_buscar(&mut self, delta: isize) {
         let n = self.buscar.resultados.len();
         if let Some(pos) = mover(&mut self.buscar.tabla, n, delta)
@@ -561,7 +536,7 @@ mod tests {
     /// App en la sección Buscar con dos resultados (el segundo ya en tu lista).
     fn app() -> App {
         let mut app = app_con(Config::default());
-        app.entradas = vec![entrada(2, "Dos")];
+        app.mi_lista.entradas = vec![entrada(2, "Dos")];
         pulsar(&mut app, KeyCode::F(4));
         for c in "algo".chars() {
             pulsar(&mut app, KeyCode::Char(c));
@@ -739,13 +714,10 @@ mod tests {
         // Cuando AniList confirma, aparece en la lista.
         let mut nueva = entrada(1, "Uno");
         nueva.estado = Estado::Planning;
-        app.enviando += 1;
-        app.pendientes.clear();
-        app.recibir(Mensaje::Guardado(
-            1,
-            Cambios::default(),
-            Box::new(Ok(nueva)),
-        ));
+        let mas_tarde = Instant::now() + Duration::from_secs(60);
+        let (id, cambios) = app.mi_lista.por_enviar(mas_tarde, false).remove(0);
+        assert_eq!(cambios.estado, Some(Estado::Planning));
+        app.recibir(Mensaje::Guardado(id, cambios, Box::new(Ok(nueva))));
         assert_eq!(app.entrada(1).map(|e| e.estado), Some(Estado::Planning));
     }
 

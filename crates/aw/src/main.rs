@@ -7,6 +7,7 @@ mod qbit_local;
 mod reproductor;
 mod servicio;
 mod servidor;
+mod sincro;
 mod textos;
 mod tui;
 

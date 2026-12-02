@@ -336,7 +336,10 @@ impl App {
         let mut c: Vec<Candidato> = Vec::new();
         let consulta = v.consulta.trim();
         if !consulta.is_empty() {
-            for e in lista::buscar(&self.entradas, consulta).into_iter().take(6) {
+            for e in lista::buscar(&self.mi_lista.entradas, consulta)
+                .into_iter()
+                .take(6)
+            {
                 c.push(Candidato {
                     media_id: Some(e.media.id),
                     titulo: e.media.titulo.preferido.clone(),
@@ -600,7 +603,7 @@ mod integracion {
         frieren.media.episodios = Some(28);
         frieren.media.formato = Some("TV".into());
         frieren.media.emision = Some("FINISHED".into());
-        app.entradas = vec![frieren];
+        app.mi_lista.entradas = vec![frieren];
         app.tabla.select(Some(0));
 
         // 1. Biblioteca
@@ -609,7 +612,7 @@ mod integracion {
         app.recibir(m);
         assert!(matches!(app.estado_servidor, EstadoServidor::Conectado));
         assert_eq!(app.texto_descargados(154587).as_deref(), Some("1-3"));
-        assert!(app.siguiente_descargado(&app.entradas[0].clone()));
+        assert!(app.siguiente_descargado(&app.mi_lista.entradas[0].clone()));
 
         // 2. Reproducir el ep 3 con mpv: al pasar el 85 % se marca como visto.
         app.reproducir_siguiente();
@@ -630,7 +633,7 @@ mod integracion {
                 m => app.recibir(m),
             }
         }
-        assert_eq!(app.entradas[0].progreso, 3);
+        assert_eq!(app.mi_lista.entradas[0].progreso, 3);
         assert_eq!(app.reproduciendo, None);
         assert!(
             app.sin_guardar(154587),

@@ -346,7 +346,7 @@ fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .enumerate()
         .map(|(pos, &i)| {
-            let e = &app.entradas[i];
+            let e = &app.mi_lista.entradas[i];
             let MarcasFila {
                 apertura,
                 cierre,
@@ -432,7 +432,7 @@ fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_stateful_widget(tabla, area, &mut app.tabla);
 
     if vacio {
-        let texto = if app.cargando && app.entradas.is_empty() {
+        let texto = if app.mi_lista.cargando && app.mi_lista.entradas.is_empty() {
             "Cargando lista de AniList…"
         } else if !app.filtro.is_empty() {
             "Nada coincide con el filtro."
@@ -932,7 +932,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
             format!("▶ reproduciendo ep {ep} ")
         };
         Span::styled(texto, Style::new().fg(ACENTO))
-    } else if app.cargando || app.enviando > 0 {
+    } else if app.mi_lista.cargando || app.mi_lista.enviando > 0 {
         Span::styled("⟳ sincronizando ", Style::new().fg(ACENTO))
     } else if app.num_pendientes() > 0 {
         Span::styled(
@@ -1174,7 +1174,7 @@ mod tests {
 
     fn app() -> App {
         let mut app = app_con(crate::config::Config::default());
-        app.entradas = vec![
+        app.mi_lista.entradas = vec![
             entrada(1, "Sousou no Frieren", Estado::Current, 5),
             entrada(2, "Dandadan", Estado::Current, 7),
             entrada(3, "Kusuriya no Hitorigoto", Estado::Planning, 0),
@@ -1270,7 +1270,7 @@ mod tests {
             serde_json::from_str(include_str!("../../tests/ficha_frieren.json")).unwrap();
         let mut frieren = entrada(1, "Sousou no Frieren", Estado::Current, 5);
         frieren.media.id = ficha.id;
-        app.entradas = vec![frieren];
+        app.mi_lista.entradas = vec![frieren];
         app.archivos = vec![aw_comun::api::Archivo {
             episodio: None,
             ..archivo("Carpeta de prueba/[Grupo] Sousou no Frieren - 06 [1080p].mkv")
@@ -1331,7 +1331,7 @@ mod tests {
             }),
         );
         // La primera fila (por título) es Cowboy Bebop: hacer que sea Frieren.
-        app.entradas[3].media.id = id;
+        app.mi_lista.entradas[3].media.id = id;
         app.evento(Event::Key(KeyCode::Enter.into()));
         assert!(app.ficha().is_some());
         for (ancho, alto) in [(120, 35), (50, 12), (10, 4)] {

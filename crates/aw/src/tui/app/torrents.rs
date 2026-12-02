@@ -354,6 +354,7 @@ impl App {
     fn claves_lista(&self, solo_viendo: bool) -> HashMap<String, u64> {
         let mut claves = HashMap::new();
         for e in self
+            .mi_lista
             .entradas
             .iter()
             .filter(|e| !solo_viendo || matches!(e.estado, Estado::Current | Estado::Repeating))
@@ -407,7 +408,7 @@ impl App {
     /// Anime de tu lista al que pertenece un torrent (si lo estás viendo).
     pub fn anime_de_torrent(&self, r: &Resultado) -> Option<&Entrada> {
         let id = self.torrents.de_mi_lista.get(&r.id)?;
-        self.entradas.iter().find(|e| e.media.id == *id)
+        self.mi_lista.entradas.iter().find(|e| e.media.id == *id)
     }
 
     /// Posición del grupo del torrent entre tus preferidos.
@@ -1020,7 +1021,7 @@ mod tests {
     #[test]
     fn lo_que_estas_viendo_y_tus_grupos_primero() {
         let mut app = app();
-        app.entradas = vec![
+        app.mi_lista.entradas = vec![
             viendo(1, "Sayonara Lara", 5),
             viendo(2, "Kusuriya no Hitorigoto 2nd Season", 3),
             Entrada {
@@ -1061,7 +1062,7 @@ mod tests {
     async fn ficha_del_anime_del_torrent() {
         let mut app = app();
         // En tu lista aunque no lo estés viendo.
-        app.entradas = vec![Entrada {
+        app.mi_lista.entradas = vec![Entrada {
             estado: Estado::Planning,
             ..viendo(5, "Sayonara Lara", 0)
         }];
@@ -1190,7 +1191,7 @@ mod real {
         let config = Config::cargar().unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(sesion(), config, tx, Picker::halfblocks()).con_datos_guardados();
-        assert!(!app.entradas.is_empty(), "sin caché de la lista");
+        assert!(!app.mi_lista.entradas.is_empty(), "sin caché de la lista");
         app.seccion = Seccion::Torrents;
         app.tick_torrents(Instant::now());
         let fin = Instant::now() + Duration::from_secs(20);
