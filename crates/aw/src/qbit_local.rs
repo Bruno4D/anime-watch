@@ -1,64 +1,29 @@
 //! qBittorrent de escritorio en este PC: encontrar su configuración y activar la interfaz web
 //! (solo para este PC, sin contraseña) para que el modo local pueda hablar con él.
 
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
-
 use anyhow::{Context, Result};
+use aw_comun::qbittorrent::{self, Programa};
 
 /// Puerto de la interfaz web si hay que activarla.
 pub const PUERTO: u16 = 8080;
 
 /// Una instalación de qBittorrent: dónde guarda su configuración y cómo se abre.
 pub struct Instalacion {
-    pub conf: PathBuf,
-    flatpak: bool,
+    pub conf: std::path::PathBuf,
+    programa: Programa,
 }
-
-const FLATPAK: &str = "org.qbittorrent.qBittorrent";
 
 /// La instalación de qBittorrent de este usuario, si la hay. Sin configuración todavía (nunca
 /// se ha abierto) vale igual: se crea.
 pub fn buscar() -> Option<Instalacion> {
-    let home = PathBuf::from(std::env::var_os("HOME")?);
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"));
-    let nativa = Instalacion {
-        conf: config.join("qBittorrent/qBittorrent.conf"),
-        flatpak: false,
-    };
-    let flatpak = Instalacion {
-        conf: home.join(format!(
-            ".var/app/{FLATPAK}/config/qBittorrent/qBittorrent.conf"
-        )),
-        flatpak: true,
-    };
-    if nativa.conf.exists() {
-        Some(nativa)
-    } else if flatpak.conf.exists() {
-        Some(flatpak)
-    } else if programa_existe("qbittorrent") {
-        Some(nativa)
-    } else {
-        None
-    }
-}
-
-fn programa_existe(programa: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|rutas| std::env::split_paths(&rutas).any(|d| d.join(programa).is_file()))
-}
-
-/// ¿Hay algún qBittorrent abierto? (Al cerrarse sobrescribe su configuración.)
-pub fn en_marcha() -> bool {
-    let Ok(procesos) = std::fs::read_dir("/proc") else {
-        return false;
-    };
-    procesos.flatten().any(|p| {
-        std::fs::read_to_string(p.path().join("comm")).is_ok_and(|c| c.trim() == "qbittorrent")
+    let programa = qbittorrent::buscar()?;
+    Some(Instalacion {
+        conf: programa.conf.clone(),
+        programa,
     })
 }
+
+pub use qbittorrent::en_marcha;
 
 impl Instalacion {
     /// URL de la interfaz web si ya está activada en la configuración.
@@ -78,7 +43,7 @@ impl Instalacion {
             }
         };
         if !texto.is_empty() {
-            let copia = self.conf.with_extension("conf.antes-de-aw");
+            let copia = std::path::PathBuf::from(format!("{}.antes-de-aw", self.conf.display()));
             if !copia.exists() {
                 std::fs::write(&copia, &texto)
                     .with_context(|| format!("no se pudo escribir {}", copia.display()))?;
@@ -96,19 +61,8 @@ impl Instalacion {
 
     /// Abre qBittorrent sin esperar a que se cierre (ni cerrarlo al salir de aw).
     pub fn abrir(&self) -> Result<()> {
-        use std::os::unix::process::CommandExt;
-        let mut orden = if self.flatpak {
-            let mut c = Command::new("flatpak");
-            c.args(["run", FLATPAK]);
-            c
-        } else {
-            Command::new("qbittorrent")
-        };
-        orden
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0)
+        self.programa
+            .orden()
             .spawn()
             .context("no se pudo abrir qBittorrent")?;
         Ok(())

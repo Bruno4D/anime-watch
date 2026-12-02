@@ -5,6 +5,7 @@ mod lista;
 mod local;
 mod qbit_local;
 mod reproductor;
+mod servicio;
 mod servidor;
 mod textos;
 mod tui;
@@ -147,7 +148,17 @@ async fn servidor_local() -> Result<()> {
 
 /// Abre un enlace en el navegador (sin esperar ni mostrar su salida).
 pub fn abrir_url(url: &str) {
-    let _ = std::process::Command::new("xdg-open")
+    let mut orden = if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else if cfg!(windows) {
+        // Sin `cmd /c start`, que interpretaría los «&» de la URL.
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    let _ = orden
         .arg(url)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

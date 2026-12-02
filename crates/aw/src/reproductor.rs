@@ -1,4 +1,5 @@
-//! Reproducción con mpv y seguimiento del progreso por su socket IPC.
+//! Reproducción con mpv y seguimiento del progreso por su IPC (socket Unix, o tubería con
+//! nombre en Windows).
 
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -7,7 +8,6 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
 use tokio::process::Command;
 
 use crate::config::ConfigReproductor;
@@ -29,7 +29,8 @@ pub enum Evento {
     Error(String),
 }
 
-fn ruta_socket() -> PathBuf {
+/// Dónde escucha mpv (socket o tubería) y dónde va su archivo de opciones.
+fn rutas_ipc() -> (PathBuf, PathBuf) {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
@@ -37,7 +38,25 @@ fn ruta_socket() -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    dir.join(format!("aw-mpv-{}-{n}.sock", std::process::id()))
+    let base = format!("aw-mpv-{}-{n}", std::process::id());
+    let ipc = if cfg!(windows) {
+        PathBuf::from(format!(r"\\.\pipe\{base}"))
+    } else {
+        dir.join(format!("{base}.sock"))
+    };
+    (ipc, dir.join(format!("{base}.conf")))
+}
+
+#[cfg(unix)]
+async fn conectar(ipc: &std::path::Path) -> std::io::Result<tokio::net::UnixStream> {
+    tokio::net::UnixStream::connect(ipc).await
+}
+
+#[cfg(windows)]
+async fn conectar(
+    ipc: &std::path::Path,
+) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    tokio::net::windows::named_pipe::ClientOptions::new().open(ipc)
 }
 
 /// Lanza mpv y llama a `avisar` con cada evento. Termina cuando mpv se cierra.
@@ -53,10 +72,10 @@ async fn reproducir_(
     peticion: Peticion,
     avisar: &impl Fn(Evento),
 ) -> Result<()> {
-    let socket = ruta_socket();
+    let (socket, ruta_opciones) = rutas_ipc();
     // El token va en un archivo de opciones privado y no en la línea de órdenes, que
     // cualquier usuario del equipo puede ver con `ps`.
-    let opciones = ArchivoOpciones::crear(&socket.with_extension("conf"), &peticion.token)?;
+    let opciones = ArchivoOpciones::crear(&ruta_opciones, &peticion.token)?;
     let mut hijo = Command::new(&config.mpv)
         .arg(format!("--input-ipc-server={}", socket.display()))
         .arg(format!("--include={}", opciones.0.display()))
@@ -73,7 +92,7 @@ async fn reproducir_(
     // Esperar a que mpv cree el socket.
     let mut conexion = None;
     for _ in 0..50 {
-        if let Ok(c) = UnixStream::connect(&socket).await {
+        if let Ok(c) = conectar(&socket).await {
             conexion = Some(c);
             break;
         }
@@ -89,7 +108,7 @@ async fn reproducir_(
 
     // Con el socket abierto, mpv ya ha leído sus opciones: el archivo sobra.
     drop(opciones);
-    let (lectura, mut escritura) = conexion.into_split();
+    let (lectura, mut escritura) = tokio::io::split(conexion);
     escritura
         .write_all(b"{\"command\":[\"observe_property\",1,\"percent-pos\"]}\n")
         .await?;
@@ -109,7 +128,9 @@ async fn reproducir_(
         }
     }
     let _ = hijo.wait().await;
-    let _ = std::fs::remove_file(&socket);
+    if cfg!(unix) {
+        let _ = std::fs::remove_file(&socket);
+    }
     Ok(())
 }
 
@@ -120,7 +141,6 @@ struct ArchivoOpciones(PathBuf);
 impl ArchivoOpciones {
     fn crear(ruta: &std::path::Path, token: &str) -> Result<Self> {
         use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
         // Un token con comillas o saltos de línea rompería (o ampliaría) el archivo.
         if token
             .chars()
@@ -128,10 +148,12 @@ impl ArchivoOpciones {
         {
             anyhow::bail!("el token del servidor tiene caracteres no válidos");
         }
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
+        let mut opciones = std::fs::OpenOptions::new();
+        opciones.write(true).create_new(true);
+        // En Windows, la carpeta temporal ya es solo del usuario.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opciones, 0o600);
+        let mut f = opciones
             .open(ruta)
             .with_context(|| format!("no se pudo crear {}", ruta.display()))?;
         let archivo = Self(ruta.to_path_buf());
@@ -161,13 +183,16 @@ mod tests {
 
     #[test]
     fn archivo_de_opciones_privado_y_temporal() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("aw-prueba-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let ruta = dir.join("mpv.conf");
         let a = ArchivoOpciones::crear(&ruta, "abc123").unwrap();
-        let meta = std::fs::metadata(&ruta).unwrap();
-        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let meta = std::fs::metadata(&ruta).unwrap();
+            assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        }
         assert_eq!(
             std::fs::read_to_string(&ruta).unwrap(),
             "http-header-fields=\"Authorization: Bearer abc123\"\n"

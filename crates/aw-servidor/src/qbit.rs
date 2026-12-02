@@ -19,8 +19,6 @@ pub const CATEGORIA: &str = "anime";
 pub const SIN_INTERFAZ_WEB: &str = "esto necesita la interfaz web de qBittorrent (actívala con \
                                     `aw configurar`)";
 
-const FLATPAK: &str = "org.qbittorrent.qBittorrent";
-
 pub struct Qbit {
     http: reqwest::Client,
     url: String,
@@ -216,30 +214,18 @@ impl Qbit {
 /// Sin interfaz web: le pasa el torrent al qBittorrent de escritorio (al que esté abierto, o
 /// lo abre), sin el diálogo de «Añadir torrent».
 async fn abrir_en_qbittorrent(url_torrent: &str, carpeta: &Path) -> Result<()> {
-    let nativo = std::env::var_os("PATH").is_some_and(|rutas| {
-        std::env::split_paths(&rutas).any(|d| d.join("qbittorrent").is_file())
-    });
-    let mut orden = if nativo {
-        tokio::process::Command::new("qbittorrent")
-    } else {
-        let mut c = tokio::process::Command::new("flatpak");
-        c.args(["run", FLATPAK]);
-        c
-    };
+    let programa = aw_comun::qbittorrent::buscar()
+        .context("no encuentro qBittorrent en este equipo; ¿está instalado?")?;
+    let mut orden = programa.orden();
     // url_torrent_valida: nyaa o magnet, así que no puede pasar por una opción.
     orden
         .arg(format!("--save-path={}", carpeta.display()))
         .arg(format!("--category={CATEGORIA}"))
         .arg("--skip-dialog=true")
-        .arg(url_torrent)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        // Que no se cierre con aw si lo abre él.
-        .process_group(0);
-    let mut hijo = orden
+        .arg(url_torrent);
+    let mut hijo = tokio::process::Command::from(orden)
         .spawn()
-        .context("no se pudo abrir qBittorrent (¿está instalado?)")?;
+        .context("no se pudo abrir qBittorrent")?;
     // Si ya estaba abierto, le pasa el torrent y termina enseguida; si no, se queda abierto.
     if let Ok(Ok(estado)) = tokio::time::timeout(Duration::from_secs(2), hijo.wait()).await
         && !estado.success()

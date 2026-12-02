@@ -133,7 +133,12 @@ fn base_relativa(estado: &Estado) -> String {
         .carpeta
         .as_ref()
         .and_then(|c| c.strip_prefix(&estado.config.biblioteca).ok())
-        .map(|p| p.to_string_lossy().trim_matches('/').to_string())
+        .map(|p| {
+            p.to_string_lossy()
+                .replace('\\', "/")
+                .trim_matches('/')
+                .to_string()
+        })
         .unwrap_or_default()
 }
 
@@ -519,6 +524,7 @@ mod tests {
         assert_eq!((nuevo.media_id, nuevo.episodio), (Some(154587), Some(2)));
     }
 
+    #[cfg(unix)]
     #[test]
     fn mover_no_sobrescribe_ni_sale_de_la_biblioteca() {
         let dir = tempfile::tempdir().unwrap();

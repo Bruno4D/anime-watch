@@ -69,10 +69,10 @@ pub async fn conectar(c: &ConfigLocal) -> Result<ConfigServidor> {
                 }
                 if tokio::time::Instant::now() >= limite {
                     bail!(
-                        "hay otro servidor local en marcha, pero no responde; mira {} o \
-                         `journalctl --user -u {}`",
+                        "hay otro servidor local en marcha, pero no responde; mira {} o, si \
+                         está como servicio, `{}`",
                         ruta_registro()?.display(),
-                        crate::configurar::UNIDAD
+                        crate::servicio::como_ver_registro()
                     );
                 }
                 tokio::time::sleep(Duration::from_millis(500)).await;

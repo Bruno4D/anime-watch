@@ -1,7 +1,6 @@
 //! `aw configurar`: asistente para elegir dónde está la biblioteca (servidor aparte, este PC o
 //! ninguna) y dejarlo escrito en la configuración, comprobando que todo responde.
 
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -11,10 +10,9 @@ use toml_edit::{DocumentMut, Item, Table, value};
 use crate::config::{self, Config, expandir};
 use crate::preguntar;
 use crate::qbit_local;
+use crate::servicio;
 use crate::servidor::Servidor;
 
-/// Unidad de systemd de usuario que mantiene `aw servidor` en marcha.
-pub const UNIDAD: &str = "aw-local.service";
 const QBIT_POR_DEFECTO: &str = "http://127.0.0.1:8080";
 
 /// Lo que se escribe en la configuración.
@@ -74,13 +72,13 @@ pub async fn ejecutar() -> Result<()> {
     // no se podría abrir qBittorrent en tu sesión gráfica).
     if con_interfaz_web {
         preguntar_servicio()?;
-    } else if unidad_instalada() {
+    } else if servicio::instalado() {
         if local {
             println!("Sin la interfaz web de qBittorrent, quito el servicio en segundo plano.");
         } else {
             println!("Ya no usas el modo local: quito el servicio en segundo plano.");
         }
-        quitar_servicio()?;
+        servicio::quitar()?;
     }
     Ok(())
 }
@@ -476,22 +474,46 @@ fn avance(texto: &str) {
 }
 
 /// Como `preguntar`, sin mostrar lo que se escribe (si hay terminal).
+/// Pregunta sin mostrar lo que se escribe (contraseñas).
 fn preguntar_oculto(texto: &str) -> Result<String> {
-    let eco = |activar: bool| {
-        Command::new("stty")
-            .arg(if activar { "echo" } else { "-echo" })
-            .stdin(Stdio::inherit())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    };
-    let oculto = eco(false);
-    let r = preguntar(texto);
-    if oculto {
-        eco(true);
-        println!();
+    use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+    use crossterm::terminal;
+    use std::io::{IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        return preguntar(texto);
     }
-    r
+    print!("{texto}");
+    std::io::stdout().flush()?;
+    terminal::enable_raw_mode()?;
+    let leer = || -> Result<Option<String>> {
+        let mut linea = String::new();
+        loop {
+            let Event::Key(t) = event::read()? else {
+                continue;
+            };
+            if t.kind == KeyEventKind::Release {
+                continue;
+            }
+            match t.code {
+                KeyCode::Enter => return Ok(Some(linea)),
+                KeyCode::Char('c') if t.modifiers.contains(KeyModifiers::CONTROL) => {
+                    return Ok(None);
+                }
+                KeyCode::Backspace => {
+                    linea.pop();
+                }
+                KeyCode::Char(c) => linea.push(c),
+                _ => {}
+            }
+        }
+    };
+    let r = leer();
+    terminal::disable_raw_mode()?;
+    println!();
+    match r? {
+        Some(linea) => Ok(linea),
+        None => bail!("cancelado"),
+    }
 }
 
 fn preguntar_o(texto: &str, defecto: &str) -> Result<String> {
@@ -516,30 +538,12 @@ fn si_no(texto: &str, defecto: bool) -> Result<bool> {
 
 // --- Servicio en segundo plano (systemd de usuario) ---
 
-fn ruta_unidad() -> Result<PathBuf> {
-    let base =
-        directories::BaseDirs::new().context("no se pudo determinar el directorio personal")?;
-    Ok(base.config_dir().join("systemd/user").join(UNIDAD))
-}
-
-fn unidad_instalada() -> bool {
-    ruta_unidad().is_ok_and(|r| r.exists())
-}
-
-fn hay_systemd() -> bool {
-    Command::new("systemctl")
-        .args(["--user", "--version"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
 fn preguntar_servicio() -> Result<()> {
-    if !hay_systemd() {
+    if !servicio::disponible() {
         println!(
-            "\nSin systemd, el servidor local funciona mientras aw está abierto. Para dejarlo \
-             en marcha, ejecuta `aw servidor` en segundo plano."
+            "\nEl servidor local funciona mientras aw está abierto. Para dejarlo en marcha \
+             (vigilar la carpeta y las descargas automáticas con aw cerrado), ejecuta \
+             `aw servidor` en segundo plano."
         );
         return Ok(());
     }
@@ -548,82 +552,15 @@ fn preguntar_servicio() -> Result<()> {
          también\nvigila la carpeta y hace las descargas automáticas con aw cerrado."
     );
     if si_no(
-        "¿Dejarlo siempre en marcha (servicio de usuario de systemd)?",
-        unidad_instalada(),
+        &format!("¿Dejarlo siempre en marcha ({})?", servicio::nombre()),
+        servicio::instalado(),
     )? {
-        instalar_servicio()
-    } else if unidad_instalada() {
-        quitar_servicio()
+        servicio::instalar()
+    } else if servicio::instalado() {
+        servicio::quitar()
     } else {
         Ok(())
     }
-}
-
-fn texto_unidad(ejecutable: &std::path::Path) -> String {
-    format!(
-        "# Creado por `aw configurar`. Para quitarlo, vuelve a ejecutarlo y responde que no.\n\
-         [Unit]\n\
-         Description=aw: servidor local de la biblioteca de anime\n\
-         After=network-online.target\n\
-         \n\
-         [Service]\n\
-         ExecStart=\"{}\" servidor\n\
-         Restart=on-failure\n\
-         RestartSec=30\n\
-         \n\
-         [Install]\n\
-         WantedBy=default.target\n",
-        ejecutable.display()
-    )
-}
-
-fn instalar_servicio() -> Result<()> {
-    let exe = std::env::current_exe().context("no se pudo saber la ruta de aw")?;
-    if exe.components().any(|c| c.as_os_str() == "target") {
-        println!(
-            "⚠ Estás usando aw desde la carpeta de compilación ({}). El servicio apuntará ahí;\n  \
-             mejor instálalo con `cargo install --path crates/aw` y vuelve a ejecutar \
-             `aw configurar`.",
-            exe.display()
-        );
-    }
-    let ruta = ruta_unidad()?;
-    config::escribir(&ruta, texto_unidad(&exe).as_bytes(), false)?;
-    systemctl(&["daemon-reload"])?;
-    systemctl(&["enable", UNIDAD])?;
-    // restart y no start: si ya estaba en marcha, que lea la configuración nueva.
-    systemctl(&["restart", UNIDAD])?;
-    println!(
-        "✔ Servicio {UNIDAD} activado (arranca al iniciar sesión).\n  \
-         Ver qué hace: journalctl --user -u {UNIDAD} -f"
-    );
-    Ok(())
-}
-
-fn quitar_servicio() -> Result<()> {
-    systemctl(&["disable", "--now", UNIDAD])?;
-    let ruta = ruta_unidad()?;
-    match std::fs::remove_file(&ruta) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            return Err(e).with_context(|| format!("no se pudo borrar {}", ruta.display()));
-        }
-        _ => {}
-    }
-    systemctl(&["daemon-reload"])?;
-    println!("✔ Servicio {UNIDAD} quitado.");
-    Ok(())
-}
-
-fn systemctl(args: &[&str]) -> Result<()> {
-    let estado = Command::new("systemctl")
-        .arg("--user")
-        .args(args)
-        .status()
-        .context("no se pudo ejecutar systemctl")?;
-    if !estado.success() {
-        bail!("`systemctl --user {}` falló ({estado})", args.join(" "));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -718,14 +655,5 @@ mod tests {
     fn urls() {
         assert_eq!(normalizar_url(" 10.8.0.1:8081/ "), "http://10.8.0.1:8081");
         assert_eq!(normalizar_url("https://x"), "https://x");
-    }
-
-    #[test]
-    fn unidad_con_ruta_entre_comillas() {
-        let t = texto_unidad(std::path::Path::new("/home/a b/.cargo/bin/aw"));
-        assert!(
-            t.contains("ExecStart=\"/home/a b/.cargo/bin/aw\" servidor\n"),
-            "{t}"
-        );
     }
 }

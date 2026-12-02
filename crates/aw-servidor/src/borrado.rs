@@ -98,6 +98,7 @@ mod tests {
         assert!(raiz.exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn rechaza_lo_que_no_es_de_la_biblioteca() {
         let dir = tempfile::tempdir().unwrap();

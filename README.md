@@ -32,6 +32,28 @@ y pon su ID en la configuración:
 client_id = "12345"
 ```
 
+## Linux, macOS y Windows
+
+`aw` funciona en los tres. Además necesitas `mpv` para reproducir y, en el modo local,
+qBittorrent y `ffprobe` (viene con ffmpeg):
+
+| Sistema | Instalar lo necesario |
+|---|---|
+| Arch / CachyOS | `sudo pacman -S mpv ffmpeg qbittorrent` |
+| macOS | `brew install mpv ffmpeg` y `brew install --cask qbittorrent` |
+| Windows | [Scoop](https://scoop.sh): `scoop bucket add extras` y `scoop install mpv ffmpeg`; qBittorrent, con su instalador oficial |
+
+Las rutas de este README son las de Linux. En los otros sistemas:
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Configuración y sesión | `~/.config/aw/` | `~/Library/Application Support/aw/` | `%APPDATA%\aw\config\` |
+| Datos del modo local | `~/.local/share/aw/` | `~/Library/Application Support/aw/` | `%APPDATA%\aw\data\` |
+| Configuración de qBittorrent | `~/.config/qBittorrent/qBittorrent.conf` | `~/Library/Preferences/qBittorrent/qBittorrent.ini` | `%APPDATA%\qBittorrent\qBittorrent.ini` |
+| Servidor local en segundo plano | servicio de systemd | agente de launchd | `aw servidor` a mano |
+
+`aw-servidor` (el servidor aparte) sigue siendo solo para Linux.
+
 ## Dos modos: servidor aparte o todo en tu PC
 
 - **Con servidor** (`[servidor]` en la config): la biblioteca, qBittorrent y `aw-servidor` están
@@ -42,9 +64,10 @@ client_id = "12345"
   los subtítulos).
 
   aw habla con qBittorrent por su interfaz web. Si no está activada, `aw configurar` se ofrece a
-  activarla: escribe en `~/.config/qBittorrent/qBittorrent.conf` (o el de Flatpak) que escuche
-  solo en `127.0.0.1:8080` sin pedir contraseña desde este PC, guarda antes una copia en
-  `qBittorrent.conf.antes-de-aw` y abre qBittorrent. Si ya la tenías activada, respeta su
+  activarla: escribe en la configuración de qBittorrent (`~/.config/qBittorrent/qBittorrent.conf`
+  en Linux, o la de Flatpak; ver la tabla de arriba para macOS y Windows) que escuche solo en
+  `127.0.0.1:8080` sin pedir contraseña desde este PC, guarda antes una copia con
+  `.antes-de-aw` al final del nombre y abre qBittorrent. Si ya la tenías activada, respeta su
   dirección y su puerto y solo quita la contraseña para este PC. Ten en cuenta que, así, cualquier
   programa de tu usuario puede manejar qBittorrent.
 
@@ -59,8 +82,10 @@ escribe en la configuración sin tocar el resto. Puedes volver a ejecutarlo cuan
 
 **Servidor local en segundo plano.** Sin más, el servidor local funciona mientras `aw` está
 abierto. Para que vigile la carpeta y haga las descargas automáticas también con `aw` cerrado,
-`aw configurar` puede instalar el servicio de usuario de systemd `aw-local.service`, que ejecuta
-`aw servidor` (el servidor sin interfaz) al iniciar sesión. Con él en marcha, `aw` se conecta a
+`aw configurar` puede instalar el servicio de usuario de systemd `aw-local.service` (en macOS, el
+agente de launchd `~/Library/LaunchAgents/aw.servidor.plist`), que ejecuta `aw servidor` (el
+servidor sin interfaz) al iniciar sesión. En Windows no hay servicio: deja `aw servidor` abierto
+en otra terminal. Con él en marcha, `aw` se conecta a
 ese servidor en vez de arrancar otro; nunca hay dos a la vez sobre la misma biblioteca (si abres
 `aw` antes, `aw servidor` espera a que lo cierres y entonces toma el relevo). Para que funcione
 aunque no hayas iniciado sesión: `loginctl enable-linger`.
@@ -68,6 +93,7 @@ aunque no hayas iniciado sesión: `loginctl enable-linger`.
 ```sh
 systemctl --user status aw-local      # ¿está en marcha?
 journalctl --user -u aw-local -f      # qué va haciendo
+# macOS: launchctl list aw.servidor  ·  tail -f ~/Library/Application\ Support/aw/servidor.log
 ```
 
 A mano, la configuración es esta:

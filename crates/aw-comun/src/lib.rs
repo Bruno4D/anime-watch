@@ -5,6 +5,7 @@ pub mod api;
 pub mod nombre;
 pub mod nyaa;
 pub mod pistas;
+pub mod qbittorrent;
 
 /// Marca de tiempo Unix actual (segundos).
 pub fn ahora() -> i64 {

@@ -283,6 +283,9 @@ pub fn escribir(ruta: &PathBuf, datos: &[u8], privado: bool) -> Result<()> {
     if let Some(dir) = ruta.parent() {
         fs::create_dir_all(dir)?;
     }
+    // En Windows no hay permisos Unix; la carpeta del usuario (%APPDATA%) ya es suya.
+    #[cfg(not(unix))]
+    let _ = privado;
     let tmp = ruta.with_extension("tmp");
     {
         let mut opts = fs::OpenOptions::new();
