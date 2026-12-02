@@ -82,13 +82,14 @@ pub struct ConfigQbitLocal {
     /// Interfaz web de qBittorrent; por defecto `http://127.0.0.1:8080`.
     pub url: Option<String>,
     pub usuario: Option<String>,
+    /// En el TOML va entre comillas (`"contraseña" = …`) o sin ñ (`contrasena`).
+    #[serde(alias = "contrasena")]
     pub contraseña: Option<String>,
     /// Carpeta de descargas; por defecto la biblioteca. Admite `~/`.
     pub carpeta: Option<String>,
 }
 
 /// Expande `~/` al directorio personal.
-#[cfg_attr(not(feature = "local"), allow(dead_code))]
 pub fn expandir(ruta: &str) -> PathBuf {
     match ruta.strip_prefix("~/") {
         Some(resto) => directories::BaseDirs::new()
@@ -164,14 +165,21 @@ impl Config {
 /// Guarda los grupos preferidos en `[descargas]` del archivo de configuración, sin tocar el
 /// resto (comentarios y orden incluidos).
 pub fn guardar_grupos_preferidos(grupos: &[String]) -> Result<()> {
+    editar(|texto| con_grupos_preferidos(texto, grupos))
+}
+
+/// Cambia el archivo de configuración con `cambio` (texto actual → texto nuevo), conservando
+/// lo que no toque: comentarios, orden y demás secciones.
+pub fn editar(cambio: impl FnOnce(&str) -> Result<String>) -> Result<()> {
     let ruta = ruta_config()?;
     let texto = match fs::read_to_string(&ruta) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e).with_context(|| format!("no se pudo leer {}", ruta.display())),
     };
-    let nuevo = con_grupos_preferidos(&texto, grupos)
+    let nuevo = cambio(&texto)
         .with_context(|| format!("error en el archivo de configuración {}", ruta.display()))?;
+    // Privado: puede contener el token del servidor o la contraseña de qBittorrent.
     escribir(&ruta, nuevo.as_bytes(), true)
 }
 
@@ -274,7 +282,7 @@ pub fn guardar_portada(media_id: u64, datos: &[u8]) -> Result<()> {
 }
 
 /// Escritura atómica (archivo temporal + rename). `privado` = permisos 0600.
-fn escribir(ruta: &PathBuf, datos: &[u8], privado: bool) -> Result<()> {
+pub fn escribir(ruta: &PathBuf, datos: &[u8], privado: bool) -> Result<()> {
     if let Some(dir) = ruta.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -326,6 +334,18 @@ mod tests {
         assert_eq!(l.qbittorrent.usuario.as_deref(), Some("admin"));
         assert!(expandir(&l.biblioteca).ends_with("Anime"));
         assert_eq!(expandir("/srv/anime"), PathBuf::from("/srv/anime"));
+    }
+
+    #[test]
+    fn contraseña_con_comillas_o_sin_ñ() {
+        for t in ["\"contraseña\" = \"c\"", "contrasena = \"c\""] {
+            let texto = format!("[local]\nbiblioteca = \"/a\"\n[local.qbittorrent]\n{t}\n");
+            let c: Config = toml::from_str(&texto).unwrap();
+            assert_eq!(
+                c.local.unwrap().qbittorrent.contraseña.as_deref(),
+                Some("c")
+            );
+        }
     }
 
     #[test]

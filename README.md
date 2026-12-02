@@ -17,6 +17,7 @@ solo con subtítulos en castellano).
 ```sh
 cargo install --path crates/aw   # o: cargo run -p aw -- <orden>
 aw login                         # la primera vez pide crear un cliente de API en AniList
+aw configurar                    # ¿tu anime está en este PC o en un servidor?
 aw                               # abre la interfaz
 ```
 
@@ -30,8 +31,25 @@ Para `aw login`, crea un cliente en <https://anilist.co/settings/developer> con
 - **Local** (`[local]`): no hace falta ninguna otra máquina. `aw` arranca el mismo servidor
   dentro de sí mismo, escuchando solo en `127.0.0.1` (puerto libre y token nuevo en cada
   arranque), y todo funciona igual. Necesitas qBittorrent con la interfaz web activada en tu PC
-  (y `ffprobe` para comprobar los subtítulos). La vigilancia de la carpeta y las descargas
-  automáticas solo funcionan mientras `aw` está abierto.
+  (y `ffprobe` para comprobar los subtítulos).
+
+`aw configurar` elige el modo, comprueba la conexión con el servidor o con qBittorrent y lo
+escribe en la configuración sin tocar el resto. Puedes volver a ejecutarlo cuando quieras.
+
+**Servidor local en segundo plano.** Sin más, el servidor local funciona mientras `aw` está
+abierto. Para que vigile la carpeta y haga las descargas automáticas también con `aw` cerrado,
+`aw configurar` puede instalar el servicio de usuario de systemd `aw-local.service`, que ejecuta
+`aw servidor` (el servidor sin interfaz) al iniciar sesión. Con él en marcha, `aw` se conecta a
+ese servidor en vez de arrancar otro; nunca hay dos a la vez sobre la misma biblioteca (si abres
+`aw` antes, `aw servidor` espera a que lo cierres y entonces toma el relevo). Para que funcione
+aunque no hayas iniciado sesión: `loginctl enable-linger`.
+
+```sh
+systemctl --user status aw-local      # ¿está en marcha?
+journalctl --user -u aw-local -f      # qué va haciendo
+```
+
+A mano, la configuración es esta:
 
 ```toml
 # ~/.config/aw/config.toml (en lugar de [servidor])
@@ -42,11 +60,12 @@ biblioteca = "~/Anime"
 [local.qbittorrent]
 # url = "http://127.0.0.1:8080"
 # usuario = "admin"
-# contraseña = "…"
+# "contraseña" = "…"   # con comillas (por la «ñ»)
 # carpeta = "~/Descargas/anime"   # por defecto, la biblioteca
 ```
 
-El registro del servidor local va a `~/.local/share/aw/servidor.log`. `[servidor]` y `[local]`
+El registro del servidor local va a `~/.local/share/aw/servidor.log` (o al journal, con el
+servicio). `[servidor]` y `[local]`
 no pueden estar a la vez. Para compilar `aw` sin el modo local (más ligero):
 `cargo install --path crates/aw --no-default-features`.
 
@@ -102,6 +121,8 @@ token = "el token de /etc/aw-servidor/config.toml"
 |---|---|
 | `aw` | Interfaz completa |
 | `aw login` / `aw logout` | Iniciar / cerrar sesión |
+| `aw configurar` | Elegir dónde está tu anime (servidor aparte, este PC o ninguno) |
+| `aw servidor` | Modo local: el servidor sin interfaz (lo usa `aw-local.service`) |
 | `aw lista [-e pendiente]` | Lista por terminal (por defecto «viendo») |
 | `aw progreso frieren +1` | Cambia el progreso (`+N`, `-N` o número exacto) |
 

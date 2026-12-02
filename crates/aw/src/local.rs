@@ -1,23 +1,126 @@
 //! Modo standalone: `aw-servidor` dentro del propio `aw`, escuchando solo en 127.0.0.1.
 //!
 //! La interfaz no distingue los modos: habla por HTTP con «un servidor» que aquí está en el
-//! mismo proceso, así que todo funciona igual que con el servidor en otra máquina.
+//! mismo proceso (o en `aw servidor`, en segundo plano), así que todo funciona igual que con el
+//! servidor en otra máquina.
+//!
+//! Solo puede haber un servidor local por usuario (comparten base de datos y qBittorrent): el
+//! que tiene el cerrojo `servidor.lock` sirve la biblioteca y apunta en `servidor.json` cómo
+//! conectarse; los demás `aw` usan ese.
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::IsTerminal;
+use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use tracing::{error, info};
 
 use crate::config::{self, ConfigLocal, ConfigServidor, dir_datos, expandir};
+use crate::servidor::Servidor;
 
-/// Registro del servidor local (la terminal la ocupa la interfaz).
-fn ruta_registro() -> Result<std::path::PathBuf> {
+/// Cuánto esperar a que responda el servidor local de otro `aw` que acaba de arrancar.
+const ESPERA_OTRO: Duration = Duration::from_secs(20);
+
+fn ruta_registro() -> Result<PathBuf> {
     Ok(dir_datos()?.join("servidor.log"))
 }
 
-/// Arranca el servidor local y devuelve cómo conectarse a él.
-pub async fn arrancar(c: &ConfigLocal) -> Result<ConfigServidor> {
+fn ruta_info() -> Result<PathBuf> {
+    Ok(dir_datos()?.join("servidor.json"))
+}
+
+fn abrir_cerrojo() -> Result<File> {
+    let datos = dir_datos()?;
+    std::fs::create_dir_all(&datos)
+        .with_context(|| format!("no se pudo crear {}", datos.display()))?;
+    let ruta = datos.join("servidor.lock");
+    OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&ruta)
+        .with_context(|| format!("no se pudo abrir {}", ruta.display()))
+}
+
+/// Para la interfaz: usa el servidor local que ya esté en marcha (`aw servidor` u otro `aw`)
+/// o arranca uno dentro de este proceso.
+pub async fn conectar(c: &ConfigLocal) -> Result<ConfigServidor> {
+    let cerrojo = abrir_cerrojo()?;
+    match cerrojo.try_lock() {
+        Ok(()) => {
+            iniciar_registro(false)?;
+            let (servicio, escucha, conexion) = preparar(c).await?;
+            tokio::spawn(async move {
+                // El cerrojo se suelta cuando termina el servidor (o al salir de aw).
+                let _cerrojo = cerrojo;
+                if let Err(e) = servicio.servir(escucha).await {
+                    error!("el servidor local se ha detenido: {e:#}");
+                }
+            });
+            Ok(conexion)
+        }
+        Err(TryLockError::WouldBlock) => {
+            let limite = tokio::time::Instant::now() + ESPERA_OTRO;
+            loop {
+                if let Some(c) = en_marcha().await {
+                    return Ok(c);
+                }
+                if tokio::time::Instant::now() >= limite {
+                    bail!(
+                        "hay otro servidor local en marcha, pero no responde; mira {} o \
+                         `journalctl --user -u {}`",
+                        ruta_registro()?.display(),
+                        crate::configurar::UNIDAD
+                    );
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
+        Err(TryLockError::Error(e)) => Err(e).context("no se pudo comprobar el servidor local"),
+    }
+}
+
+/// `aw servidor`: el servidor local sin interfaz, hasta que lo paren. Si la interfaz tiene
+/// el suyo dentro, espera a que se cierre y entonces toma el relevo.
+pub async fn servir(c: &ConfigLocal) -> Result<()> {
+    iniciar_registro(true)?;
+    let cerrojo = abrir_cerrojo()?;
+    let cerrojo = match cerrojo.try_lock() {
+        Ok(()) => cerrojo,
+        Err(TryLockError::WouldBlock) => {
+            info!("otro aw tiene el servidor local; espero a que se cierre");
+            tokio::task::spawn_blocking(move || cerrojo.lock().map(|()| cerrojo)).await??
+        }
+        Err(TryLockError::Error(e)) => return Err(e.into()),
+    };
+    let (servicio, escucha, _) = preparar(c).await?;
+    let resultado = servicio.servir(escucha).await;
+    drop(cerrojo);
+    resultado
+}
+
+/// El servidor local de otro proceso, si responde.
+async fn en_marcha() -> Option<ConfigServidor> {
+    let texto = std::fs::read_to_string(ruta_info().ok()?).ok()?;
+    let c: ConfigServidor = serde_json::from_str(&texto).ok()?;
+    Servidor::new(&c.url, &c.token)
+        .estado(Duration::from_secs(5))
+        .await
+        .ok()?;
+    Some(c)
+}
+
+/// Abre la base de datos, escucha en un puerto libre y apunta cómo conectarse.
+/// Solo debe llamarse con el cerrojo tomado.
+async fn preparar(
+    c: &ConfigLocal,
+) -> Result<(
+    aw_servidor::Servicio,
+    tokio::net::TcpListener,
+    ConfigServidor,
+)> {
     let biblioteca = expandir(&c.biblioteca);
     if !biblioteca.is_dir() {
         bail!(
@@ -26,11 +129,6 @@ pub async fn arrancar(c: &ConfigLocal) -> Result<ConfigServidor> {
             config::ruta_config()?.display()
         );
     }
-    let datos = dir_datos()?;
-    std::fs::create_dir_all(&datos)
-        .with_context(|| format!("no se pudo crear {}", datos.display()))?;
-    iniciar_registro()?;
-
     let token = aw_servidor::generar_token()?;
     let q = &c.qbittorrent;
     let servicio = aw_servidor::Servicio::abrir(aw_servidor::Config {
@@ -41,7 +139,7 @@ pub async fn arrancar(c: &ConfigLocal) -> Result<ConfigServidor> {
             .bd
             .as_deref()
             .map(expandir)
-            .unwrap_or_else(|| datos.join("biblioteca.db")),
+            .unwrap_or(dir_datos()?.join("biblioteca.db")),
         qbittorrent: aw_servidor::ConfigQbit {
             url: q
                 .url
@@ -57,31 +155,35 @@ pub async fn arrancar(c: &ConfigLocal) -> Result<ConfigServidor> {
         .context("no se pudo abrir un puerto local para el servidor")?;
     let dir = escucha.local_addr()?;
     info!("servidor local en http://{dir}");
-    tokio::spawn(async move {
-        if let Err(e) = servicio.servir(escucha).await {
-            error!("el servidor local se ha detenido: {e:#}");
-        }
-    });
-    Ok(ConfigServidor {
+    let conexion = ConfigServidor {
         url: format!("http://{dir}"),
         token,
-    })
+    };
+    // Privado: lleva el token.
+    config::escribir(&ruta_info()?, &serde_json::to_vec(&conexion)?, true)?;
+    Ok((servicio, escucha, conexion))
 }
 
-fn iniciar_registro() -> Result<()> {
-    let ruta = ruta_registro()?;
-    let archivo = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&ruta)
-        .with_context(|| format!("no se pudo abrir {}", ruta.display()))?;
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "aw_servidor=info,aw=info".into()),
-        )
-        .with_ansi(false)
-        .with_writer(Mutex::new(archivo))
-        .try_init();
+/// Registro del servidor: a la terminal (o al journal) con `aw servidor`; a un archivo con la
+/// interfaz, que ocupa la terminal.
+fn iniciar_registro(terminal: bool) -> Result<()> {
+    let filtro = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "aw_servidor=info,aw=info".into());
+    let base = tracing_subscriber::fmt().with_env_filter(filtro);
+    let _ = if terminal {
+        base.with_ansi(std::io::stderr().is_terminal())
+            .with_writer(std::io::stderr)
+            .try_init()
+    } else {
+        let ruta = ruta_registro()?;
+        let archivo = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&ruta)
+            .with_context(|| format!("no se pudo abrir {}", ruta.display()))?;
+        base.with_ansi(false)
+            .with_writer(Mutex::new(archivo))
+            .try_init()
+    };
     Ok(())
 }

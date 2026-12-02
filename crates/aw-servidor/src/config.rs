@@ -30,6 +30,8 @@ pub struct ConfigQbit {
     /// contraseña desde el servidor («Omitir autenticación para clientes en localhost», o una
     /// lista blanca de red que incluya la IP con la que se conecta).
     pub usuario: Option<String>,
+    /// En el TOML va entre comillas (`"contraseña" = …`) o sin ñ (`contrasena`).
+    #[serde(alias = "contrasena")]
     pub contraseña: Option<String>,
     /// Carpeta donde qBittorrent guarda las descargas; por defecto, la de la biblioteca.
     /// Cada serie va a una subcarpeta con su título.

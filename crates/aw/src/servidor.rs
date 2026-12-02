@@ -110,6 +110,11 @@ impl Servidor {
         Ok(())
     }
 
+    /// Comprueba que el servidor responde y acepta el token.
+    pub async fn estado(&self, espera: Duration) -> Result<aw_comun::api::Estado> {
+        self.get("/estado", Some(espera)).await
+    }
+
     pub async fn biblioteca(&self) -> Result<Biblioteca> {
         self.get("/biblioteca", None).await
     }

@@ -20,6 +20,6 @@ token = "CAMBIAME"
 # (Alternativa sin guardar la contraseña: usar la IP de red del servidor, p. ej.
 #  url = "http://192.168.1.10:8080", si esa red está en la lista blanca de qBittorrent.)
 # usuario = "admin"
-# contraseña = "…"
+# "contraseña" = "…"        # con comillas: TOML no admite la «ñ» en claves sin ellas
 # Carpeta de descargas; por defecto la «biblioteca». Cada serie va a su propia subcarpeta.
 # carpeta = "/srv/anime"

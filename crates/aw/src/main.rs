@@ -1,4 +1,5 @@
 mod config;
+mod configurar;
 mod lista;
 #[cfg(feature = "local")]
 mod local;
@@ -25,6 +26,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Orden {
+    /// Elige dónde está tu anime (servidor aparte o este PC) y lo comprueba.
+    Configurar,
     /// Inicia sesión en AniList.
     Login,
     /// Cierra la sesión (borra el token guardado).
@@ -43,6 +46,8 @@ enum Orden {
         #[arg(allow_hyphen_values = true)]
         episodio: String,
     },
+    /// Modo local: el servidor sin interfaz, para dejarlo en segundo plano.
+    Servidor,
 }
 
 #[tokio::main]
@@ -54,6 +59,8 @@ async fn main() -> Result<()> {
             let config = conexion(Config::cargar()?).await?;
             tui::ejecutar(sesion, config).await
         }
+        Some(Orden::Configurar) => configurar::ejecutar().await,
+        Some(Orden::Servidor) => servidor_local().await,
         Some(Orden::Login) => login().await,
         Some(Orden::Logout) => {
             if Sesion::borrar()? {
@@ -87,13 +94,32 @@ async fn conexion(mut config: Config) -> Result<Config> {
     }
     #[cfg(feature = "local")]
     {
-        config.servidor = Some(local::arrancar(&local).await?);
+        config.servidor = Some(local::conectar(&local).await?);
         Ok(config)
     }
     #[cfg(not(feature = "local"))]
     {
         let _ = local;
         bail!("este aw se compiló sin el modo local; quita [local] o compila con --features local")
+    }
+}
+
+/// `aw servidor`: el servidor local hasta que lo paren.
+async fn servidor_local() -> Result<()> {
+    let config = Config::cargar()?;
+    let Some(local) = config.local else {
+        bail!(
+            "`aw servidor` es para el modo local y no hay [local] en la configuración; ejecuta `aw configurar`"
+        );
+    };
+    #[cfg(feature = "local")]
+    {
+        local::servir(&local).await
+    }
+    #[cfg(not(feature = "local"))]
+    {
+        let _ = local;
+        bail!("este aw se compiló sin el modo local")
     }
 }
 
@@ -110,7 +136,7 @@ fn sesion_obligatoria() -> Result<Sesion> {
     Sesion::cargar()?.context("no has iniciado sesión; ejecuta `aw login`")
 }
 
-fn preguntar(texto: &str) -> Result<String> {
+pub(crate) fn preguntar(texto: &str) -> Result<String> {
     print!("{texto}");
     io::stdout().flush()?;
     let mut linea = String::new();
@@ -159,10 +185,15 @@ async fn login() -> Result<()> {
         usuario: usuario.nombre.clone(),
     }
     .guardar()?;
-    println!(
-        "¡Hola, {}! Sesión guardada. Ejecuta `aw` para abrir la interfaz.",
-        usuario.nombre
-    );
+    println!("¡Hola, {}! Sesión guardada.", usuario.nombre);
+    if config.servidor.is_none() && config.local.is_none() {
+        println!(
+            "Para ver y descargar episodios, ejecuta `aw configurar` (biblioteca en este PC o \
+             en un servidor). Solo con la lista: `aw`."
+        );
+    } else {
+        println!("Ejecuta `aw` para abrir la interfaz.");
+    }
     Ok(())
 }
 
