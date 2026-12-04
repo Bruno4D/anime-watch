@@ -446,6 +446,7 @@ impl App {
         self.tick_vincular(ahora);
         self.tick_torrents(ahora);
         self.tick_buscar(ahora);
+        self.tick_calendario(ahora);
     }
 
     pub fn recibir(&mut self, msg: Mensaje) {

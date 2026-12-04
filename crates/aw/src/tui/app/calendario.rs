@@ -5,8 +5,13 @@ use super::*;
 use crate::calendario::{Reloj, Semana};
 use aw_comun::anilist::Programado;
 
-/// Cuánto vale la semana cargada antes de volver a pedirla al entrar.
+/// Cuánto vale una semana cargada antes de volver a pedirla.
 const VALIDEZ: Duration = Duration::from_secs(10 * 60);
+/// Al cambiar de semana se espera esto antes de pedirla: pasar varias semanas seguidas solo
+/// pide la última.
+const ESPERA: Duration = Duration::from_millis(400);
+/// Semanas que se piden a cada lado de la que se ve, en la misma petición.
+const ALREDEDOR: i32 = 1;
 
 #[derive(Default)]
 pub struct VistaCalendario {
@@ -16,9 +21,13 @@ pub struct VistaCalendario {
     pub ficha: Option<VistaFicha>,
     /// None hasta pedirla por primera vez.
     pub datos: Option<Carga<Vec<Programado>>>,
-    /// Semana cargada y cuándo.
-    cargada: Option<(i32, Instant)>,
+    /// Semanas ya cargadas (por su lunes) y cuándo se pidieron.
+    cache: HashMap<i64, (Instant, Vec<Programado>)>,
+    /// Cuándo pedir la semana que se ve (tras cambiar de semana).
+    pedir_en: Option<Instant>,
+    /// Número y semanas de la última petición.
     peticion: u64,
+    pedidas: Vec<Semana>,
     pub reloj: Reloj,
 }
 
@@ -35,6 +44,29 @@ pub enum SituacionEpisodio {
 impl VistaCalendario {
     pub fn rango(&self) -> Semana {
         self.reloj.semana(aw_comun::ahora(), self.semana)
+    }
+
+    fn al_dia(&self, s: Semana) -> bool {
+        self.cache
+            .get(&s.desde)
+            .is_some_and(|(cuando, _)| cuando.elapsed() < VALIDEZ)
+    }
+
+    /// Semanas a pedir de una vez: la que se ve y las de al lado, sin las de los extremos que
+    /// ya estén cargadas.
+    fn semanas_a_pedir(&self) -> Vec<Semana> {
+        let ahora = aw_comun::ahora();
+        let mut v: Vec<Semana> = (self.semana - ALREDEDOR..=self.semana + ALREDEDOR)
+            .map(|n| self.reloj.semana(ahora, n))
+            .collect();
+        let vista = self.rango();
+        while v.first().is_some_and(|&s| s != vista && self.al_dia(s)) {
+            v.remove(0);
+        }
+        while v.last().is_some_and(|&s| s != vista && self.al_dia(s)) {
+            v.pop();
+        }
+        v
     }
 
     pub fn programados(&self) -> &[Programado] {
@@ -62,6 +94,19 @@ fn en_calendario(e: &Entrada) -> bool {
     }
 }
 
+/// Pone en la tabla los episodios de una semana, conservando la selección si sigue ahí; si
+/// no, lo siguiente por emitir.
+fn poner_lista(c: &mut VistaCalendario, v: Vec<Programado>) {
+    let antes = c.seleccionado().map(|p| (p.media_id, p.episodio));
+    let ahora = aw_comun::ahora();
+    let pos = antes
+        .and_then(|a| v.iter().position(|p| (p.media_id, p.episodio) == a))
+        .or_else(|| v.iter().position(|p| p.emision >= ahora))
+        .or(v.len().checked_sub(1));
+    c.tabla.select(pos);
+    c.datos = Some(Carga::Lista(v));
+}
+
 impl App {
     pub fn situacion_episodio(&self, p: &Programado) -> SituacionEpisodio {
         let progreso = self.entrada(p.media_id).map_or(0, |e| e.progreso);
@@ -83,17 +128,37 @@ impl App {
         }
     }
 
+    /// Muestra la semana que se ve si está cargada y al día. ¿Lo estaba?
+    fn mostrar_de_cache(&mut self) -> bool {
+        let c = &mut self.calendario;
+        let desde = c.rango().desde;
+        let Some(v) = c
+            .cache
+            .get(&desde)
+            .filter(|(cuando, _)| cuando.elapsed() < VALIDEZ)
+            .map(|(_, v)| v.clone())
+        else {
+            return false;
+        };
+        c.pedir_en = None;
+        poner_lista(c, v);
+        true
+    }
+
     pub(super) fn entrar_en_calendario(&mut self) {
-        let c = &self.calendario;
-        let al_dia = c
-            .cargada
-            .is_some_and(|(s, cuando)| s == c.semana && cuando.elapsed() < VALIDEZ);
-        if !al_dia {
+        if !self.mostrar_de_cache() {
+            self.pedir_calendario();
+        }
+    }
+
+    pub(super) fn tick_calendario(&mut self, ahora: Instant) {
+        if self.calendario.pedir_en.is_some_and(|t| t <= ahora) {
             self.pedir_calendario();
         }
     }
 
     pub(super) fn pedir_calendario(&mut self) {
+        self.calendario.pedir_en = None;
         let ids: Vec<u64> = self
             .mi_lista
             .entradas
@@ -104,15 +169,15 @@ impl App {
         if ids.is_empty() && self.mi_lista.cargando {
             // Se pide cuando llegue la lista.
             self.calendario.datos = Some(Carga::Cargando);
-            self.calendario.cargada = None;
             return;
         }
-        let rango = self.calendario.rango();
+        let semanas = self.calendario.semanas_a_pedir();
+        let (desde, hasta) = (semanas[0].desde, semanas[semanas.len() - 1].hasta);
         self.busquedas += 1;
         let n = self.busquedas;
         let c = &mut self.calendario;
         c.peticion = n;
-        c.cargada = Some((c.semana, Instant::now()));
+        c.pedidas = semanas;
         if !matches!(c.datos, Some(Carga::Lista(_))) {
             c.datos = Some(Carga::Cargando);
         }
@@ -120,7 +185,7 @@ impl App {
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let r = cliente
-                .programacion(&ids, rango.desde, rango.hasta)
+                .programacion(&ids, desde, hasta)
                 .await
                 .map_err(|e| e.to_string());
             let _ = tx.send(Mensaje::Calendario(n, r));
@@ -128,35 +193,45 @@ impl App {
     }
 
     pub(super) fn calendario_recibido(&mut self, n: u64, r: Result<Vec<Programado>, String>) {
-        if n != self.calendario.peticion {
+        let c = &mut self.calendario;
+        if n != c.peticion {
             return;
         }
-        let c = &mut self.calendario;
-        let antes = c.seleccionado().map(|p| (p.media_id, p.episodio));
         match r {
             Ok(v) => {
-                // Igual que antes si sigue ahí; si no, lo siguiente por emitir.
-                let ahora = aw_comun::ahora();
-                let pos = antes
-                    .and_then(|a| v.iter().position(|p| (p.media_id, p.episodio) == a))
-                    .or_else(|| v.iter().position(|p| p.emision >= ahora))
-                    .or(v.len().checked_sub(1));
-                c.tabla.select(pos);
-                c.datos = Some(Carga::Lista(v));
+                let cuando = Instant::now();
+                for s in &c.pedidas {
+                    let semana: Vec<Programado> = v
+                        .iter()
+                        .filter(|p| (s.desde..s.hasta).contains(&p.emision))
+                        .cloned()
+                        .collect();
+                    c.cache.insert(s.desde, (cuando, semana));
+                }
+                // Si mientras tanto se cambió a una semana que no venía, solo se guarda.
+                let vista = c.rango().desde;
+                if let Some((_, v)) = c
+                    .cache
+                    .get(&vista)
+                    .filter(|_| c.pedidas.iter().any(|s| s.desde == vista))
+                {
+                    poner_lista(c, v.clone());
+                }
             }
-            Err(e) => {
-                c.cargada = None;
-                c.datos = Some(Carga::Error(e));
-            }
+            Err(e) => c.datos = Some(Carga::Error(e)),
         }
     }
 
     fn cambiar_semana(&mut self, delta: i32) {
         let c = &mut self.calendario;
         c.semana = if delta == 0 { 0 } else { c.semana + delta };
+        if self.mostrar_de_cache() {
+            return;
+        }
+        let c = &mut self.calendario;
         c.tabla.select(None);
         c.datos = Some(Carga::Cargando);
-        self.pedir_calendario();
+        c.pedir_en = Some(Instant::now() + ESPERA);
     }
 
     pub(super) fn tecla_calendario(&mut self, t: KeyEvent) {
@@ -241,6 +316,50 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn cambiar_de_semana_espera_y_reaprovecha() {
+        let mut app = app_con(Default::default());
+        app.mi_lista.entradas = vec![entrada(1, "Uno")];
+        let ahora = aw_comun::ahora();
+        let reloj = Reloj::default();
+        let sem = |n| reloj.semana(ahora, n);
+        let (s0, s1) = (sem(0), sem(1));
+        // Al entrar se piden juntas la anterior, esta y la siguiente.
+        app.entrar_en_calendario();
+        let n = app.calendario.peticion;
+        assert_eq!(app.calendario.pedidas, vec![sem(-1), s0, s1]);
+        let p = |ep, emision| Programado {
+            media_id: 1,
+            episodio: ep,
+            emision,
+        };
+        app.calendario_recibido(n, Ok(vec![p(1, s0.desde + 60), p(2, s1.desde + 60)]));
+        assert_eq!(app.calendario.programados().len(), 1);
+        // La siguiente ya vino: no se pide nada.
+        app.cambiar_semana(1);
+        assert_eq!(app.calendario.programados()[0].episodio, 2);
+        app.tick_calendario(Instant::now() + ESPERA);
+        assert_eq!(app.calendario.peticion, n);
+        // Varias semanas seguidas: nada hasta que pasa la espera, y solo la última.
+        app.cambiar_semana(1);
+        app.cambiar_semana(1);
+        app.tick_calendario(Instant::now());
+        assert_eq!(app.calendario.peticion, n);
+        app.tick_calendario(Instant::now() + ESPERA);
+        assert_eq!(app.calendario.peticion, n + 1);
+        assert_eq!(app.calendario.pedidas, vec![sem(2), sem(3), sem(4)]);
+        app.calendario_recibido(n + 1, Ok(vec![]));
+        // A la 5: la 4 ya está, así que solo se piden la 5 y la 6.
+        app.cambiar_semana(2);
+        app.tick_calendario(Instant::now() + ESPERA);
+        assert_eq!(app.calendario.pedidas, vec![sem(5), sem(6)]);
+        // Volver a esta semana no pide nada.
+        app.cambiar_semana(0);
+        assert!(matches!(app.calendario.datos, Some(Carga::Lista(_))));
+        app.tick_calendario(Instant::now() + ESPERA);
+        assert_eq!(app.calendario.peticion, n + 2);
+    }
+
     #[test]
     fn quien_entra_en_el_calendario() {
         let mut e = entrada(1, "Uno");
@@ -283,7 +402,7 @@ mod tests_dibujo {
             Ok(vec![
                 p(1, 8, ahora - 3600),
                 p(2, 3, ahora - 60),
-                p(1, 9, ahora + 7 * 86400),
+                p(1, 9, ahora + 60),
             ]),
         );
         // Seleccionado: lo siguiente por emitir.
