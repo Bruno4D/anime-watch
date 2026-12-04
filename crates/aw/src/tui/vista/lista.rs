@@ -14,11 +14,13 @@ pub(super) fn dibujar_lista(f: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .map(|&g| Line::from(format!("{} {}", g.nombre(), app.cuenta(g))))
         .collect();
-    // Filtrando se busca en todas: ninguna pestaña elegida.
-    let indice = Grupo::TODOS
-        .iter()
-        .position(|&g| g == app.lista.grupo)
-        .filter(|_| !app.filtrando());
+    // Filtrando se busca en todas: se marca «Todos».
+    let grupo = if app.filtrando() {
+        Grupo::Todos
+    } else {
+        app.lista.grupo
+    };
+    let indice = Grupo::TODOS.iter().position(|&g| g == grupo);
     let tabs = Tabs::new(titulos)
         .select(indice)
         .highlight_style(Style::new().fg(ACENTO).bold())
@@ -46,7 +48,7 @@ pub(super) fn estilo_titulo(app: &App, grupo: Grupo, e: &Entrada) -> Style {
 pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
     let visibles = app.visibles();
     let grupo = app.lista.grupo;
-    let filtrando = app.filtrando();
+    let todas = app.viendo_todas();
     let seleccion = app.lista.tabla.selected();
     let filas: Vec<Row> = visibles
         .iter()
@@ -62,20 +64,13 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
             if e.estado == Estado::Repeating {
                 titulo.push(Span::styled("↻ ", Style::new().fg(COLOR_REVIENDO)));
             }
-            // Filtrando, cada una con los colores (y el nombre) de su pestaña.
-            let de = if filtrando {
-                Grupo::TODOS
-                    .into_iter()
-                    .find(|g| g.contiene(e.estado))
-                    .unwrap_or(grupo)
-            } else {
-                grupo
-            };
+            // Viendo todas, cada una con los colores (y el nombre) de su pestaña.
+            let de = if todas { Grupo::de(e.estado) } else { grupo };
             titulo.push(Span::styled(
                 e.media.titulo.preferido.clone(),
                 estilo_titulo(app, de, e),
             ));
-            if filtrando {
+            if todas {
                 titulo.push(Span::styled(
                     format!("  {}", e.estado.nombre()),
                     Style::new().dark_gray(),
@@ -111,7 +106,7 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
     ])
     .style(Style::new().fg(ACENTO).bold());
 
-    let mut titulo = if filtrando {
+    let mut titulo = if todas {
         " Todas las listas ".to_string()
     } else {
         format!(" {} ", grupo.nombre())

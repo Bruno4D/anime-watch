@@ -68,7 +68,7 @@ pub(super) fn de_la_seccion(app: &App) -> (&'static str, Vec<Tecla>) {
     match app.seccion {
         Seccion::Lista => {
             let mut v = vec![
-                t("←/→  h/l  1-5", "cambiar de pestaña", Some("←/→ pestaña")),
+                t("←/→  h/l  1-6", "cambiar de pestaña", Some("←/→ pestaña")),
                 MOVERSE,
                 t("Intro  i", "ver la ficha", Some("Intro ficha")),
             ];

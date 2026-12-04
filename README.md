@@ -181,7 +181,8 @@ Barra superior con secciones: **Lista**, **Biblioteca**, **Torrents**, **Buscar*
 ### Lista
 
 Pestañas Viendo (incluye lo que estás reviendo, marcado con ↻) · Pendiente · En pausa ·
-Completado · Abandonado. Color del título:
+Completado · Abandonado · Todos (todo junto, con el estado de cada uno al lado; se puede filtrar y
+ordenar igual). Color del título:
 
 - **verde**: el siguiente episodio ya está en el servidor (la columna «Servidor» muestra qué
   episodios hay, p. ej. `6-8,10,12`; en verde si está el siguiente)
@@ -204,7 +205,7 @@ etiquetas, estudio, fechas, episodios en el servidor y relacionados (navegables 
 como imagen real en terminales con protocolo gráfico (kitty, WezTerm, Ghostty, foot, Konsole…) y
 con bloques de colores en el resto.
 
-Teclas: `←/→` listas · `↑/↓` moverse · `+`/`-` episodio · `p` reproducir · `e` estado · `s` nota ·
+Teclas: `←/→` `1-6` listas · `↑/↓` moverse · `+`/`-` episodio · `p` reproducir · `e` estado · `s` nota ·
 `/` filtrar (en todas las pestañas) · `o` elegir orden (título, emisión, próximo episodio,
 actualizado, nota) · `a` abrir en AniList · `r` recargar · `?` ayuda · `q` salir
 

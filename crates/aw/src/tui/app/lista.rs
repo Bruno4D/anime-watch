@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Pestañas dentro de «Lista». «Viendo» incluye lo que se está reviendo.
+/// Pestañas dentro de «Lista». «Viendo» incluye lo que se está reviendo; «Todos», todo.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Grupo {
     #[default]
@@ -11,16 +11,26 @@ pub enum Grupo {
     EnPausa,
     Completado,
     Abandonado,
+    Todos,
 }
 
 impl Grupo {
-    pub const TODOS: [Grupo; 5] = [
+    pub const TODOS: [Grupo; 6] = [
         Grupo::Viendo,
         Grupo::Pendiente,
         Grupo::EnPausa,
         Grupo::Completado,
         Grupo::Abandonado,
+        Grupo::Todos,
     ];
+
+    /// Pestaña propia de un estado (nunca «Todos»).
+    pub fn de(e: Estado) -> Grupo {
+        Grupo::TODOS
+            .into_iter()
+            .find(|&g| g != Grupo::Todos && g.contiene(e))
+            .unwrap_or(Grupo::Todos)
+    }
 
     pub fn nombre(self) -> &'static str {
         match self {
@@ -29,13 +39,15 @@ impl Grupo {
             Grupo::EnPausa => "En pausa",
             Grupo::Completado => "Completado",
             Grupo::Abandonado => "Abandonado",
+            Grupo::Todos => "Todos",
         }
     }
 
     pub fn contiene(self, e: Estado) -> bool {
         matches!(
             (self, e),
-            (Grupo::Viendo, Estado::Current | Estado::Repeating)
+            (Grupo::Todos, _)
+                | (Grupo::Viendo, Estado::Current | Estado::Repeating)
                 | (Grupo::Pendiente, Estado::Planning)
                 | (Grupo::EnPausa, Estado::Paused)
                 | (Grupo::Completado, Estado::Completed)
@@ -99,6 +111,11 @@ impl App {
     /// Con texto en el filtro se busca en todas las pestañas, no solo en la elegida.
     pub fn filtrando(&self) -> bool {
         !self.lista.filtro.trim().is_empty()
+    }
+
+    /// ¿Se ven todas las entradas (pestaña «Todos» o filtrando)?
+    pub fn viendo_todas(&self) -> bool {
+        self.lista.grupo == Grupo::Todos || self.filtrando()
     }
 
     /// Entradas de esa pestaña (que coinciden con el filtro, si lo hay).
@@ -200,7 +217,7 @@ impl App {
             KeyCode::Left | KeyCode::Char('h') => {
                 self.cambiar_grupo(self.indice_grupo() + Grupo::TODOS.len() - 1)
             }
-            KeyCode::Char(c @ '1'..='5') => self.cambiar_grupo(c as usize - '1' as usize),
+            KeyCode::Char(c @ '1'..='6') => self.cambiar_grupo(c as usize - '1' as usize),
             _ if let Some(d) = desplazamiento(&t) => self.mover(d),
             KeyCode::Enter | KeyCode::Char('i') => {
                 if let Some(id) = self.seleccionada().map(|e| e.media.id) {
@@ -314,5 +331,34 @@ mod tests {
         assert_eq!(titulos(&app), ["Alfa", "Beta", "Gamma"]);
         pulsar(&mut app, KeyCode::Esc);
         assert!(!app.saliendo());
+    }
+
+    #[test]
+    fn pestaña_todos() {
+        let mut app = app();
+        app.mi_lista.entradas[0].estado = Estado::Completed;
+        app.mi_lista.entradas[1].estado = Estado::Dropped;
+        assert_eq!(titulos(&app), ["Alfa", "Gamma"]);
+        pulsar(&mut app, KeyCode::Char('6'));
+        assert!(app.lista.grupo == Grupo::Todos);
+        assert_eq!(titulos(&app), ["Alfa", "Beta", "Gamma", "Zeta"]);
+        assert_eq!(app.cuenta(Grupo::Todos), 4);
+        let p = pantalla(&mut app, 120, 30);
+        assert!(
+            p.contains("Todos 4")
+                && p.contains("Beta  Abandonado")
+                && p.contains("Zeta  Completado"),
+            "{p}"
+        );
+        // El filtro de texto también funciona aquí, y → vuelve a «Viendo».
+        pulsar(&mut app, KeyCode::Char('/'));
+        for c in "eta".chars() {
+            pulsar(&mut app, KeyCode::Char(c));
+        }
+        pulsar(&mut app, KeyCode::Enter);
+        assert_eq!(titulos(&app), ["Beta", "Zeta"]);
+        pulsar(&mut app, KeyCode::Esc);
+        pulsar(&mut app, KeyCode::Right);
+        assert!(app.lista.grupo == Grupo::Viendo);
     }
 }
