@@ -44,6 +44,7 @@ pub use buscar::{
 pub use calendario::{SituacionEpisodio, VistaCalendario};
 pub use ficha::VistaFicha;
 pub use lista::{Grupo, Orden, VistaLista};
+pub use reproduccion::ElegirEpisodio;
 pub use torrents::{
     ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, OrdenTorrents, VistaTorrents, etiqueta_subs,
 };
@@ -142,6 +143,8 @@ pub enum Modo {
     Descargar(Box<ConfirmarDescarga>),
     Seguir(Box<ConfirmarSeguir>),
     Filtros(Box<EditorFiltros>),
+    /// Elegir qué episodio descargado ver.
+    Episodios(Box<ElegirEpisodio>),
     Ayuda,
 }
 
@@ -719,6 +722,7 @@ impl App {
             Modo::Descargar(c) => self.tecla_descargar(tecla, *c),
             Modo::Seguir(c) => self.tecla_seguir(tecla, *c),
             Modo::Filtros(ed) => self.tecla_filtros(tecla, ed),
+            Modo::Episodios(m) => self.tecla_episodios(tecla, m),
         }
     }
 
@@ -795,6 +799,7 @@ impl App {
                 self.refrescar_biblioteca();
             }
             KeyCode::Char('p') => self.reproducir_siguiente(),
+            KeyCode::Char('v') => self.elegir_episodio(),
             KeyCode::Char('x') => self.borrar_vistos(),
             KeyCode::Char('X') => self.borrar_anime_seleccionado(),
             KeyCode::Char('b') => self.buscar_torrents_de(),

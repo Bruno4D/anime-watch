@@ -4,7 +4,81 @@ use super::*;
 use crate::posiciones;
 use crate::reproductor::{Evento, Peticion};
 
+/// Menú para elegir qué episodio descargado ver.
+pub struct ElegirEpisodio {
+    pub media_id: u64,
+    pub titulo: String,
+    pub opciones: Vec<OpcionEpisodio>,
+    pub lista: ListState,
+}
+
+pub struct OpcionEpisodio {
+    pub episodio: u32,
+    pub archivo: Archivo,
+    pub visto: bool,
+    /// Por dónde ibas, si lo dejaste a medias.
+    pub posicion: Option<f64>,
+}
+
 impl App {
+    /// Abre el menú con los episodios en el servidor del anime seleccionado (o de la ficha).
+    pub(super) fn elegir_episodio(&mut self) {
+        let Some(i) = self.objetivo() else {
+            return self.avisar_error("Este anime no está en tu lista".into());
+        };
+        if self.servidor.is_none() {
+            return self.avisar_error(
+                "No hay servidor configurado: añade [servidor] a ~/.config/aw/config.toml".into(),
+            );
+        }
+        let e = &self.mi_lista.entradas[i];
+        let (id, titulo, progreso) = (e.media.id, e.media.titulo.preferido.clone(), e.progreso);
+        let Some(eps) = self.descargados.get(&id).filter(|m| !m.is_empty()) else {
+            return self.avisar_error(format!("No hay episodios de «{titulo}» en el servidor"));
+        };
+        let opciones: Vec<OpcionEpisodio> = eps
+            .iter()
+            .map(|(&ep, archivo)| OpcionEpisodio {
+                episodio: ep,
+                archivo: archivo.clone(),
+                visto: ep <= progreso,
+                posicion: self.posiciones.inicio(id, ep),
+            })
+            .collect();
+        // Empieza en el siguiente por ver (o el primero sin ver, o el último).
+        let pos = opciones
+            .iter()
+            .position(|o| o.episodio > progreso)
+            .unwrap_or(opciones.len() - 1);
+        self.modo = Modo::Episodios(Box::new(ElegirEpisodio {
+            media_id: id,
+            titulo,
+            opciones,
+            lista: ListState::default().with_selected(Some(pos)),
+        }));
+    }
+
+    pub(super) fn tecla_episodios(&mut self, t: KeyEvent, mut m: Box<ElegirEpisodio>) {
+        let n = m.opciones.len();
+        match t.code {
+            KeyCode::Esc | KeyCode::Char('q') => {}
+            KeyCode::Enter | KeyCode::Char('p') => {
+                let Some(o) = m.lista.selected().and_then(|i| m.opciones.get(i)) else {
+                    return;
+                };
+                self.reproducir(&o.archivo, m.media_id, o.episodio, &m.titulo);
+            }
+            _ => {
+                if let Some(d) = desplazamiento(&t) {
+                    let actual = m.lista.selected().unwrap_or(0);
+                    m.lista
+                        .select(Some(actual.saturating_add_signed(d).min(n - 1)));
+                }
+                self.modo = Modo::Episodios(m);
+            }
+        }
+    }
+
     /// Reproduce el siguiente episodio por ver del anime seleccionado (o de la ficha abierta).
     pub(super) fn reproducir_siguiente(&mut self) {
         let Some(i) = self.objetivo() else {
@@ -96,5 +170,60 @@ impl App {
             c.titulo
         ));
         self.reseleccionar(id_sel);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::pruebas::{self, app_con, archivo, config_con_servidor, pantalla, pulsar};
+    use super::*;
+
+    fn app() -> App {
+        let mut app = app_con(config_con_servidor());
+        let mut e = pruebas::entrada(7, "Dandadan");
+        e.progreso = 2;
+        app.mi_lista.entradas = vec![e, pruebas::entrada(8, "Sin nada")];
+        app.lista.tabla.select(Some(0));
+        let a = |ep: u32| Archivo {
+            media_id: Some(7),
+            episodio: Some(ep),
+            ..archivo(&format!("Dandadan/Dandadan - {ep:02}.mkv"))
+        };
+        app.descargados = servidor::agrupar(&[a(1), a(2), a(3), a(5)]);
+        app
+    }
+
+    #[test]
+    fn elegir_episodio_descargado() {
+        let mut app = app();
+        pulsar(&mut app, KeyCode::Char('v'));
+        let Modo::Episodios(m) = &app.modo else {
+            panic!("debe abrirse el menú de episodios");
+        };
+        let eps: Vec<u32> = m.opciones.iter().map(|o| o.episodio).collect();
+        assert_eq!(eps, [1, 2, 3, 5]);
+        // Empieza en el siguiente por ver (el 3).
+        assert_eq!(m.lista.selected(), Some(2));
+        let p = pantalla(&mut app, 120, 30);
+        assert!(
+            p.contains("Dandadan - 05.mkv") && p.contains("visto"),
+            "{p}"
+        );
+        pulsar(&mut app, KeyCode::Char('g'));
+        let Modo::Episodios(m) = &app.modo else {
+            panic!()
+        };
+        assert_eq!(m.lista.selected(), Some(0));
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(matches!(app.modo, Modo::Normal));
+    }
+
+    #[test]
+    fn sin_episodios_avisa() {
+        let mut app = app();
+        app.lista.tabla.select(Some(1));
+        pulsar(&mut app, KeyCode::Char('v'));
+        assert!(matches!(app.modo, Modo::Normal));
+        assert!(app.aviso.as_ref().is_some_and(|a| a.error));
     }
 }

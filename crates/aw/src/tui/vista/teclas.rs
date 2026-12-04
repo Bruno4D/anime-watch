@@ -38,6 +38,11 @@ fn de_un_anime(en_lista: bool) -> Vec<Tecla> {
             Some("p reproducir"),
         ),
         t(
+            "v",
+            "elegir qué episodio descargado ver",
+            Some("v episodios"),
+        ),
+        t(
             "b",
             "buscar torrents del siguiente episodio",
             Some("b torrents"),

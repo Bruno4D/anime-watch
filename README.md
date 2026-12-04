@@ -199,13 +199,17 @@ marca como visto en AniList, con los cambios de estado automáticos (Pendiente �
 último episodio → Completado; empezar de nuevo algo completado → Reviendo). Si cierras mpv a
 mitad de episodio, la próxima vez sigue por donde ibas (unos segundos antes).
 
+`v` abre la lista de episodios de ese anime que hay en el servidor (vistos, sin ver y a medias)
+para elegir cuál ver con `Intro`; ver uno antiguo no baja tu progreso.
+
 `Intro` abre la **ficha** del anime: portada, sinopsis, géneros, títulos alternativos,
 etiquetas, estudio, fechas, episodios en el servidor y relacionados (navegables con
 `←/→` + `Intro`; `Esc` vuelve). Si el anime no está en tu lista, `e` lo añade. La portada se ve
 como imagen real en terminales con protocolo gráfico (kitty, WezTerm, Ghostty, foot, Konsole…) y
 con bloques de colores en el resto.
 
-Teclas: `←/→` `1-6` listas · `↑/↓` moverse · `+`/`-` episodio · `p` reproducir · `e` estado · `s` nota ·
+Teclas: `←/→` `1-6` listas · `↑/↓` moverse · `+`/`-` episodio · `p` reproducir · `v` elegir
+episodio · `e` estado · `s` nota ·
 `/` filtrar (en todas las pestañas) · `o` elegir orden (título, emisión, próximo episodio,
 actualizado, nota) · `a` abrir en AniList · `r` recargar · `?` ayuda · `q` salir
 

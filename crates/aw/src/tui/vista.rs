@@ -17,7 +17,8 @@ use ratatui_image::picker::Picker;
 use ratatui_image::{FilterType, Image, Resize};
 
 use super::app::{
-    App, Carga, Confirmacion, EstadoServidor, Grupo, Modo, Orden, OrdenTorrents, Portada, Seccion,
+    App, Carga, Confirmacion, ElegirEpisodio, EstadoServidor, Grupo, Modo, Orden, OrdenTorrents,
+    Portada, Seccion,
 };
 use aw_comun::api::PlanOrganizar;
 
@@ -130,9 +131,46 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
             torrents::dibujar_confirmar_descarga(f, c, comprobando)
         }
         Modo::Filtros(_) => buscar::dibujar_filtros(f, app),
+        Modo::Episodios(m) => dibujar_episodios(f, m),
         Modo::Ayuda => teclas::dibujar_ayuda(f, app),
         Modo::Normal | Modo::Filtro => {}
     }
+}
+
+/// Menú para elegir qué episodio descargado ver.
+fn dibujar_episodios(f: &mut Frame, m: &mut ElegirEpisodio) {
+    let total = f.area();
+    let ancho = total.width.saturating_sub(4).min(110);
+    let alto = (m.opciones.len() as u16 + 2).min(total.height.saturating_sub(4));
+    let area = centrado(total, ancho, alto);
+    let items: Vec<ListItem> = m
+        .opciones
+        .iter()
+        .map(|o| {
+            let (marca, estilo) = if let Some(s) = o.posicion {
+                (
+                    format!("sigue en {}", crate::posiciones::texto_tiempo(s)),
+                    Style::new().fg(COLOR_DISPONIBLE),
+                )
+            } else if o.visto {
+                ("visto".to_string(), Style::new().dark_gray())
+            } else {
+                ("sin ver".to_string(), Style::new().fg(COLOR_DESCARGADO))
+            };
+            ListItem::new(Line::from(vec![
+                Span::styled(format!("ep {:>3}  ", o.episodio), Style::new().bold()),
+                Span::styled(format!("{marca:<16}"), estilo),
+                Span::styled(o.archivo.nombre().to_string(), Style::new().dark_gray()),
+            ]))
+        })
+        .collect();
+    let titulo = format!(" {} · episodios en el servidor ", m.titulo);
+    let lista = List::new(items)
+        .block(bloque(&titulo).title_bottom(Line::from(" Intro ver · Esc cerrar ").right_aligned()))
+        .highlight_style(Style::new().fg(ACENTO).bold().reversed())
+        .highlight_symbol("› ");
+    f.render_widget(Clear, area);
+    f.render_stateful_widget(lista, area, &mut m.lista);
 }
 
 /// Menú «Ordenar por»: número, nombre (de `ancho_nombre`) y descripción de cada opción.
