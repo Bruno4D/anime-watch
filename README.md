@@ -339,8 +339,8 @@ revisa nyaa cada 15 minutos y descarga cada episodio nuevo de **ese grupo y esa 
 dice nada, en la cabecera del vídeo (ver arriba); si sale sin castellano (o solo latino), no lo
 descarga y lo indica. Funciona aunque tu PC esté apagado.
 
-- Empieza en el episodio del torrent elegido, y nunca antes del siguiente que te toca ver, así que
-  no vuelve a bajar lo que ya viste y borraste. Lo que ya está en el servidor o en qBittorrent no
+- Empieza en el episodio del torrent elegido (el del 01 baja la serie entera; un lote, desde el
+  siguiente a su último episodio), aunque ya lo hayas visto. Lo que ya está en el servidor o en qBittorrent no
   se repite, y un episodio descargado automáticamente no se vuelve a descargar aunque lo borres.
 - Abajo, en Torrents, el panel «Descargas automáticas» muestra lo que se sigue, lo bajado y qué
   pasó en la última revisión. En la Lista y en la ficha aparece «descarga automática: grupo».

@@ -830,7 +830,7 @@ fn elegir_resultado(texto: &str, rs: &[aw_comun::anilist::ResultadoBusqueda]) ->
 }
 
 /// Descarga automática con el grupo y la resolución del torrent `r`, desde su episodio (o el
-/// siguiente al lote) y nunca antes del siguiente que te toca ver.
+/// siguiente al lote), aunque ya lo hayas visto: el usuario elige desde dónde.
 fn nuevo_seguimiento(o: &Objetivo, r: &Resultado, consulta: &str) -> Result<Seguimiento, String> {
     let a = &r.analisis;
     let grupo = a
@@ -855,7 +855,7 @@ fn nuevo_seguimiento(o: &Objetivo, r: &Resultado, consulta: &str) -> Result<Segu
         titulo_torrent: a.titulo.clone(),
         grupo,
         resolucion: a.resolucion.clone(),
-        desde_episodio: desde.max(o.episodio.unwrap_or(0)),
+        desde_episodio: desde,
         descargados: vec![],
         revisado: None,
         estado: None,
@@ -928,7 +928,7 @@ mod tests {
             r.analisis = aw_comun::nombre::analizar(t);
             r
         };
-        // Del torrent seleccionado (si va por delante de lo que te toca ver).
+        // Del torrent seleccionado.
         let s = nuevo_seguimiento(
             &o,
             &r("[Erai-raws] Sayonara Lara - 06 [1080p][MultiSub]"),
@@ -940,10 +940,10 @@ mod tests {
             ("Erai-raws", Some("1080p"), 6)
         );
         assert_eq!(s.consulta, "Sayonara Lara");
-        // Nunca antes del siguiente que te toca: no volver a bajar lo ya visto y borrado.
+        // También antes del siguiente que te toca: así se baja la serie entera.
         let s =
             nuevo_seguimiento(&o, &r("[Erai-raws] Sayonara Lara - 01 [1080p]"), "lara").unwrap();
-        assert_eq!((s.desde_episodio, s.consulta.as_str()), (4, "lara"));
+        assert_eq!((s.desde_episodio, s.consulta.as_str()), (1, "lara"));
         // Un lote: desde el siguiente al último.
         let s =
             nuevo_seguimiento(&o, &r("[Erai-raws] Sayonara Lara - 01 ~ 08 [1080p]"), "").unwrap();
