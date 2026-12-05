@@ -98,7 +98,7 @@ fn episodios_que_hay(
 }
 
 /// Candidatos de cada episodio que falta, de menor a mayor episodio y, dentro de cada uno,
-/// del preferido al peor (versión más nueva, más semillas).
+/// del preferido al peor (versión más nueva, HEVC, más semillas).
 fn candidatos<'a>(
     s: &Seguimiento,
     resultados: &'a [Resultado],
@@ -135,11 +135,18 @@ fn candidatos<'a>(
         v.sort_by_key(|r| {
             (
                 std::cmp::Reverse(r.analisis.version.unwrap_or(1)),
+                std::cmp::Reverse(es_hevc(&r.titulo)),
                 std::cmp::Reverse(r.seeders),
             )
         });
     }
     por_episodio
+}
+
+/// Si el título dice que el vídeo es HEVC (H.265, x265): ocupa menos con la misma calidad.
+fn es_hevc(titulo: &str) -> bool {
+    let t = titulo.to_lowercase().replace(['.', '-', ' '], "");
+    ["hevc", "x265", "h265"].iter().any(|c| t.contains(c))
 }
 
 /// Revisa un anime y descarga lo que toque. Devuelve el texto de estado.
@@ -332,6 +339,42 @@ mod tests {
         // La v2 primero aunque tenga menos semillas; la de 720p fuera.
         let ids: Vec<u64> = c[&4].iter().map(|r| r.id).collect();
         assert_eq!(ids, [5, 4]);
+    }
+
+    #[test]
+    fn prefiere_hevc_tras_la_version() {
+        let rs = [
+            resultado(
+                1,
+                "[Erai-raws] Sayonara Lara - 04 [1080p CR WEB-DL AVC AAC]",
+                90,
+            ),
+            resultado(
+                2,
+                "[Erai-raws] Sayonara Lara - 04 [1080p CR WEBRip HEVC AAC]",
+                10,
+            ),
+            resultado(
+                3,
+                "[Erai-raws] Sayonara Lara - 04v2 [1080p CR WEB-DL AVC AAC]",
+                5,
+            ),
+            resultado(4, "[Erai-raws] Sayonara Lara - 05 [1080p x264]", 50),
+        ];
+        let c = candidatos(&seguimiento(), &rs, &HashSet::new());
+        let ids: Vec<u64> = c[&4].iter().map(|r| r.id).collect();
+        assert_eq!(ids, [3, 2, 1]);
+        // Sin HEVC se sigue descargando el que haya.
+        assert_eq!(c[&5].len(), 1);
+    }
+
+    #[test]
+    fn detecta_hevc() {
+        assert!(es_hevc("[Judas] Serie - 01 [1080p][HEVC x265 10bit]"));
+        assert!(es_hevc("Serie.S01E01.1080p.WEB.H.265-Grupo"));
+        assert!(es_hevc("Serie S01E01 1080p H 265"));
+        assert!(!es_hevc("[Erai-raws] Serie - 01 [1080p CR WEB-DL AVC AAC]"));
+        assert!(!es_hevc("Serie.S01E01.1080p.WEB.x264"));
     }
 
     #[test]
