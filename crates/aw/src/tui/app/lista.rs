@@ -96,7 +96,7 @@ impl Orden {
             Orden::Proximo => "el que se emite antes, primero",
             Orden::Actualizado => "cambiado más recientemente",
             Orden::Puntuacion => "tu nota, de mayor a menor",
-            Orden::Descargados => "más episodios en el servidor sin ver, primero",
+            Orden::Descargados => "el siguiente por ver ya descargado, primero",
         }
     }
 }
@@ -159,12 +159,13 @@ impl App {
             Orden::Actualizado => v.sort_by_key(|&i| std::cmp::Reverse(e[i].actualizado)),
             Orden::Puntuacion => v.sort_by(|&a, &b| e[b].puntuacion.total_cmp(&e[a].puntuacion)),
             Orden::Descargados => v.sort_by_cached_key(|&i| {
-                // Primero los que tienen más episodios sin ver en el servidor; a igualdad,
-                // más episodios descargados en total.
+                // Primero los que tienen el siguiente episodio por ver en el servidor; luego,
+                // más episodios sin ver descargados y, a igualdad, más descargados en total.
                 let eps = self.descargados.get(&e[i].media.id);
+                let siguiente = self.siguiente_descargado(&e[i]);
                 let total = eps.map_or(0, |m| m.len());
                 let sin_ver = eps.map_or(0, |m| m.range(e[i].progreso + 1..).count());
-                std::cmp::Reverse((sin_ver, total))
+                std::cmp::Reverse((siguiente, sin_ver, total))
             }),
         }
         v
@@ -377,12 +378,14 @@ mod tests {
     #[test]
     fn ordenar_por_descargados_sin_ver() {
         let mut app = app();
-        app.mi_lista.entradas[0].progreso = 1; // Zeta: 1 visto
+        app.mi_lista.entradas[0].progreso = 1; // Zeta: visto el 1
+        app.mi_lista.entradas[3].progreso = 1; // Gamma: visto el 1
         let a = |id: u64, ep: u32| pruebas::archivo_de(&format!("{id}/{ep}.mkv"), id, ep);
-        // Zeta: 1-3 (2 sin ver) · Beta: 1 (1 sin ver) · Gamma: 1-2 (2 sin ver, 2 en total)
+        // Zeta: 2-3 (siguiente, el 2, descargado) · Gamma: 3-5 (falta el 2, el siguiente)
+        // Beta: 1 (siguiente descargado, solo 1) · Alfa: nada
         app.descargados =
-            crate::servidor::agrupar(&[a(1, 1), a(1, 2), a(1, 3), a(2, 1), a(4, 1), a(4, 2)]);
+            crate::servidor::agrupar(&[a(1, 2), a(1, 3), a(4, 3), a(4, 4), a(4, 5), a(2, 1)]);
         app.lista.orden = Orden::Descargados;
-        assert_eq!(titulos(&app), ["Zeta", "Gamma", "Beta", "Alfa"]);
+        assert_eq!(titulos(&app), ["Zeta", "Beta", "Gamma", "Alfa"]);
     }
 }

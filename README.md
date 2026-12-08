@@ -213,7 +213,7 @@ con bloques de colores en el resto.
 Teclas: `←/→` `1-6` listas · `↑/↓` moverse · `+`/`-` episodio · `p` reproducir · `v` gestionar
 episodios · `e` estado · `s` nota ·
 `/` filtrar (en todas las pestañas) · `o` elegir orden (título, emisión, próximo episodio,
-actualizado, nota, descargados) · `a` abrir en AniList · `r` recargar · `?` ayuda · `q` salir
+actualizado, nota, descargados: primero los que tienen el siguiente episodio en el servidor) · `a` abrir en AniList · `r` recargar · `?` ayuda · `q` salir
 
 `u` (en cualquier sección) deshace el último cambio de episodio, estado o nota de esta sesión,
 también lo marcado como visto desde mpv; varias veces, los anteriores (hasta 20). Deshacer
