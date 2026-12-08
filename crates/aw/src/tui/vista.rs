@@ -137,7 +137,7 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
     }
 }
 
-/// Menú para elegir qué episodio descargado ver.
+/// Menú para gestionar los episodios descargados.
 fn dibujar_episodios(f: &mut Frame, m: &mut ElegirEpisodio) {
     let total = f.area();
     let ancho = total.width.saturating_sub(4).min(110);
@@ -171,14 +171,19 @@ fn dibujar_episodios(f: &mut Frame, m: &mut ElegirEpisodio) {
             ]))
         })
         .collect();
-    let mut titulo = format!(" {} · episodios en el servidor ", m.titulo);
+    let mut titulo = format!(" {} · gestionar episodios ", m.titulo);
     if !m.marcados.is_empty() {
         titulo.push_str(&format!("· ◆ {} marcado(s) ", m.marcados.len()));
     }
     let lista = List::new(items)
-        .block(bloque(&titulo).title_bottom(
-            Line::from(" Intro ver · espacio/* marcar · d borrar · Esc cerrar ").right_aligned(),
-        ))
+        .block(
+            bloque(&titulo).title_bottom(
+                Line::from(
+                    " Intro ver · espacio/* marcar · d borrar · x borrar vistos · Esc cerrar ",
+                )
+                .right_aligned(),
+            ),
+        )
         .highlight_style(Style::new().fg(ACENTO).bold().reversed())
         .highlight_symbol("› ");
     f.render_widget(Clear, area);

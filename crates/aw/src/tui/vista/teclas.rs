@@ -39,8 +39,8 @@ fn de_un_anime(en_lista: bool) -> Vec<Tecla> {
         ),
         t(
             "v",
-            "elegir qué episodio descargado ver (o marcar con espacio y borrar con d)",
-            Some("v episodios"),
+            "gestionar episodios descargados: ver, marcar (espacio) y borrar (d / x vistos)",
+            Some("v gestionar episodios"),
         ),
         t(
             "b",

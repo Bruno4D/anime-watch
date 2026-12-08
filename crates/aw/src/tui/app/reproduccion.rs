@@ -4,7 +4,7 @@ use super::*;
 use crate::posiciones;
 use crate::reproductor::{Evento, Peticion};
 
-/// Menú para elegir qué episodio descargado ver.
+/// Menú para gestionar los episodios descargados: verlos o borrarlos.
 pub struct ElegirEpisodio {
     pub media_id: u64,
     pub titulo: String,
@@ -71,7 +71,7 @@ impl App {
                 };
                 self.reproducir(&o.archivo, m.media_id, o.episodio, &m.titulo);
             }
-            // Marcar o desmarcar para borrar, y bajar al siguiente.
+            // Marcar o desmarcar para borrar (sin moverse).
             KeyCode::Char(' ') => {
                 let actual = m.lista.selected().unwrap_or(0);
                 if let Some(o) = m.opciones.get(actual)
@@ -79,7 +79,6 @@ impl App {
                 {
                     m.marcados.insert(o.episodio);
                 }
-                m.lista.select(Some((actual + 1).min(n - 1)));
                 self.modo = Modo::Episodios(m);
             }
             KeyCode::Char('*') => {
@@ -90,6 +89,8 @@ impl App {
                 }
                 self.modo = Modo::Episodios(m);
             }
+            // Borrar los episodios ya vistos (como «x» en la Lista).
+            KeyCode::Char('x') => self.borrar_vistos(),
             // Borrar los marcados o, si no hay ninguno, el seleccionado.
             KeyCode::Char('d') | KeyCode::Delete => {
                 let eps: Vec<u32> = if m.marcados.is_empty() {
@@ -270,7 +271,7 @@ mod tests {
         app.archivos
             .push(pruebas::archivo_de("Serie/03v0.mkv", 7, 3));
         pulsar(&mut app, KeyCode::Char('v'));
-        // Empieza en el 3 (el siguiente por ver): marcar el 3 y, subiendo, el 1.
+        // Empieza en el 3 (el siguiente por ver): marcar el 3 y el 1 (espacio no se mueve).
         pulsar(&mut app, KeyCode::Char(' '));
         pulsar(&mut app, KeyCode::Char('g'));
         pulsar(&mut app, KeyCode::Char(' '));
@@ -299,5 +300,23 @@ mod tests {
         };
         assert_eq!(c.rutas, ["Serie/02.mkv"]);
         assert!(!c.lineas.iter().any(|l| l.contains("no has visto")));
+    }
+
+    #[test]
+    fn x_en_el_menu_borra_los_vistos() {
+        let mut app = pruebas::app_con_servidor();
+        app.descargados = servidor::agrupar(&app.archivos);
+        pulsar(&mut app, KeyCode::Char('v'));
+        pulsar(&mut app, KeyCode::Char(' '));
+        let Modo::Episodios(m) = &app.modo else {
+            panic!("debería seguir el menú")
+        };
+        // Espacio marca sin moverse.
+        assert_eq!(m.lista.selected(), Some(2));
+        pulsar(&mut app, KeyCode::Char('x'));
+        let Modo::Confirmar(c) = &app.modo else {
+            panic!("debería pedir confirmación")
+        };
+        assert_eq!(c.rutas, ["Serie/01.mkv", "Serie/02.mkv"]);
     }
 }
