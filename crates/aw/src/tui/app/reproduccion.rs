@@ -10,6 +10,8 @@ pub struct ElegirEpisodio {
     pub titulo: String,
     pub opciones: Vec<OpcionEpisodio>,
     pub lista: ListState,
+    /// Episodios marcados para borrar.
+    pub marcados: std::collections::BTreeSet<u32>,
 }
 
 pub struct OpcionEpisodio {
@@ -55,6 +57,7 @@ impl App {
             titulo,
             opciones,
             lista: ListState::default().with_selected(Some(pos)),
+            marcados: Default::default(),
         }));
     }
 
@@ -67,6 +70,38 @@ impl App {
                     return;
                 };
                 self.reproducir(&o.archivo, m.media_id, o.episodio, &m.titulo);
+            }
+            // Marcar o desmarcar para borrar, y bajar al siguiente.
+            KeyCode::Char(' ') => {
+                let actual = m.lista.selected().unwrap_or(0);
+                if let Some(o) = m.opciones.get(actual)
+                    && !m.marcados.remove(&o.episodio)
+                {
+                    m.marcados.insert(o.episodio);
+                }
+                m.lista.select(Some((actual + 1).min(n - 1)));
+                self.modo = Modo::Episodios(m);
+            }
+            KeyCode::Char('*') => {
+                if m.marcados.len() == n {
+                    m.marcados.clear();
+                } else {
+                    m.marcados = m.opciones.iter().map(|o| o.episodio).collect();
+                }
+                self.modo = Modo::Episodios(m);
+            }
+            // Borrar los marcados o, si no hay ninguno, el seleccionado.
+            KeyCode::Char('d') | KeyCode::Delete => {
+                let eps: Vec<u32> = if m.marcados.is_empty() {
+                    m.lista
+                        .selected()
+                        .and_then(|i| m.opciones.get(i))
+                        .map(|o| vec![o.episodio])
+                        .unwrap_or_default()
+                } else {
+                    m.marcados.iter().copied().collect()
+                };
+                self.borrar_episodios(m.media_id, m.titulo.clone(), &eps);
             }
             _ => {
                 if let Some(d) = desplazamiento(&t) {
@@ -225,5 +260,44 @@ mod tests {
         pulsar(&mut app, KeyCode::Char('v'));
         assert!(matches!(app.modo, Modo::Normal));
         assert!(app.aviso.as_ref().is_some_and(|a| a.error));
+    }
+
+    #[test]
+    fn borrar_episodios_elegidos() {
+        let mut app = pruebas::app_con_servidor();
+        app.descargados = servidor::agrupar(&app.archivos);
+        // Una versión antigua del 3 también se borra.
+        app.archivos
+            .push(pruebas::archivo_de("Serie/03v0.mkv", 7, 3));
+        pulsar(&mut app, KeyCode::Char('v'));
+        // Empieza en el 3 (el siguiente por ver): marcar el 3 y, subiendo, el 1.
+        pulsar(&mut app, KeyCode::Char(' '));
+        pulsar(&mut app, KeyCode::Char('g'));
+        pulsar(&mut app, KeyCode::Char(' '));
+        let Modo::Episodios(m) = &app.modo else {
+            panic!("debería seguir el menú")
+        };
+        assert_eq!(m.marcados.iter().copied().collect::<Vec<_>>(), [1, 3]);
+        assert!(pantalla(&mut app, 120, 20).contains("2 marcado(s)"));
+        pulsar(&mut app, KeyCode::Char('d'));
+        let Modo::Confirmar(c) = &app.modo else {
+            panic!("debería pedir confirmación")
+        };
+        assert_eq!(c.rutas, ["Serie/01.mkv", "Serie/03.mkv", "Serie/03v0.mkv"]);
+        assert!(c.lineas.iter().any(|l| l.contains("no has visto")));
+    }
+
+    #[test]
+    fn borrar_el_episodio_seleccionado_sin_marcas() {
+        let mut app = pruebas::app_con_servidor();
+        app.descargados = servidor::agrupar(&app.archivos);
+        pulsar(&mut app, KeyCode::Char('v'));
+        pulsar(&mut app, KeyCode::Char('k'));
+        pulsar(&mut app, KeyCode::Delete);
+        let Modo::Confirmar(c) = &app.modo else {
+            panic!("debería pedir confirmación")
+        };
+        assert_eq!(c.rutas, ["Serie/02.mkv"]);
+        assert!(!c.lineas.iter().any(|l| l.contains("no has visto")));
     }
 }

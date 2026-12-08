@@ -644,7 +644,8 @@ pub(super) fn dibujar_confirmar_descarga(f: &mut Frame, c: &ConfirmarDescarga, c
     }
     let alto = lineas.len() as u16 + 4;
     let bloque = bloque(" Descargar con qBittorrent ").title_bottom(
-        Line::from(" Intro descargar · cualquier otra tecla: cancelar ").right_aligned(),
+        Line::from(" Intro descargar · a ver en nyaa · cualquier otra tecla: cancelar ")
+            .right_aligned(),
     );
     dibujar_dialogo(f, bloque, lineas, 110, alto, true);
 }

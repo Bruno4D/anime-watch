@@ -3,7 +3,7 @@
 use aw_comun::anilist::{Entrada, Estado, Media, Titulo};
 use aw_comun::api::Archivo;
 use aw_comun::nyaa::Resultado;
-use crossterm::event::{Event, KeyCode};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui_image::picker::Picker;
 
 use super::App;
@@ -39,6 +39,14 @@ pub fn config_con_servidor() -> Config {
 
 pub fn pulsar(app: &mut App, codigo: KeyCode) {
     app.evento(Event::Key(codigo.into()));
+}
+
+/// Pulsa Ctrl + esa letra.
+pub fn pulsar_ctrl(app: &mut App, c: char) {
+    app.evento(Event::Key(KeyEvent::new(
+        KeyCode::Char(c),
+        KeyModifiers::CONTROL,
+    )));
 }
 
 /// Entrada «Viendo» sin progreso ni datos extra; los tests cambian lo que necesiten.

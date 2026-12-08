@@ -160,6 +160,14 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
                         .alignment(Alignment::Right),
                 ),
                 Cell::from(Span::styled(origen, tenue)),
+                Cell::from(Span::styled(
+                    crate::textos::fecha_hora(a.modificado),
+                    if app.biblioteca.recientes {
+                        Style::new()
+                    } else {
+                        tenue
+                    },
+                )),
                 cierre,
             ])
         })
@@ -171,6 +179,11 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
         Cell::from("Anime"),
         Cell::from(Line::from("Ep").alignment(Alignment::Right)),
         Cell::from(""),
+        Cell::from(if app.biblioteca.recientes {
+            "Añadido ▼"
+        } else {
+            "Añadido"
+        }),
         Cell::from(""),
     ])
     .style(Style::new().fg(ACENTO).bold());
@@ -185,6 +198,9 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
         Span::styled(" ignorado ", Style::new().dark_gray()),
     ]);
     let mut titulo_tabla = format!(" {} ", app.biblioteca.pestaña.nombre());
+    if app.biblioteca.recientes {
+        titulo_tabla.push_str("· más recientes primero ");
+    }
     if !app.biblioteca.filtro.is_empty() {
         titulo_tabla.push_str(&format!("· filtro «{}» ", app.biblioteca.filtro));
     }
@@ -196,6 +212,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
             Constraint::Fill(2),
             Constraint::Length(4),
             Constraint::Length(6),
+            Constraint::Length(14),
             Constraint::Length(2),
         ],
     )

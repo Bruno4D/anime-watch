@@ -9,6 +9,7 @@ use super::*;
 enum QueBorrar {
     Archivos,
     Vistos(String),
+    Episodios(String),
     Anime(String),
 }
 
@@ -178,6 +179,29 @@ impl App {
         self.preparar_borrado(QueBorrar::Vistos(titulo), rutas, Vec::new());
     }
 
+    /// Menú de episodios (`v`): borrar del servidor esos episodios del anime (todas las
+    /// versiones que haya de cada uno; los lotes con varios episodios no se tocan).
+    pub(super) fn borrar_episodios(&mut self, media_id: u64, titulo: String, eps: &[u32]) {
+        let rutas: Vec<String> = self
+            .archivos
+            .iter()
+            .filter(|a| a.media_id == Some(media_id))
+            .filter(|a| a.analisis.episodio_fin.is_none())
+            .filter(|a| a.episodio.is_some_and(|ep| eps.contains(&ep)))
+            .map(|a| a.ruta.clone())
+            .collect();
+        if rutas.is_empty() {
+            return self.avisar("No hay nada que borrar".into());
+        }
+        let mut avisos = Vec::new();
+        if let Some(e) = self.entrada(media_id)
+            && eps.iter().any(|&ep| ep > e.progreso)
+        {
+            avisos.push("⚠ Incluye episodios que aún no has visto.".into());
+        }
+        self.preparar_borrado(QueBorrar::Episodios(titulo), rutas, avisos);
+    }
+
     fn preparar_borrado(&mut self, que: QueBorrar, rutas: Vec<String>, avisos: Vec<String>) {
         if self.servidor.is_none() {
             return self.avisar_error("No hay servidor configurado".into());
@@ -196,6 +220,9 @@ impl App {
         let titulo = match &que {
             QueBorrar::Vistos(t) => {
                 format!("¿Borrar del servidor {n} episodio(s) visto(s) de «{t}» ({tamaño})?")
+            }
+            QueBorrar::Episodios(t) => {
+                format!("¿Borrar del servidor {n} archivo(s) de «{t}» ({tamaño})?")
             }
             QueBorrar::Anime(t) => {
                 format!("¿Borrar del servidor TODO «{t}»: {n} archivo(s), {tamaño}?")

@@ -510,12 +510,11 @@ impl App {
                 ed.selector = None;
                 return;
             }
-            KeyCode::Down => Err((actual + 1).min(n.saturating_sub(1))),
-            KeyCode::Up => Err(actual.saturating_sub(1)),
+            _ if let Some(d) = desplazamiento_escribiendo(&t) => {
+                Err(actual.saturating_add_signed(d).min(n.saturating_sub(1)))
+            }
             KeyCode::Char('j') if !filtrable => Err((actual + 1).min(n.saturating_sub(1))),
             KeyCode::Char('k') if !filtrable => Err(actual.saturating_sub(1)),
-            KeyCode::PageDown => Err((actual + 10).min(n.saturating_sub(1))),
-            KeyCode::PageUp => Err(actual.saturating_sub(10)),
             KeyCode::Enter => Ok(actual),
             // En las listas cortas, el número de la opción.
             KeyCode::Char(c @ '1'..='9') if !filtrable && (c as usize - '1' as usize) < n => {
@@ -588,11 +587,7 @@ impl App {
                 }
                 KeyCode::Esc => self.buscar.editando = false,
                 // Moverse por los resultados sin dejar de escribir.
-                KeyCode::Down | KeyCode::Up | KeyCode::PageDown | KeyCode::PageUp => {
-                    if let Some(d) = desplazamiento(&t) {
-                        self.mover_buscar(d);
-                    }
-                }
+                _ if let Some(d) = desplazamiento_escribiendo(&t) => self.mover_buscar(d),
                 _ => {
                     if self.buscar.consulta.tecla(&t) == Edicion::Cambiado {
                         self.buscar.buscar_en = Some(Instant::now() + ESPERA_BUSQUEDA);

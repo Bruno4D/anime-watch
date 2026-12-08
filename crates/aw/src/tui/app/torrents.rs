@@ -699,6 +699,12 @@ impl App {
     }
 
     pub(super) fn tecla_descargar(&mut self, t: KeyEvent, c: ConfirmarDescarga) {
+        // «a» abre la página del torrent en nyaa sin cerrar el diálogo.
+        if t.code == KeyCode::Char('a') {
+            crate::abrir_url(&c.resultado.url_vista());
+            self.modo = Modo::Descargar(Box::new(c));
+            return;
+        }
         if !matches!(
             t.code,
             KeyCode::Enter | KeyCode::Char('s') | KeyCode::Char('S')
@@ -752,6 +758,8 @@ impl App {
                         self.torrents.objetivo = objetivo;
                     }
                 }
+                // Moverse por los resultados sin dejar de escribir.
+                _ if let Some(d) = desplazamiento_escribiendo(&t) => self.mover_torrents(d),
                 _ => {
                     self.torrents.consulta.tecla(&t);
                 }
@@ -879,7 +887,9 @@ pub fn etiqueta_subs(c: &Comprobacion) -> (&'static str, ratatui::style::Color) 
 
 #[cfg(test)]
 mod tests {
-    use super::super::pruebas::{app_con, config_con_servidor, entrada, pantalla, pulsar, rss};
+    use super::super::pruebas::{
+        app_con, config_con_servidor, entrada, pantalla, pulsar, pulsar_ctrl, rss,
+    };
     use super::*;
 
     fn app() -> App {
@@ -1221,6 +1231,24 @@ mod tests {
         pulsar(&mut app, KeyCode::Backspace);
         assert_eq!(app.torrents.consulta, "sayonaralara");
         assert!(app.torrents.objetivo.is_some());
+    }
+
+    #[test]
+    fn ctrl_j_k_mueven_mientras_se_escribe() {
+        let mut app = app();
+        app.torrents.resultados = rss();
+        app.torrents.tabla.select(Some(0));
+        pulsar(&mut app, KeyCode::Char('e'));
+        pulsar_ctrl(&mut app, 'j');
+        pulsar_ctrl(&mut app, 'j');
+        pulsar_ctrl(&mut app, 'k');
+        assert!(app.torrents.editando);
+        assert_eq!(app.torrents.tabla.selected(), Some(1));
+        // No se ha escrito nada.
+        pulsar(&mut app, KeyCode::Esc);
+        pulsar(&mut app, KeyCode::Char('/'));
+        pulsar_ctrl(&mut app, 'k');
+        assert!(app.torrents.consulta.is_empty());
     }
 }
 

@@ -824,6 +824,18 @@ impl App {
     }
 
     fn tecla_filtro(&mut self, t: KeyEvent) {
+        // Moverse por la lista sin dejar de escribir el filtro.
+        if let Some(d) = desplazamiento_escribiendo(&t) {
+            self.modo = Modo::Filtro;
+            match self.seccion {
+                Seccion::Biblioteca => {
+                    let n = self.archivos_visibles().len();
+                    mover(&mut self.biblioteca.tabla, n, d);
+                }
+                _ => self.mover(d),
+            }
+            return;
+        }
         match t.code {
             KeyCode::Enter => {}
             KeyCode::Esc => self.filtro_actual_mut().clear(),
@@ -903,6 +915,21 @@ fn desplazamiento(t: &KeyEvent) -> Option<isize> {
         KeyCode::PageUp => -10,
         KeyCode::Home | KeyCode::Char('g') => isize::MIN,
         KeyCode::End | KeyCode::Char('G') => isize::MAX,
+        _ => return None,
+    })
+}
+
+/// Desplazamiento mientras se escribe en un campo de texto: flechas, Re Pág/Av Pág y
+/// Ctrl+J/Ctrl+K (las letras solas son texto).
+fn desplazamiento_escribiendo(t: &KeyEvent) -> Option<isize> {
+    let ctrl = t.modifiers.contains(KeyModifiers::CONTROL);
+    Some(match t.code {
+        KeyCode::Down => 1,
+        KeyCode::Up => -1,
+        KeyCode::Char('j') if ctrl => 1,
+        KeyCode::Char('k') if ctrl => -1,
+        KeyCode::PageDown => 10,
+        KeyCode::PageUp => -10,
         _ => return None,
     })
 }

@@ -39,7 +39,7 @@ fn de_un_anime(en_lista: bool) -> Vec<Tecla> {
         ),
         t(
             "v",
-            "elegir qué episodio descargado ver",
+            "elegir qué episodio descargado ver (o marcar con espacio y borrar con d)",
             Some("v episodios"),
         ),
         t(
@@ -103,6 +103,11 @@ pub(super) fn de_la_seccion(app: &App) -> (&'static str, Vec<Tecla>) {
                     Some("d borrar"),
                 ),
                 t("D", "borrar el anime entero", Some("D borrar anime")),
+                t(
+                    "f",
+                    "ordenar por fecha (lo último descargado primero) / por nombre",
+                    Some("f fecha"),
+                ),
             ];
             if web {
                 v.push(t(
@@ -126,6 +131,11 @@ pub(super) fn de_la_seccion(app: &App) -> (&'static str, Vec<Tecla>) {
                 t("Intro  d", "descargar", Some("Intro descargar")),
                 t("i", "ficha del anime del torrent", Some("i ficha")),
                 t(
+                    "a",
+                    "abrir la página del torrent en nyaa (navegador)",
+                    Some("a nyaa"),
+                ),
+                t(
                     "c",
                     "volver a comprobar los subtítulos (y, si hace falta, la cabecera del vídeo)",
                     Some("c comprobar"),
@@ -141,7 +151,6 @@ pub(super) fn de_la_seccion(app: &App) -> (&'static str, Vec<Tecla>) {
             v.extend([
                 t("o", "elegir el orden", Some("o orden")),
                 t("f", "tus grupos preferidos", Some("f grupos")),
-                t("a", "ver en nyaa", None),
                 t("r", "repetir la búsqueda", None),
                 t("Esc", "dejar de buscar para un anime concreto", None),
             ]);
@@ -231,7 +240,7 @@ pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App) {
     lineas.push(fila("q", "salir"));
     lineas.push(fila(
         "←/→  Inicio/Fin",
-        "al escribir: mover el cursor (Ctrl+W/U borra)",
+        "al escribir: mover el cursor (Ctrl+W/U borra) · Ctrl+J/K moverse por la lista",
     ));
     if app.seccion == Seccion::Lista && app.ficha().is_none() {
         lineas.push(Line::default());

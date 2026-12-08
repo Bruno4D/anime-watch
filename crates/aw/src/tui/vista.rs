@@ -101,7 +101,7 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
         }
         Modo::Orden(estado) => {
             let opciones = Orden::TODOS.map(|o| (o.nombre(), o.descripcion()));
-            dibujar_menu_orden(f, estado, &opciones, 18, 66);
+            dibujar_menu_orden(f, estado, &opciones, 18, 72);
         }
         Modo::OrdenTorrents(estado) => {
             let opciones = OrdenTorrents::TODOS.map(|o| (o.nombre(), o.descripcion()));
@@ -157,16 +157,28 @@ fn dibujar_episodios(f: &mut Frame, m: &mut ElegirEpisodio) {
             } else {
                 ("sin ver".to_string(), Style::new().fg(COLOR_DESCARGADO))
             };
+            let marcado = m.marcados.contains(&o.episodio);
+            let (icono, estilo) = if marcado {
+                ("◆ ", Style::new().fg(Color::Red))
+            } else {
+                ("  ", estilo)
+            };
             ListItem::new(Line::from(vec![
+                Span::styled(icono, Style::new().fg(Color::Red)),
                 Span::styled(format!("ep {:>3}  ", o.episodio), Style::new().bold()),
                 Span::styled(format!("{marca:<16}"), estilo),
                 Span::styled(o.archivo.nombre().to_string(), Style::new().dark_gray()),
             ]))
         })
         .collect();
-    let titulo = format!(" {} · episodios en el servidor ", m.titulo);
+    let mut titulo = format!(" {} · episodios en el servidor ", m.titulo);
+    if !m.marcados.is_empty() {
+        titulo.push_str(&format!("· ◆ {} marcado(s) ", m.marcados.len()));
+    }
     let lista = List::new(items)
-        .block(bloque(&titulo).title_bottom(Line::from(" Intro ver · Esc cerrar ").right_aligned()))
+        .block(bloque(&titulo).title_bottom(
+            Line::from(" Intro ver · espacio/* marcar · d borrar · Esc cerrar ").right_aligned(),
+        ))
         .highlight_style(Style::new().fg(ACENTO).bold().reversed())
         .highlight_symbol("› ");
     f.render_widget(Clear, area);

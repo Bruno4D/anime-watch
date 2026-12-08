@@ -38,6 +38,8 @@ pub struct VistaBiblioteca {
     pub filtro: Campo,
     /// Archivos marcados (para borrar varios a la vez).
     pub marcados: HashSet<String>,
+    /// Ordenar por fecha (lo último descargado primero) en vez de por ruta.
+    pub recientes: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,7 +98,8 @@ impl App {
     pub fn archivos_visibles(&self) -> Vec<usize> {
         let filtro = self.biblioteca.filtro.trim().to_lowercase();
         let filtro_norm = aw_comun::nombre::normalizar(&filtro);
-        self.archivos
+        let mut v = self
+            .archivos
             .iter()
             .enumerate()
             .filter(|(_, a)| match self.biblioteca.pestaña {
@@ -105,7 +108,12 @@ impl App {
             })
             .filter(|(_, a)| filtro.is_empty() || self.archivo_coincide(a, &filtro, &filtro_norm))
             .map(|(i, _)| i)
-            .collect()
+            .collect::<Vec<_>>();
+        if self.biblioteca.recientes {
+            // Estable: a igual fecha, en el orden de la biblioteca.
+            v.sort_by_key(|&i| std::cmp::Reverse(self.archivos[i].modificado));
+        }
+        v
     }
 
     /// ¿Coincide el archivo con el filtro? Busca en la ruta, el título detectado, el anime
@@ -470,6 +478,22 @@ impl App {
             KeyCode::Char('d') | KeyCode::Delete => self.borrar_seleccion_biblioteca(),
             KeyCode::Char('D') => self.borrar_anime_de_archivo(),
             KeyCode::Char('o') => self.pedir_plan_organizar(),
+            KeyCode::Char('f') => {
+                let ruta = self.archivo_seleccionado().map(|a| a.ruta.clone());
+                self.biblioteca.recientes = !self.biblioteca.recientes;
+                let pos = ruta.and_then(|r| {
+                    self.archivos_visibles()
+                        .iter()
+                        .position(|&i| self.archivos[i].ruta == r)
+                });
+                self.biblioteca.tabla.select(pos);
+                self.ajustar_seleccion_biblioteca();
+                self.avisar(if self.biblioteca.recientes {
+                    "Biblioteca: lo último descargado primero".into()
+                } else {
+                    "Biblioteca: por carpeta y nombre".into()
+                });
+            }
             KeyCode::Right | KeyCode::Left | KeyCode::Char('l') | KeyCode::Char('h') => {
                 self.biblioteca.pestaña = match self.biblioteca.pestaña {
                     PestañaBiblioteca::SinIdentificar => PestañaBiblioteca::Todos,
@@ -533,17 +557,12 @@ impl App {
                         v.paso = PasoVinculo::Alcance;
                     }
                 }
-                KeyCode::Down => {
+                _ if let Some(d) = desplazamiento_escribiendo(&t) => {
                     let n = v.candidatos.len();
                     let i = v
                         .lista
                         .selected()
-                        .map_or(0, |i| (i + 1).min(n.saturating_sub(1)));
-                    v.lista.select(Some(i));
-                    Self::previsualizar_candidato(&mut v);
-                }
-                KeyCode::Up => {
-                    let i = v.lista.selected().unwrap_or(0).saturating_sub(1);
+                        .map_or(0, |i| i.saturating_add_signed(d).min(n.saturating_sub(1)));
                     v.lista.select(Some(i));
                     Self::previsualizar_candidato(&mut v);
                 }
@@ -711,7 +730,9 @@ mod integracion {
 
 #[cfg(test)]
 mod tests {
-    use super::super::pruebas::{app_con, app_con_servidor, archivo, archivo_de, pantalla, pulsar};
+    use super::super::pruebas::{
+        app_con, app_con_servidor, archivo, archivo_de, config_con_servidor, pantalla, pulsar,
+    };
     use super::*;
 
     #[test]
@@ -861,5 +882,31 @@ mod tests {
         pulsar(&mut app, KeyCode::Esc);
         assert!(app.biblioteca.filtro.is_empty());
         assert!(!app.saliendo());
+    }
+
+    #[test]
+    fn ordenar_por_fecha() {
+        let mut app = app_con(config_con_servidor());
+        app.seccion = Seccion::Biblioteca;
+        app.biblioteca.pestaña = PestañaBiblioteca::Todos;
+        let a = |ruta: &str, t: i64| Archivo {
+            modificado: t,
+            ..archivo(ruta)
+        };
+        app.archivos = vec![a("a.mkv", 300), a("b.mkv", 100), a("c.mkv", 200)];
+        app.biblioteca.tabla.select(Some(1));
+        let rutas = |app: &App| -> Vec<String> {
+            app.archivos_visibles()
+                .iter()
+                .map(|&i| app.archivos[i].ruta.clone())
+                .collect()
+        };
+        pulsar(&mut app, KeyCode::Char('f'));
+        assert_eq!(rutas(&app), ["a.mkv", "c.mkv", "b.mkv"]);
+        // La selección sigue en el mismo archivo.
+        assert_eq!(app.archivo_seleccionado().unwrap().ruta, "b.mkv");
+        assert!(pantalla(&mut app, 140, 20).contains("Añadido ▼"));
+        pulsar(&mut app, KeyCode::Char('f'));
+        assert_eq!(rutas(&app), ["a.mkv", "b.mkv", "c.mkv"]);
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! Teclas: ←/→ (Ctrl: por palabras), Inicio/Fin (también Ctrl+E), Retroceso/Supr,
 //! Ctrl+W o Ctrl+Retroceso borra la palabra anterior, Ctrl+U hasta el principio y
-//! Ctrl+K hasta el final.
+//! Ctrl+K hasta el final (en las búsquedas, Ctrl+J/K mueven la lista antes de llegar aquí).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Modifier, Style};

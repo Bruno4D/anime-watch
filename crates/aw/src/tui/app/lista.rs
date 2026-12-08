@@ -64,15 +64,17 @@ pub enum Orden {
     Proximo,
     Actualizado,
     Puntuacion,
+    Descargados,
 }
 
 impl Orden {
-    pub const TODOS: [Orden; 5] = [
+    pub const TODOS: [Orden; 6] = [
         Orden::Titulo,
         Orden::Emision,
         Orden::Proximo,
         Orden::Actualizado,
         Orden::Puntuacion,
+        Orden::Descargados,
     ];
 
     pub fn nombre(self) -> &'static str {
@@ -82,6 +84,7 @@ impl Orden {
             Orden::Proximo => "próximo episodio",
             Orden::Actualizado => "actualizado",
             Orden::Puntuacion => "nota",
+            Orden::Descargados => "descargados",
         }
     }
 
@@ -93,6 +96,7 @@ impl Orden {
             Orden::Proximo => "el que se emite antes, primero",
             Orden::Actualizado => "cambiado más recientemente",
             Orden::Puntuacion => "tu nota, de mayor a menor",
+            Orden::Descargados => "más episodios en el servidor sin ver, primero",
         }
     }
 }
@@ -154,6 +158,14 @@ impl App {
             }),
             Orden::Actualizado => v.sort_by_key(|&i| std::cmp::Reverse(e[i].actualizado)),
             Orden::Puntuacion => v.sort_by(|&a, &b| e[b].puntuacion.total_cmp(&e[a].puntuacion)),
+            Orden::Descargados => v.sort_by_cached_key(|&i| {
+                // Primero los que tienen más episodios sin ver en el servidor; a igualdad,
+                // más episodios descargados en total.
+                let eps = self.descargados.get(&e[i].media.id);
+                let total = eps.map_or(0, |m| m.len());
+                let sin_ver = eps.map_or(0, |m| m.range(e[i].progreso + 1..).count());
+                std::cmp::Reverse((sin_ver, total))
+            }),
         }
         v
     }
@@ -360,5 +372,17 @@ mod tests {
         pulsar(&mut app, KeyCode::Esc);
         pulsar(&mut app, KeyCode::Right);
         assert!(app.lista.grupo == Grupo::Viendo);
+    }
+
+    #[test]
+    fn ordenar_por_descargados_sin_ver() {
+        let mut app = app();
+        app.mi_lista.entradas[0].progreso = 1; // Zeta: 1 visto
+        let a = |id: u64, ep: u32| pruebas::archivo_de(&format!("{id}/{ep}.mkv"), id, ep);
+        // Zeta: 1-3 (2 sin ver) · Beta: 1 (1 sin ver) · Gamma: 1-2 (2 sin ver, 2 en total)
+        app.descargados =
+            crate::servidor::agrupar(&[a(1, 1), a(1, 2), a(1, 3), a(2, 1), a(4, 1), a(4, 2)]);
+        app.lista.orden = Orden::Descargados;
+        assert_eq!(titulos(&app), ["Zeta", "Gamma", "Beta", "Alfa"]);
     }
 }

@@ -114,6 +114,17 @@ pub fn fecha(f: &aw_comun::anilist::Fecha) -> Option<String> {
 }
 
 /// Quita el HTML de las sinopsis de AniList y oculta los spoilers (`~!…!~`).
+/// Fecha y hora local de una marca Unix, corta («08/12/26 14:30»).
+pub fn fecha_hora(ts: i64) -> String {
+    jiff::Timestamp::from_second(ts)
+        .map(|t| {
+            t.to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%d/%m/%y %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
 pub fn limpiar_descripcion(html: &str) -> String {
     let mut texto = String::with_capacity(html.len());
     let mut resto = html;
