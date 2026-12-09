@@ -28,6 +28,19 @@ async fn main() {
             },
         ),
         (
+            "novela ligera, sin comedia ni isekai, ≤13 eps, nota ≥ 7.5, Japón",
+            Filtros {
+                fuente: Some("LIGHT_NOVEL".into()),
+                generos_excluidos: vec!["Comedy".into()],
+                etiquetas_excluidas: vec!["Isekai".into()],
+                episodios_max: Some(13),
+                nota_minima: Some(75),
+                pais: Some("JP".into()),
+                orden: OrdenBusqueda::Popularidad,
+                ..Default::default()
+            },
+        ),
+        (
             "texto «frieren»",
             Filtros {
                 texto: "frieren".into(),

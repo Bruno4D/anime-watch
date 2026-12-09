@@ -224,6 +224,34 @@ pub struct Ficha {
     pub relations: Relaciones,
     #[serde(rename = "siteUrl")]
     pub url: String,
+    /// Webs oficiales, redes y plataformas donde se emite.
+    #[serde(rename = "externalLinks", default)]
+    pub enlaces: Vec<EnlaceExterno>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnlaceExterno {
+    pub site: String,
+    /// STREAMING, INFO o SOCIAL.
+    #[serde(rename = "type")]
+    pub tipo: Option<String>,
+    /// Idioma del enlace (`Japanese`, `Spanish`…), si lo tiene.
+    pub language: Option<String>,
+    pub url: String,
+}
+
+impl Ficha {
+    /// Plataformas donde se emite (web e idioma, si es solo para uno), sin repetir.
+    pub fn donde_se_emite(&self) -> Vec<(&str, Option<&str>)> {
+        let mut v = vec![];
+        for e in &self.enlaces {
+            let par = (e.site.as_str(), e.language.as_deref());
+            if e.tipo.as_deref() == Some("STREAMING") && !v.contains(&par) {
+                v.push(par);
+            }
+        }
+        v
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -369,10 +397,21 @@ pub struct Filtros {
     pub emision: Option<String>,
     /// País de origen: JP, CN, KR, TW
     pub pais: Option<String>,
+    /// Material original: MANGA, LIGHT_NOVEL, ORIGINAL… (versión 3 de AniList).
+    pub fuente: Option<String>,
+    /// Nota media mínima (0–100).
+    pub nota_minima: Option<u32>,
+    /// Número de episodios (ambos incluidos).
+    pub episodios_min: Option<u32>,
+    pub episodios_max: Option<u32>,
     /// Deben tener todos estos géneros.
     pub generos: Vec<String>,
+    /// No deben tener ninguno de estos géneros.
+    pub generos_excluidos: Vec<String>,
     /// Deben tener todas estas etiquetas.
     pub etiquetas: Vec<String>,
+    /// No deben tener ninguna de estas etiquetas.
+    pub etiquetas_excluidas: Vec<String>,
     /// Quitar lo que ya está en la lista del usuario (necesita sesión).
     pub ocultar_en_lista: bool,
 }
@@ -541,7 +580,7 @@ impl Cliente {
         }
         const QUERY: &str = r#"query($id: Int) { Media(id: $id, type: ANIME) {
             id synonyms description(asHtml: false) format status episodes duration
-            season seasonYear source genres averageScore popularity siteUrl
+            season seasonYear source(version: 3) genres averageScore popularity siteUrl
             title { userPreferred romaji english native }
             startDate { year month day } endDate { year month day }
             tags { name rank isMediaSpoiler }
@@ -549,6 +588,7 @@ impl Cliente {
             coverImage { extraLarge large color }
             nextAiringEpisode { episode airingAt }
             relations { edges { relationType(version: 2) node { id type format status title { userPreferred } } } }
+            externalLinks { site type language url }
         } }"#;
         let r: R = self.consulta(QUERY, json!({ "id": media_id })).await?;
         Ok(r.media)
@@ -632,11 +672,50 @@ impl Cliente {
         if let Some(x) = &f.pais {
             añadir("$pa: CountryCode", "countryOfOrigin: $pa", "pa", json!(x));
         }
+        if let Some(x) = &f.fuente {
+            añadir("$fu: MediaSource", "source: $fu", "fu", json!(x));
+        }
+        // Los `_greater`/`_lesser` de AniList no incluyen el límite.
+        if let Some(n) = f.nota_minima {
+            añadir(
+                "$nm: Int",
+                "averageScore_greater: $nm",
+                "nm",
+                json!(n.saturating_sub(1)),
+            );
+        }
+        if let Some(n) = f.episodios_min {
+            añadir(
+                "$e1: Int",
+                "episodes_greater: $e1",
+                "e1",
+                json!(n.saturating_sub(1)),
+            );
+        }
+        if let Some(n) = f.episodios_max {
+            añadir("$e2: Int", "episodes_lesser: $e2", "e2", json!(n + 1));
+        }
         if !f.generos.is_empty() {
             añadir("$g: [String]", "genre_in: $g", "g", json!(f.generos));
         }
+        if !f.generos_excluidos.is_empty() {
+            añadir(
+                "$gx: [String]",
+                "genre_not_in: $gx",
+                "gx",
+                json!(f.generos_excluidos),
+            );
+        }
         if !f.etiquetas.is_empty() {
             añadir("$et: [String]", "tag_in: $et", "et", json!(f.etiquetas));
+        }
+        if !f.etiquetas_excluidas.is_empty() {
+            añadir(
+                "$ex: [String]",
+                "tag_not_in: $ex",
+                "ex",
+                json!(f.etiquetas_excluidas),
+            );
         }
         if f.ocultar_en_lista {
             añadir("$l: Boolean", "onList: $l", "l", json!(false));

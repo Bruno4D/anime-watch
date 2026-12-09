@@ -4,7 +4,8 @@ use aw_comun::anilist::{Filtros, ResultadoBusqueda};
 
 use super::*;
 use crate::tui::app::{
-    EditorFiltros, FilaFiltro, Selector, descripcion_orden, elegida, nombre_orden, nombre_temporada,
+    EditorFiltros, FilaFiltro, Selector, descripcion_orden, elegida, excluida, nombre_orden,
+    nombre_temporada, texto_nota_minima, texto_tramo_episodios,
 };
 
 pub(super) fn dibujar_buscar(f: &mut Frame, app: &mut App, area: Rect) {
@@ -47,11 +48,26 @@ fn resumen(f: &Filtros) -> Vec<String> {
     if let Some(x) = &f.pais {
         v.push(textos::pais(x).into());
     }
+    if let Some(x) = &f.fuente {
+        v.push(format!("de {}", textos::fuente(x).to_lowercase()));
+    }
+    if let Some(t) = texto_tramo_episodios(f.episodios_min, f.episodios_max) {
+        v.push(format!("{t} eps"));
+    }
+    if let Some(n) = f.nota_minima {
+        v.push(format!("nota {}", texto_nota_minima(n)));
+    }
     if !f.generos.is_empty() {
         v.push(texto_generos(&f.generos));
     }
+    if !f.generos_excluidos.is_empty() {
+        v.push(format!("sin {}", texto_generos(&f.generos_excluidos)));
+    }
     for e in &f.etiquetas {
         v.push(format!("#{e}"));
+    }
+    for e in &f.etiquetas_excluidas {
+        v.push(format!("sin #{e}"));
     }
     if f.ocultar_en_lista {
         v.push("sin los de tu lista".into());
@@ -287,11 +303,42 @@ fn valor_fila(f: &Filtros, fila: FilaFiltro) -> (String, Option<&'static str>) {
                 .map_or_else(cualquiera, |x| textos::pais(x).into()),
             None,
         ),
-        FilaFiltro::Generos if f.generos.is_empty() => (cualquiera(), None),
-        FilaFiltro::Generos => (texto_generos(&f.generos), None),
-        FilaFiltro::Etiquetas if f.etiquetas.is_empty() => (cualquiera(), None),
-        FilaFiltro::Etiquetas => (f.etiquetas.join(" + "), None),
+        FilaFiltro::Fuente => (
+            f.fuente
+                .as_deref()
+                .map_or_else(cualquiera, |x| textos::fuente(x).into()),
+            None,
+        ),
+        FilaFiltro::Episodios => (
+            texto_tramo_episodios(f.episodios_min, f.episodios_max).unwrap_or_else(cualquiera),
+            None,
+        ),
+        FilaFiltro::NotaMinima => (
+            f.nota_minima.map_or_else(cualquiera, texto_nota_minima),
+            None,
+        ),
+        FilaFiltro::Generos => (
+            con_excluidos(
+                texto_generos(&f.generos),
+                texto_generos(&f.generos_excluidos),
+            ),
+            None,
+        ),
+        FilaFiltro::Etiquetas => (
+            con_excluidos(f.etiquetas.join(" + "), f.etiquetas_excluidas.join(", ")),
+            None,
+        ),
         FilaFiltro::OcultarEnLista => (if f.ocultar_en_lista { "sí" } else { "no" }.into(), None),
+    }
+}
+
+/// «Acción + Comedia, sin Harem» (o «cualquiera» si no hay nada).
+fn con_excluidos(incluidos: String, excluidos: String) -> String {
+    match (incluidos.is_empty(), excluidos.is_empty()) {
+        (true, true) => "cualquiera".into(),
+        (false, true) => incluidos,
+        (true, false) => format!("sin {excluidos}"),
+        (false, false) => format!("{incluidos}, sin {excluidos}"),
     }
 }
 
@@ -303,6 +350,9 @@ fn nombre_fila(fila: FilaFiltro) -> &'static str {
         FilaFiltro::Formato => "Formato",
         FilaFiltro::Emision => "Emisión",
         FilaFiltro::Pais => "País",
+        FilaFiltro::Fuente => "Fuente",
+        FilaFiltro::Episodios => "Episodios",
+        FilaFiltro::NotaMinima => "Nota mínima",
         FilaFiltro::Generos => "Géneros",
         FilaFiltro::Etiquetas => "Etiquetas",
         FilaFiltro::OcultarEnLista => "Ocultar los de tu lista",
@@ -379,17 +429,19 @@ fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtro
     let alto = alto.min(f.area().height.saturating_sub(4));
     let area = centrado(f.area(), 64, alto);
     let que = nombre_fila(s.fila);
-    let titulo = match s.fila {
-        FilaFiltro::Generos if !filtros.generos.is_empty() => {
-            format!(" {que} · {} elegidos ", filtros.generos.len())
-        }
-        FilaFiltro::Etiquetas if !filtros.etiquetas.is_empty() => {
-            format!(" {que} · {} elegidas ", filtros.etiquetas.len())
-        }
-        _ => format!(" {que} "),
+    let cuenta = match s.fila {
+        FilaFiltro::Generos => (filtros.generos.len(), filtros.generos_excluidos.len()),
+        FilaFiltro::Etiquetas => (filtros.etiquetas.len(), filtros.etiquetas_excluidas.len()),
+        _ => (0, 0),
+    };
+    let titulo = match cuenta {
+        (0, 0) => format!(" {que} "),
+        (i, 0) => format!(" {que} · {i} con "),
+        (0, e) => format!(" {que} · {e} sin "),
+        (i, e) => format!(" {que} · {i} con, {e} sin "),
     };
     let pie = match (multiple, filtrable) {
-        (true, _) => " Intro: marcar/desmarcar · Esc: volver ",
+        (true, _) => " Intro: con ✓ → sin ✗ → nada · Esc: volver ",
         (false, true) => " escribe para filtrar · Intro: elegir · Esc: volver ",
         (false, false) => " número o Intro: elegir · Esc: volver ",
     };
@@ -438,24 +490,30 @@ fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtro
                     Style::new().dark_gray(),
                 ));
             }
-            let marca = match (multiple, marcado) {
-                (true, true) => "[✓] ",
-                (true, false) => "[ ] ",
-                (false, true) => "● ",
-                (false, false) => "○ ",
+            let fuera = excluida(filtros, s.fila, &o.valor);
+            let marca = match (multiple, marcado, fuera) {
+                (true, true, _) => "[✓] ",
+                (true, _, true) => "[✗] ",
+                (true, _, _) => "[ ] ",
+                (false, true, _) => "● ",
+                (false, _, _) => "○ ",
             };
             let color = if marcado {
-                Color::Green
+                Some(Color::Green)
+            } else if fuera {
+                Some(Color::Red)
             } else {
-                Color::DarkGray
+                None
             };
-            spans.push(Span::styled(marca, Style::new().fg(color)));
+            spans.push(Span::styled(
+                marca,
+                Style::new().fg(color.unwrap_or(Color::DarkGray)),
+            ));
             spans.push(Span::styled(
                 o.texto.clone(),
-                if marcado {
-                    Style::new().fg(Color::Green).bold()
-                } else {
-                    Style::new()
+                match color {
+                    Some(c) => Style::new().fg(c).bold(),
+                    None => Style::new(),
                 },
             ));
             if let Some(d) = &o.detalle {

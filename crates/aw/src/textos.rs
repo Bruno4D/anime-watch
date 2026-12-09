@@ -99,6 +99,24 @@ pub fn pais(s: &str) -> &str {
     }
 }
 
+/// Idioma de un enlace de AniList (viene en inglés).
+pub fn idioma(s: &str) -> &str {
+    match s {
+        "Japanese" => "japonés",
+        "English" => "inglés",
+        "Spanish" => "español",
+        "Portuguese" => "portugués",
+        "French" => "francés",
+        "German" => "alemán",
+        "Italian" => "italiano",
+        "Chinese" => "chino",
+        "Korean" => "coreano",
+        "Russian" => "ruso",
+        "Arabic" => "árabe",
+        _ => s,
+    }
+}
+
 pub fn emision(s: &str) -> &str {
     match s {
         "FINISHED" => "Finalizado",

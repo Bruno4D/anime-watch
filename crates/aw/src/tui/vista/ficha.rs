@@ -314,6 +314,20 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
         )));
     }
 
+    let plataformas: Vec<String> = ficha
+        .donde_se_emite()
+        .into_iter()
+        .map(|(web, idioma)| match idioma {
+            Some(i) => format!("{web} ({})", textos::idioma(i)),
+            None => web.to_string(),
+        })
+        .collect();
+    if !plataformas.is_empty() {
+        v.push(Line::default());
+        v.push(encabezado("Dónde se emite"));
+        v.push(Line::from(plataformas.join(" · ")));
+    }
+
     let relaciones = app.relaciones_ficha();
     if !relaciones.is_empty() {
         let sel = app.ficha().map(|f| f.relacion).unwrap_or(0);

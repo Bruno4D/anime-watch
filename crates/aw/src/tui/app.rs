@@ -38,8 +38,8 @@ mod torrents;
 pub use biblioteca::{PasoVinculo, PestañaBiblioteca, Vinculo, VistaBiblioteca};
 pub use borrado::Confirmacion;
 pub use buscar::{
-    EditorFiltros, FilaFiltro, Selector, VistaBuscar, descripcion_orden, elegida, nombre_orden,
-    nombre_temporada,
+    EditorFiltros, FilaFiltro, Selector, VistaBuscar, descripcion_orden, elegida, excluida,
+    nombre_orden, nombre_temporada, texto_nota_minima, texto_tramo_episodios,
 };
 pub use calendario::{SituacionEpisodio, VistaCalendario};
 pub use ficha::VistaFicha;

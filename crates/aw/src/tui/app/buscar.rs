@@ -15,6 +15,26 @@ const MARGEN_PAGINA: usize = 5;
 const FORMATOS: [&str; 7] = ["TV", "TV_SHORT", "MOVIE", "OVA", "ONA", "SPECIAL", "MUSIC"];
 /// Países de origen que tiene el anime en AniList.
 const PAISES: [&str; 4] = ["JP", "CN", "KR", "TW"];
+/// Material original (los más comunes; el resto queda en «otra»).
+const FUENTES: [&str; 8] = [
+    "ORIGINAL",
+    "MANGA",
+    "LIGHT_NOVEL",
+    "WEB_NOVEL",
+    "NOVEL",
+    "VISUAL_NOVEL",
+    "VIDEO_GAME",
+    "OTHER",
+];
+/// Notas mínimas que se ofrecen (sobre 100).
+const NOTAS_MINIMAS: [u32; 7] = [60, 65, 70, 75, 80, 85, 90];
+/// Tramos de episodios: (mínimo, máximo, texto, aclaración).
+const TRAMOS_EPISODIOS: [(Option<u32>, Option<u32>, &str, &str); 4] = [
+    (None, Some(13), "hasta 13", "una temporada o menos"),
+    (Some(14), Some(26), "de 14 a 26", "unas dos temporadas"),
+    (Some(27), Some(60), "de 27 a 60", ""),
+    (Some(61), None, "más de 60", "series largas"),
+];
 const EMISIONES: [&str; 5] = [
     "RELEASING",
     "NOT_YET_RELEASED",
@@ -59,19 +79,25 @@ pub enum FilaFiltro {
     Formato,
     Emision,
     Pais,
+    Fuente,
+    Episodios,
+    NotaMinima,
     Generos,
     Etiquetas,
     OcultarEnLista,
 }
 
 impl FilaFiltro {
-    pub const TODAS: [FilaFiltro; 9] = [
+    pub const TODAS: [FilaFiltro; 12] = [
         FilaFiltro::Orden,
         FilaFiltro::Temporada,
         FilaFiltro::Año,
         FilaFiltro::Formato,
         FilaFiltro::Emision,
         FilaFiltro::Pais,
+        FilaFiltro::Fuente,
+        FilaFiltro::Episodios,
+        FilaFiltro::NotaMinima,
         FilaFiltro::Generos,
         FilaFiltro::Etiquetas,
         FilaFiltro::OcultarEnLista,
@@ -150,6 +176,21 @@ pub fn nombre_temporada(t: Temporada) -> &'static str {
     }
 }
 
+/// «7.5 o más» (la nota de AniList va sobre 100; se muestra sobre 10, como en la ficha).
+pub fn texto_nota_minima(n: u32) -> String {
+    format!("{:.1} o más", f64::from(n) / 10.0)
+}
+
+/// Texto del tramo de episodios elegido.
+pub fn texto_tramo_episodios(min: Option<u32>, max: Option<u32>) -> Option<String> {
+    Some(match (min, max) {
+        (None, None) => return None,
+        (None, Some(b)) => format!("hasta {b}"),
+        (Some(a), None) => format!("más de {}", a.saturating_sub(1)),
+        (Some(a), Some(b)) => format!("de {a} a {b}"),
+    })
+}
+
 fn clave_temporada(t: Temporada) -> String {
     format!("{t:?}")
 }
@@ -177,20 +218,45 @@ pub fn elegida(f: &Filtros, fila: FilaFiltro, valor: &str) -> bool {
         FilaFiltro::Formato => o(&f.formato),
         FilaFiltro::Emision => o(&f.emision),
         FilaFiltro::Pais => o(&f.pais),
+        FilaFiltro::Fuente => o(&f.fuente),
+        FilaFiltro::Episodios => clave_episodios(f.episodios_min, f.episodios_max) == valor,
+        FilaFiltro::NotaMinima => o(&f.nota_minima.map(|n| n.to_string())),
         FilaFiltro::Generos => f.generos.iter().any(|g| g == valor),
         FilaFiltro::Etiquetas => f.etiquetas.iter().any(|e| e == valor),
         FilaFiltro::OcultarEnLista => false,
     }
 }
 
-/// Elige `valor` en esa fila (en géneros y etiquetas, lo marca o desmarca).
+/// ¿Está `valor` excluido en esa fila? (Solo géneros y etiquetas.)
+pub fn excluida(f: &Filtros, fila: FilaFiltro, valor: &str) -> bool {
+    match fila {
+        FilaFiltro::Generos => f.generos_excluidos.iter().any(|g| g == valor),
+        FilaFiltro::Etiquetas => f.etiquetas_excluidas.iter().any(|e| e == valor),
+        _ => false,
+    }
+}
+
+/// Valor de la opción de episodios con ese mínimo y máximo («14-26», «61-»; vacío = cualquiera).
+fn clave_episodios(min: Option<u32>, max: Option<u32>) -> String {
+    if min.is_none() && max.is_none() {
+        return String::new();
+    }
+    let n = |x: Option<u32>| x.map(|x| x.to_string()).unwrap_or_default();
+    format!("{}-{}", n(min), n(max))
+}
+
+/// Elige `valor` en esa fila. En géneros y etiquetas va rotando: incluido → excluido → nada.
 fn elegir(f: &mut Filtros, fila: FilaFiltro, valor: &str) {
     let opcional = || (!valor.is_empty()).then(|| valor.to_string());
-    let alternar = |v: &mut Vec<String>| match v.iter().position(|x| x == valor) {
-        Some(i) => {
-            v.remove(i);
+    let rotar = |incluidos: &mut Vec<String>, excluidos: &mut Vec<String>| {
+        if let Some(i) = incluidos.iter().position(|x| x == valor) {
+            incluidos.remove(i);
+            excluidos.push(valor.to_string());
+        } else if let Some(i) = excluidos.iter().position(|x| x == valor) {
+            excluidos.remove(i);
+        } else {
+            incluidos.push(valor.to_string());
         }
-        None => v.push(valor.to_string()),
     };
     match fila {
         FilaFiltro::Orden => {
@@ -210,8 +276,15 @@ fn elegir(f: &mut Filtros, fila: FilaFiltro, valor: &str) {
         FilaFiltro::Formato => f.formato = opcional(),
         FilaFiltro::Emision => f.emision = opcional(),
         FilaFiltro::Pais => f.pais = opcional(),
-        FilaFiltro::Generos => alternar(&mut f.generos),
-        FilaFiltro::Etiquetas => alternar(&mut f.etiquetas),
+        FilaFiltro::Fuente => f.fuente = opcional(),
+        FilaFiltro::Episodios => {
+            let (min, max) = valor.split_once('-').unwrap_or(("", ""));
+            f.episodios_min = min.parse().ok();
+            f.episodios_max = max.parse().ok();
+        }
+        FilaFiltro::NotaMinima => f.nota_minima = valor.parse().ok(),
+        FilaFiltro::Generos => rotar(&mut f.generos, &mut f.generos_excluidos),
+        FilaFiltro::Etiquetas => rotar(&mut f.etiquetas, &mut f.etiquetas_excluidas),
         FilaFiltro::OcultarEnLista => f.ocultar_en_lista = !f.ocultar_en_lista,
     }
 }
@@ -224,8 +297,17 @@ fn quitar_fila(f: &mut Filtros, fila: FilaFiltro) {
         FilaFiltro::Formato => f.formato = None,
         FilaFiltro::Emision => f.emision = None,
         FilaFiltro::Pais => f.pais = None,
-        FilaFiltro::Generos => f.generos.clear(),
-        FilaFiltro::Etiquetas => f.etiquetas.clear(),
+        FilaFiltro::Fuente => f.fuente = None,
+        FilaFiltro::Episodios => (f.episodios_min, f.episodios_max) = (None, None),
+        FilaFiltro::NotaMinima => f.nota_minima = None,
+        FilaFiltro::Generos => {
+            f.generos.clear();
+            f.generos_excluidos.clear();
+        }
+        FilaFiltro::Etiquetas => {
+            f.etiquetas.clear();
+            f.etiquetas_excluidas.clear();
+        }
         FilaFiltro::OcultarEnLista => f.ocultar_en_lista = false,
     }
 }
@@ -399,6 +481,29 @@ impl App {
                     PAISES
                         .iter()
                         .map(|x| op(x.to_string(), crate::textos::pais(x), None)),
+                )
+                .collect(),
+            FilaFiltro::Fuente => std::iter::once(cualquiera())
+                .chain(
+                    FUENTES
+                        .iter()
+                        .map(|x| op(x.to_string(), crate::textos::fuente(x), None)),
+                )
+                .collect(),
+            FilaFiltro::Episodios => std::iter::once(cualquiera())
+                .chain(TRAMOS_EPISODIOS.iter().map(|&(min, max, texto, detalle)| {
+                    op(
+                        clave_episodios(min, max),
+                        texto,
+                        (!detalle.is_empty()).then_some(detalle),
+                    )
+                }))
+                .collect(),
+            FilaFiltro::NotaMinima => std::iter::once(cualquiera())
+                .chain(
+                    NOTAS_MINIMAS
+                        .iter()
+                        .map(|n| op(n.to_string(), &texto_nota_minima(*n), None)),
                 )
                 .collect(),
             // Los géneros se muestran en castellano; se pueden buscar por los dos nombres.
@@ -855,6 +960,12 @@ mod tests {
         // País: 3 = China.
         pulsar(&mut app, KeyCode::Enter);
         pulsar(&mut app, KeyCode::Char('3'));
+        // Fuente: 4 = novela ligera; episodios: 2 = hasta 13; nota mínima: 4 = 7.0 o más.
+        for tecla in ['4', '2', '4'] {
+            pulsar(&mut app, KeyCode::Down);
+            pulsar(&mut app, KeyCode::Enter);
+            pulsar(&mut app, KeyCode::Char(tecla));
+        }
         pulsar(&mut app, KeyCode::Down);
         // Géneros: se filtra escribiendo, también en castellano; Intro marca y no cierra.
         pulsar(&mut app, KeyCode::Enter);
@@ -865,7 +976,21 @@ mod tests {
         assert!(p.contains("Comedia") && !p.contains("Romance"), "{p}");
         pulsar(&mut app, KeyCode::Enter);
         let p = pantalla(&mut app, 120, 30);
-        assert!(p.contains("Géneros · 1 elegidos"), "{p}");
+        assert!(p.contains("Géneros · 1 con"), "{p}");
+        // Intro dos veces: excluido.
+        for _ in 0.."comedia".len() {
+            pulsar(&mut app, KeyCode::Backspace);
+        }
+        for c in "romance".chars() {
+            pulsar(&mut app, KeyCode::Char(c));
+        }
+        pulsar(&mut app, KeyCode::Enter);
+        pulsar(&mut app, KeyCode::Enter);
+        let p = pantalla(&mut app, 120, 30);
+        assert!(
+            p.contains("Géneros · 1 con, 1 sin") && p.contains("[✗]"),
+            "{p}"
+        );
         pulsar(&mut app, KeyCode::Esc);
         // Etiquetas: sin las de adultos.
         pulsar(&mut app, KeyCode::Down);
@@ -880,9 +1005,19 @@ mod tests {
         pulsar(&mut app, KeyCode::Esc);
         assert_eq!(app.buscar.filtros.generos, ["Comedy"]);
         assert_eq!(app.buscar.filtros.etiquetas, ["Isekai"]);
-        assert_eq!(app.buscar.filtros.pais.as_deref(), Some("CN"));
-        let p = pantalla(&mut app, 120, 30);
-        assert!(p.contains("China"), "{p}");
+        let f = &app.buscar.filtros;
+        assert_eq!(f.generos_excluidos, ["Romance"]);
+        assert_eq!(f.pais.as_deref(), Some("CN"));
+        assert_eq!(f.fuente.as_deref(), Some("LIGHT_NOVEL"));
+        assert_eq!((f.episodios_min, f.episodios_max), (None, Some(13)));
+        assert_eq!(f.nota_minima, Some(70));
+        let p = pantalla(&mut app, 200, 30);
+        assert!(
+            p.contains(
+                "China · de novela ligera · hasta 13 eps · nota 7.0 o más · Comedia · sin Romance"
+            ),
+            "{p}"
+        );
     }
 
     #[tokio::test]
