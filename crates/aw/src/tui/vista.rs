@@ -697,8 +697,14 @@ mod tests {
     #[tokio::test]
     async fn dibuja_ficha_sin_paniquear() {
         let mut app = app();
-        let ficha: Ficha =
+        let mut ficha: Ficha =
             serde_json::from_str(include_str!("../../tests/ficha_frieren.json")).unwrap();
+        ficha.enlaces = serde_json::from_str(
+            r#"[{"site": "Crunchyroll", "type": "STREAMING", "language": null, "url": ""},
+                {"site": "Twitter", "type": "SOCIAL", "language": "Japanese", "url": ""},
+                {"site": "Netflix", "type": "STREAMING", "language": "Spanish", "url": ""}]"#,
+        )
+        .unwrap();
         let id = ficha.id;
         app.fichas.insert(id, Carga::Lista(ficha));
         let imagen = image::DynamicImage::new_rgb8(460, 650);
@@ -713,13 +719,15 @@ mod tests {
         app.mi_lista.entradas[3].media.id = id;
         app.evento(Event::Key(KeyCode::Enter.into()));
         assert!(app.ficha().is_some());
-        for (ancho, alto) in [(120, 35), (50, 12), (10, 4)] {
+        for (ancho, alto) in [(120, 50), (50, 12), (10, 4)] {
             let mut t = Terminal::new(TestBackend::new(ancho, alto)).unwrap();
             t.draw(|f| dibujar(f, &mut app)).unwrap();
             if ancho == 120 {
                 let s = texto(&t);
                 assert!(s.contains("Sinopsis"));
                 assert!(s.contains("En tu lista"));
+                assert!(s.contains("Emitido en") && s.contains("Netflix (español)"));
+                assert!(!s.contains("Twitter"));
                 println!("{}", t.backend());
             }
         }

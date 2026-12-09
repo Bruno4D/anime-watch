@@ -26,8 +26,6 @@ const FUENTES: [&str; 8] = [
     "VIDEO_GAME",
     "OTHER",
 ];
-/// Notas mínimas que se ofrecen (sobre 100).
-const NOTAS_MINIMAS: [u32; 7] = [60, 65, 70, 75, 80, 85, 90];
 /// Tramos de episodios: (mínimo, máximo, texto, aclaración).
 const TRAMOS_EPISODIOS: [(Option<u32>, Option<u32>, &str, &str); 4] = [
     (None, Some(13), "hasta 13", "una temporada o menos"),
@@ -131,11 +129,11 @@ impl Selector {
         matches!(self.fila, FilaFiltro::Generos | FilaFiltro::Etiquetas)
     }
 
-    /// ¿Lista larga, que se filtra escribiendo?
+    /// ¿Se escribe? (Para filtrar las listas largas, o la nota mínima.)
     pub fn filtrable(&self) -> bool {
         matches!(
             self.fila,
-            FilaFiltro::Año | FilaFiltro::Generos | FilaFiltro::Etiquetas
+            FilaFiltro::Año | FilaFiltro::Generos | FilaFiltro::Etiquetas | FilaFiltro::NotaMinima
         )
     }
 }
@@ -179,6 +177,17 @@ pub fn nombre_temporada(t: Temporada) -> &'static str {
 /// «7.5 o más» (la nota de AniList va sobre 100; se muestra sobre 10, como en la ficha).
 pub fn texto_nota_minima(n: u32) -> String {
     format!("{:.1} o más", f64::from(n) / 10.0)
+}
+
+/// Nota escrita por el usuario, sobre 100: «7», «7.5» y «7,5» van sobre 10; «75», sobre 100.
+pub fn leer_nota(texto: &str) -> Option<u32> {
+    let x: f64 = texto.trim().replace(',', ".").parse().ok()?;
+    let x = match x {
+        x if (0.0..=10.0).contains(&x) => x * 10.0,
+        x if (10.0..=100.0).contains(&x) => x,
+        _ => return None,
+    };
+    Some(x.round() as u32)
 }
 
 /// Texto del tramo de episodios elegido.
@@ -499,13 +508,14 @@ impl App {
                     )
                 }))
                 .collect(),
-            FilaFiltro::NotaMinima => std::iter::once(cualquiera())
-                .chain(
-                    NOTAS_MINIMAS
-                        .iter()
-                        .map(|n| op(n.to_string(), &texto_nota_minima(*n), None)),
-                )
-                .collect(),
+            // La nota se escribe: la única opción es lo escrito (vacío = cualquiera).
+            FilaFiltro::NotaMinima => {
+                return match leer_nota(&s.filtro) {
+                    _ if s.filtro.trim().is_empty() => vec![cualquiera()],
+                    Some(n) => vec![op(n.to_string(), &texto_nota_minima(n), None)],
+                    None => vec![],
+                };
+            }
             // Los géneros se muestran en castellano; se pueden buscar por los dos nombres.
             FilaFiltro::Generos => catalogo.map_or_else(Vec::new, |c| {
                 c.generos
@@ -595,9 +605,14 @@ impl App {
         if matches!(fila, FilaFiltro::Generos | FilaFiltro::Etiquetas) {
             self.pedir_catalogo();
         }
+        // La nota mínima se edita: se empieza con la que hay.
+        let texto = match (fila, ed.filtros.nota_minima) {
+            (FilaFiltro::NotaMinima, Some(n)) => format!("{:.1}", f64::from(n) / 10.0),
+            _ => String::new(),
+        };
         let mut s = Selector {
             fila,
-            filtro: Campo::default(),
+            filtro: Campo::new(texto),
             lista: ListState::default(),
         };
         let pos = if s.multiple() {
@@ -935,6 +950,18 @@ mod tests {
         assert!(ed.filtros.ocultar_en_lista);
     }
 
+    #[test]
+    fn leer_la_nota_minima() {
+        assert_eq!(leer_nota("7"), Some(70));
+        assert_eq!(leer_nota(" 7,5 "), Some(75));
+        assert_eq!(leer_nota("8.25"), Some(83));
+        assert_eq!(leer_nota("10"), Some(100));
+        assert_eq!(leer_nota("82"), Some(82));
+        assert_eq!(leer_nota("101"), None);
+        assert_eq!(leer_nota("-1"), None);
+        assert_eq!(leer_nota("siete"), None);
+    }
+
     #[tokio::test]
     async fn elegir_generos_y_etiquetas() {
         let mut app = app();
@@ -960,12 +987,21 @@ mod tests {
         // País: 3 = China.
         pulsar(&mut app, KeyCode::Enter);
         pulsar(&mut app, KeyCode::Char('3'));
-        // Fuente: 4 = novela ligera; episodios: 2 = hasta 13; nota mínima: 4 = 7.0 o más.
-        for tecla in ['4', '2', '4'] {
+        // Fuente: 4 = novela ligera; episodios: 2 = hasta 13.
+        for tecla in ['4', '2'] {
             pulsar(&mut app, KeyCode::Down);
             pulsar(&mut app, KeyCode::Enter);
             pulsar(&mut app, KeyCode::Char(tecla));
         }
+        // Nota mínima: se escribe (con coma también vale).
+        pulsar(&mut app, KeyCode::Down);
+        pulsar(&mut app, KeyCode::Enter);
+        for c in "7,5".chars() {
+            pulsar(&mut app, KeyCode::Char(c));
+        }
+        let p = pantalla(&mut app, 120, 30);
+        assert!(p.contains("7.5 o más"), "{p}");
+        pulsar(&mut app, KeyCode::Enter);
         pulsar(&mut app, KeyCode::Down);
         // Géneros: se filtra escribiendo, también en castellano; Intro marca y no cierra.
         pulsar(&mut app, KeyCode::Enter);
@@ -1010,11 +1046,11 @@ mod tests {
         assert_eq!(f.pais.as_deref(), Some("CN"));
         assert_eq!(f.fuente.as_deref(), Some("LIGHT_NOVEL"));
         assert_eq!((f.episodios_min, f.episodios_max), (None, Some(13)));
-        assert_eq!(f.nota_minima, Some(70));
+        assert_eq!(f.nota_minima, Some(75));
         let p = pantalla(&mut app, 200, 30);
         assert!(
             p.contains(
-                "China · de novela ligera · hasta 13 eps · nota 7.0 o más · Comedia · sin Romance"
+                "China · de novela ligera · hasta 13 eps · nota 7.5 o más · Comedia · sin Romance"
             ),
             "{p}"
         );

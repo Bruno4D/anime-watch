@@ -421,7 +421,10 @@ fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtro
     let opciones = app.opciones_selector(s);
     let (multiple, filtrable) = (s.multiple(), s.filtrable());
     let campo_alto = if filtrable { 2 } else { 0 };
-    let alto = if filtrable {
+    let nota = s.fila == FilaFiltro::NotaMinima;
+    let alto = if nota {
+        6
+    } else if filtrable {
         24
     } else {
         opciones.len() as u16 + 3
@@ -441,6 +444,7 @@ fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtro
         (i, e) => format!(" {que} · {i} con, {e} sin "),
     };
     let pie = match (multiple, filtrable) {
+        _ if nota => " escribe la nota (p. ej. 7.5) · Intro: aplicar · Esc: volver ",
         (true, _) => " Intro: con ✓ → sin ✗ → nada · Esc: volver ",
         (false, true) => " escribe para filtrar · Intro: elegir · Esc: volver ",
         (false, false) => " número o Intro: elegir · Esc: volver ",
@@ -455,7 +459,8 @@ fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtro
         Layout::vertical([Constraint::Length(campo_alto), Constraint::Min(1)]).areas(interior);
 
     if filtrable {
-        let mut spans = vec![Span::styled("Filtrar: ", Style::new().fg(ACENTO))];
+        let etiqueta = if nota { "Nota (0–10): " } else { "Filtrar: " };
+        let mut spans = vec![Span::styled(etiqueta, Style::new().fg(ACENTO))];
         spans.extend(
             s.filtro
                 .spans(Style::new().bold(), Some(Style::new().fg(ACENTO))),
@@ -475,7 +480,12 @@ fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtro
         }
     }
     if opciones.is_empty() {
-        f.render_widget(Paragraph::new("Nada coincide.").dark_gray(), lista);
+        let texto = if nota {
+            "Escribe un número de 0 a 10."
+        } else {
+            "Nada coincide."
+        };
+        f.render_widget(Paragraph::new(texto).dark_gray(), lista);
         return;
     }
     let items: Vec<ListItem> = opciones

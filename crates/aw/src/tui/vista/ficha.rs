@@ -179,6 +179,17 @@ pub(super) fn lineas_datos(ficha: &Ficha) -> Vec<Line<'static>> {
     if let Some(p) = &ficha.proximo {
         v.push(dato("Próximo", format!("ep {}", p.episodio)));
     }
+    let plataformas = ficha.donde_se_emite();
+    if !plataformas.is_empty() {
+        v.push(Line::default());
+        v.push(encabezado("Emitido en").to_owned());
+        for (web, idioma) in plataformas {
+            v.push(Line::from(match idioma {
+                Some(i) => format!("• {web} ({})", textos::idioma(i)),
+                None => format!("• {web}"),
+            }));
+        }
+    }
     v
 }
 
@@ -312,20 +323,6 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
             etiquetas.join(" · "),
             Style::new().dark_gray(),
         )));
-    }
-
-    let plataformas: Vec<String> = ficha
-        .donde_se_emite()
-        .into_iter()
-        .map(|(web, idioma)| match idioma {
-            Some(i) => format!("{web} ({})", textos::idioma(i)),
-            None => web.to_string(),
-        })
-        .collect();
-    if !plataformas.is_empty() {
-        v.push(Line::default());
-        v.push(encabezado("Dónde se emite"));
-        v.push(Line::from(plataformas.join(" · ")));
     }
 
     let relaciones = app.relaciones_ficha();
