@@ -21,7 +21,7 @@ pub(super) fn dibujar_ficha(f: &mut Frame, app: &mut App, area: Rect) {
     let titulo = format!(" {} ", ficha.titulo.preferido);
     let exterior = bloque(&titulo)
         .title_bottom(
-            Line::from(" Esc: volver · ↑/↓: desplazar · ←/→ + Intro: relacionados · a: AniList ")
+            Line::from(" Esc: volver · q: salir · ↑/↓: desplazar · ←/→ + Intro: relacionados · a: AniList ")
                 .right_aligned(),
         )
         .padding(Padding::new(2, 2, 1, 0));

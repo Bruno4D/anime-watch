@@ -367,6 +367,8 @@ pub struct Filtros {
     pub formato: Option<String>,
     /// RELEASING, FINISHED, NOT_YET_RELEASED, CANCELLED, HIATUS
     pub emision: Option<String>,
+    /// País de origen: JP, CN, KR, TW
+    pub pais: Option<String>,
     /// Deben tener todos estos géneros.
     pub generos: Vec<String>,
     /// Deben tener todas estas etiquetas.
@@ -626,6 +628,9 @@ impl Cliente {
         }
         if let Some(x) = &f.emision {
             añadir("$e: MediaStatus", "status: $e", "e", json!(x));
+        }
+        if let Some(x) = &f.pais {
+            añadir("$pa: CountryCode", "countryOfOrigin: $pa", "pa", json!(x));
         }
         if !f.generos.is_empty() {
             añadir("$g: [String]", "genre_in: $g", "g", json!(f.generos));

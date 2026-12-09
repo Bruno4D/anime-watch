@@ -62,7 +62,12 @@ const MOVERSE: Tecla = t("↑/↓  j/k  g/G", "moverse (g/G: inicio / final)", N
 pub(super) fn de_la_seccion(app: &App) -> (&'static str, Vec<Tecla>) {
     if app.ficha().is_some() {
         let mut v = vec![
-            t("Esc  q", "volver", Some("Esc volver")),
+            t(
+                "Esc",
+                "volver (al relacionado anterior, si lo hay)",
+                Some("Esc volver"),
+            ),
+            t("q", "cerrar la ficha del todo", Some("q salir")),
             t("↑/↓  j/k", "desplazar", None),
             t("←/→ + Intro", "elegir un relacionado y abrirlo", None),
         ];

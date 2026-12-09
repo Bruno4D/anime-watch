@@ -89,6 +89,16 @@ pub fn formato(s: &str) -> &str {
     }
 }
 
+pub fn pais(s: &str) -> &str {
+    match s {
+        "JP" => "Japón",
+        "CN" => "China",
+        "KR" => "Corea del Sur",
+        "TW" => "Taiwán",
+        _ => s,
+    }
+}
+
 pub fn emision(s: &str) -> &str {
     match s {
         "FINISHED" => "Finalizado",

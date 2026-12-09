@@ -84,7 +84,9 @@ impl App {
             return;
         };
         match t.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace => self.cerrar_ficha(),
+            KeyCode::Esc | KeyCode::Backspace => self.cerrar_ficha(),
+            // q sale de la ficha del todo, aunque se haya llegado por relacionados.
+            KeyCode::Char('q') => *self.ficha_mut() = None,
             KeyCode::Down | KeyCode::Char('j') => f.scroll = f.scroll.saturating_add(1),
             KeyCode::Up | KeyCode::Char('k') => f.scroll = f.scroll.saturating_sub(1),
             KeyCode::PageDown => f.scroll = f.scroll.saturating_add(10),
@@ -105,5 +107,24 @@ impl App {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::pruebas::{app_con, pulsar};
+    use super::*;
+
+    #[tokio::test]
+    async fn esc_vuelve_al_relacionado_y_q_sale_del_todo() {
+        let mut app = app_con(Default::default());
+        app.seccion = Seccion::Buscar;
+        app.abrir_ficha(1);
+        app.abrir_ficha(2);
+        app.abrir_ficha(3);
+        pulsar(&mut app, KeyCode::Esc);
+        assert_eq!(app.ficha().map(|f| f.media_id), Some(2));
+        pulsar(&mut app, KeyCode::Char('q'));
+        assert!(app.ficha().is_none());
     }
 }

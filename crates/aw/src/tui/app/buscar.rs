@@ -13,6 +13,8 @@ const POR_PAGINA: u32 = 30;
 const MARGEN_PAGINA: usize = 5;
 
 const FORMATOS: [&str; 7] = ["TV", "TV_SHORT", "MOVIE", "OVA", "ONA", "SPECIAL", "MUSIC"];
+/// Países de origen que tiene el anime en AniList.
+const PAISES: [&str; 4] = ["JP", "CN", "KR", "TW"];
 const EMISIONES: [&str; 5] = [
     "RELEASING",
     "NOT_YET_RELEASED",
@@ -56,18 +58,20 @@ pub enum FilaFiltro {
     Año,
     Formato,
     Emision,
+    Pais,
     Generos,
     Etiquetas,
     OcultarEnLista,
 }
 
 impl FilaFiltro {
-    pub const TODAS: [FilaFiltro; 8] = [
+    pub const TODAS: [FilaFiltro; 9] = [
         FilaFiltro::Orden,
         FilaFiltro::Temporada,
         FilaFiltro::Año,
         FilaFiltro::Formato,
         FilaFiltro::Emision,
+        FilaFiltro::Pais,
         FilaFiltro::Generos,
         FilaFiltro::Etiquetas,
         FilaFiltro::OcultarEnLista,
@@ -172,6 +176,7 @@ pub fn elegida(f: &Filtros, fila: FilaFiltro, valor: &str) -> bool {
         FilaFiltro::Año => o(&f.año.map(|a| a.to_string())),
         FilaFiltro::Formato => o(&f.formato),
         FilaFiltro::Emision => o(&f.emision),
+        FilaFiltro::Pais => o(&f.pais),
         FilaFiltro::Generos => f.generos.iter().any(|g| g == valor),
         FilaFiltro::Etiquetas => f.etiquetas.iter().any(|e| e == valor),
         FilaFiltro::OcultarEnLista => false,
@@ -204,6 +209,7 @@ fn elegir(f: &mut Filtros, fila: FilaFiltro, valor: &str) {
         FilaFiltro::Año => f.año = valor.parse().ok(),
         FilaFiltro::Formato => f.formato = opcional(),
         FilaFiltro::Emision => f.emision = opcional(),
+        FilaFiltro::Pais => f.pais = opcional(),
         FilaFiltro::Generos => alternar(&mut f.generos),
         FilaFiltro::Etiquetas => alternar(&mut f.etiquetas),
         FilaFiltro::OcultarEnLista => f.ocultar_en_lista = !f.ocultar_en_lista,
@@ -217,6 +223,7 @@ fn quitar_fila(f: &mut Filtros, fila: FilaFiltro) {
         FilaFiltro::Año => f.año = None,
         FilaFiltro::Formato => f.formato = None,
         FilaFiltro::Emision => f.emision = None,
+        FilaFiltro::Pais => f.pais = None,
         FilaFiltro::Generos => f.generos.clear(),
         FilaFiltro::Etiquetas => f.etiquetas.clear(),
         FilaFiltro::OcultarEnLista => f.ocultar_en_lista = false,
@@ -385,6 +392,13 @@ impl App {
                     EMISIONES
                         .iter()
                         .map(|x| op(x.to_string(), crate::textos::emision(x), None)),
+                )
+                .collect(),
+            FilaFiltro::Pais => std::iter::once(cualquiera())
+                .chain(
+                    PAISES
+                        .iter()
+                        .map(|x| op(x.to_string(), crate::textos::pais(x), None)),
                 )
                 .collect(),
             // Los géneros se muestran en castellano; se pueden buscar por los dos nombres.
@@ -838,6 +852,10 @@ mod tests {
         for _ in 0..5 {
             pulsar(&mut app, KeyCode::Down);
         }
+        // País: 3 = China.
+        pulsar(&mut app, KeyCode::Enter);
+        pulsar(&mut app, KeyCode::Char('3'));
+        pulsar(&mut app, KeyCode::Down);
         // Géneros: se filtra escribiendo, también en castellano; Intro marca y no cierra.
         pulsar(&mut app, KeyCode::Enter);
         for c in "comedia".chars() {
@@ -862,6 +880,9 @@ mod tests {
         pulsar(&mut app, KeyCode::Esc);
         assert_eq!(app.buscar.filtros.generos, ["Comedy"]);
         assert_eq!(app.buscar.filtros.etiquetas, ["Isekai"]);
+        assert_eq!(app.buscar.filtros.pais.as_deref(), Some("CN"));
+        let p = pantalla(&mut app, 120, 30);
+        assert!(p.contains("China"), "{p}");
     }
 
     #[tokio::test]

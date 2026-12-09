@@ -44,6 +44,9 @@ fn resumen(f: &Filtros) -> Vec<String> {
     if let Some(x) = &f.emision {
         v.push(textos::emision(x).to_lowercase());
     }
+    if let Some(x) = &f.pais {
+        v.push(textos::pais(x).into());
+    }
     if !f.generos.is_empty() {
         v.push(texto_generos(&f.generos));
     }
@@ -278,6 +281,12 @@ fn valor_fila(f: &Filtros, fila: FilaFiltro) -> (String, Option<&'static str>) {
                 .map_or_else(cualquiera, |x| textos::emision(x).into()),
             None,
         ),
+        FilaFiltro::Pais => (
+            f.pais
+                .as_deref()
+                .map_or_else(cualquiera, |x| textos::pais(x).into()),
+            None,
+        ),
         FilaFiltro::Generos if f.generos.is_empty() => (cualquiera(), None),
         FilaFiltro::Generos => (texto_generos(&f.generos), None),
         FilaFiltro::Etiquetas if f.etiquetas.is_empty() => (cualquiera(), None),
@@ -293,6 +302,7 @@ fn nombre_fila(fila: FilaFiltro) -> &'static str {
         FilaFiltro::Año => "Año",
         FilaFiltro::Formato => "Formato",
         FilaFiltro::Emision => "Emisión",
+        FilaFiltro::Pais => "País",
         FilaFiltro::Generos => "Géneros",
         FilaFiltro::Etiquetas => "Etiquetas",
         FilaFiltro::OcultarEnLista => "Ocultar los de tu lista",
