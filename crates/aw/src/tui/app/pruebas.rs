@@ -71,6 +71,7 @@ pub fn entrada(id: u64, titulo: &str) -> Entrada {
             proximo: None,
             url: String::new(),
             synonyms: vec![],
+            ..Default::default()
         },
     }
 }

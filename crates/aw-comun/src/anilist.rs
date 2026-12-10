@@ -70,7 +70,7 @@ impl Estado {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Titulo {
     #[serde(rename = "userPreferred")]
     pub preferido: String,
@@ -88,7 +88,7 @@ pub struct ProximoEpisodio {
     pub emision: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Media {
     pub id: u64,
     #[serde(rename = "title")]
@@ -106,6 +106,22 @@ pub struct Media {
     pub url: String,
     #[serde(default)]
     pub synonyms: Vec<String>,
+    // Lo que sigue solo sirve para filtrar la lista (como en «Buscar»).
+    #[serde(rename = "season", default)]
+    pub temporada: Option<Temporada>,
+    #[serde(rename = "seasonYear", default)]
+    pub año: Option<i32>,
+    #[serde(rename = "countryOfOrigin", default)]
+    pub pais: Option<String>,
+    #[serde(rename = "source", default)]
+    pub fuente: Option<String>,
+    /// Nota media en AniList (0-100).
+    #[serde(rename = "averageScore", default)]
+    pub nota_media: Option<u32>,
+    #[serde(rename = "genres", default)]
+    pub generos: Vec<String>,
+    #[serde(rename = "tags", default)]
+    pub etiquetas: Vec<Etiqueta>,
 }
 
 /// Un episodio en el calendario de emisiones.
@@ -466,6 +482,8 @@ const CAMPOS_ENTRADA: &str = r#"
     id status progress score(format: POINT_100) updatedAt
     media {
         id episodes format status siteUrl synonyms
+        season seasonYear countryOfOrigin source(version: 3) averageScore genres
+        tags { name rank isMediaSpoiler }
         title { userPreferred romaji english native }
         nextAiringEpisode { episode airingAt }
     }

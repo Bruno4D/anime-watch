@@ -1,5 +1,7 @@
 //! Sección «Lista»: tu lista de AniList por pestañas (según el estado), con filtro y orden.
 
+use aw_comun::anilist::{Filtros, Media};
+
 use super::*;
 
 /// Pestañas dentro de «Lista». «Viendo» incluye lo que se está reviendo; «Todos», todo.
@@ -106,7 +108,10 @@ impl Orden {
 pub struct VistaLista {
     pub grupo: Grupo,
     pub tabla: TableState,
+    /// Búsqueda por título (en todas las pestañas).
     pub filtro: Campo,
+    /// Los mismos filtros que en «Buscar» (sin el orden), dentro de la pestaña.
+    pub filtros: Filtros,
     pub orden: Orden,
     pub(super) ficha: Option<VistaFicha>,
 }
@@ -122,7 +127,12 @@ impl App {
         self.lista.grupo == Grupo::Todos || self.filtrando()
     }
 
-    /// Entradas de esa pestaña (que coinciden con el filtro, si lo hay).
+    /// ¿Hay algún filtro (de los de «f») puesto?
+    pub fn con_filtros(&self) -> bool {
+        self.lista.filtros != Filtros::default()
+    }
+
+    /// Entradas de esa pestaña (que coinciden con la búsqueda y los filtros, si los hay).
     pub fn cuenta(&self, grupo: Grupo) -> usize {
         let filtro = self.lista.filtro.to_lowercase();
         self.mi_lista
@@ -130,6 +140,7 @@ impl App {
             .iter()
             .filter(|e| grupo.contiene(e.estado))
             .filter(|e| filtro.is_empty() || entradas::coincide(e, &filtro))
+            .filter(|e| cumple(&e.media, &self.lista.filtros))
             .count()
     }
 
@@ -143,6 +154,7 @@ impl App {
             .enumerate()
             .filter(|(_, e)| !filtro.is_empty() || self.lista.grupo.contiene(e.estado))
             .filter(|(_, e)| filtro.is_empty() || entradas::coincide(e, &filtro))
+            .filter(|(_, e)| cumple(&e.media, &self.lista.filtros))
             .map(|(i, _)| i)
             .collect();
         let e = &self.mi_lista.entradas;
@@ -222,10 +234,17 @@ impl App {
         }
         match t.code {
             KeyCode::Char('q') => self.salir(),
+            // Esc quita primero la búsqueda y luego los filtros.
             KeyCode::Esc if !self.lista.filtro.is_empty() => {
                 self.lista.filtro.clear();
                 self.ajustar_seleccion();
             }
+            KeyCode::Esc if self.con_filtros() => {
+                let id_sel = self.seleccionada().map(|e| e.media.id);
+                self.lista.filtros = Filtros::default();
+                self.reseleccionar(id_sel);
+            }
+            KeyCode::Char('f') => self.abrir_filtros_lista(),
             KeyCode::Right | KeyCode::Char('l') => self.cambiar_grupo(self.indice_grupo() + 1),
             KeyCode::Left | KeyCode::Char('h') => {
                 self.cambiar_grupo(self.indice_grupo() + Grupo::TODOS.len() - 1)
@@ -257,6 +276,31 @@ impl App {
             Menu::Cancelado => {}
         }
     }
+}
+
+/// ¿Cumple el anime los filtros? (Lo mismo que pide «Buscar» a AniList, pero en local.)
+/// Si falta el dato que se filtra, no cumple.
+fn cumple(m: &Media, f: &Filtros) -> bool {
+    let igual = |filtro: &Option<String>, dato: &Option<String>| {
+        filtro.is_none() || filtro.as_deref() == dato.as_deref()
+    };
+    let tiene_etiqueta = |nombre: &String| m.etiquetas.iter().any(|t| &t.name == nombre);
+    (f.temporada.is_none() || f.temporada == m.temporada)
+        && (f.año.is_none() || f.año == m.año)
+        && igual(&f.formato, &m.formato)
+        && igual(&f.emision, &m.emision)
+        && igual(&f.pais, &m.pais)
+        && igual(&f.fuente, &m.fuente)
+        && f.nota_minima
+            .is_none_or(|n| m.nota_media.is_some_and(|x| x >= n))
+        && f.episodios_min
+            .is_none_or(|n| m.episodios.is_some_and(|x| x >= n))
+        && f.episodios_max
+            .is_none_or(|n| m.episodios.is_some_and(|x| x <= n))
+        && f.generos.iter().all(|g| m.generos.contains(g))
+        && !f.generos_excluidos.iter().any(|g| m.generos.contains(g))
+        && f.etiquetas.iter().all(tiene_etiqueta)
+        && !f.etiquetas_excluidas.iter().any(tiene_etiqueta)
 }
 
 #[cfg(test)]
@@ -344,6 +388,57 @@ mod tests {
         assert_eq!(titulos(&app), ["Alfa", "Beta", "Gamma"]);
         pulsar(&mut app, KeyCode::Esc);
         assert!(!app.saliendo());
+    }
+
+    #[test]
+    fn filtros_como_en_buscar() {
+        use aw_comun::anilist::Etiqueta;
+        let mut app = app();
+        fn m(app: &mut App, i: usize) -> &mut Media {
+            &mut app.mi_lista.entradas[i].media
+        }
+        m(&mut app, 1).generos = vec!["Action".into(), "Comedy".into()]; // Beta
+        m(&mut app, 2).generos = vec!["Action".into()]; // Alfa
+        m(&mut app, 3).generos = vec!["Action".into()]; // Gamma
+        m(&mut app, 3).etiquetas = vec![Etiqueta {
+            name: "Isekai".into(),
+            rank: Some(90),
+            spoiler: false,
+        }];
+        m(&mut app, 1).nota_media = Some(80);
+        m(&mut app, 3).nota_media = Some(70);
+
+        // «f» abre el panel sin las filas de orden ni «ocultar los de tu lista».
+        pulsar(&mut app, KeyCode::Char('f'));
+        let Modo::Filtros(ed) = &app.modo else {
+            panic!()
+        };
+        assert!(ed.en_lista && ed.fila() == FilaFiltro::Temporada);
+        let p = pantalla(&mut app, 120, 30);
+        assert!(
+            p.contains("Filtrar tu lista") && !p.contains("Orden"),
+            "{p}"
+        );
+        pulsar(&mut app, KeyCode::Esc);
+
+        app.lista.filtros.generos = vec!["Action".into()];
+        assert_eq!(titulos(&app), ["Alfa", "Beta", "Gamma"]);
+        app.lista.filtros.generos_excluidos = vec!["Comedy".into()];
+        assert_eq!(titulos(&app), ["Alfa", "Gamma"]);
+        app.lista.filtros.etiquetas_excluidas = vec!["Isekai".into()];
+        assert_eq!(titulos(&app), ["Alfa"]);
+        app.lista.filtros = Filtros {
+            nota_minima: Some(75),
+            ..Default::default()
+        };
+        assert_eq!(titulos(&app), ["Beta"]);
+        assert_eq!(app.cuenta(Grupo::Viendo), 1);
+        let p = pantalla(&mut app, 160, 30);
+        assert!(p.contains("filtros: nota 7.5 o más"), "{p}");
+        // Esc los quita.
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(!app.con_filtros());
+        assert_eq!(titulos(&app), ["Alfa", "Beta", "Gamma", "Zeta"]);
     }
 
     #[test]

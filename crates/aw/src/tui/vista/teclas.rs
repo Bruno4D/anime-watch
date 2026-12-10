@@ -86,10 +86,15 @@ pub(super) fn de_la_seccion(app: &App) -> (&'static str, Vec<Tecla>) {
             v.extend([
                 t(
                     "/",
-                    "filtrar (busca en todas las pestañas)",
-                    Some("/ filtrar"),
+                    "buscar por título (en todas las pestañas)",
+                    Some("/ buscar"),
                 ),
-                t("Esc", "quitar el filtro", None),
+                t(
+                    "f",
+                    "filtrar la pestaña (los mismos filtros que en Buscar)",
+                    Some("f filtros"),
+                ),
+                t("Esc", "quitar la búsqueda; otra vez, los filtros", None),
                 t("o", "elegir el orden", Some("o orden")),
                 t("r", "recargar desde AniList", None),
             ]);
@@ -247,6 +252,27 @@ pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App) {
         "←/→  Inicio/Fin",
         "al escribir: mover el cursor (Ctrl+W/U borra) · Ctrl+J/K moverse por la lista",
     ));
+    if matches!(app.seccion, Seccion::Lista | Seccion::Buscar) && app.ficha().is_none() {
+        lineas.push(Line::default());
+        lineas.push(super::ficha::encabezado(" Filtrar (f)"));
+        if app.seccion == Seccion::Buscar {
+            lineas.push(fila("", "orden · ocultar los de tu lista"));
+        }
+        lineas.push(fila(
+            "",
+            "temporada · año · formato · emisión · país · fuente · episodios",
+        ));
+        lineas.push(fila("", "nota mínima · géneros · etiquetas"));
+        lineas.push(fila(
+            "Intro  x  X",
+            "abrir una fila · quitarla · quitar todas (t: temporada actual)",
+        ));
+        lineas.push(fila(
+            "",
+            "géneros y etiquetas: Intro rota con ✓ → sin ✗ → nada; se escribe para buscar",
+        ));
+        lineas.push(fila("Esc", "cerrar el panel y aplicar los filtros"));
+    }
     if app.seccion == Seccion::Lista && app.ficha().is_none() {
         lineas.push(Line::default());
         lineas.extend(leyenda_lista());

@@ -112,7 +112,11 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
         format!(" {} ", grupo.nombre())
     };
     if !app.lista.filtro.is_empty() {
-        titulo.push_str(&format!("· filtro «{}» ", app.lista.filtro));
+        titulo.push_str(&format!("· búsqueda «{}» ", app.lista.filtro));
+    }
+    if app.con_filtros() {
+        let r = super::buscar::resumen_sin_orden(&app.lista.filtros).join(" · ");
+        titulo.push_str(&format!("· filtros: {r} "));
     }
     let leyenda = Line::from(vec![
         Span::raw(" "),
@@ -157,8 +161,8 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
     if vacio {
         let texto = if app.mi_lista.cargando && app.mi_lista.entradas.is_empty() {
             "Cargando lista de AniList…"
-        } else if !app.lista.filtro.is_empty() {
-            "Nada coincide con el filtro."
+        } else if !app.lista.filtro.is_empty() || app.con_filtros() {
+            "Nada coincide con la búsqueda o los filtros."
         } else {
             "No hay nada aquí."
         };

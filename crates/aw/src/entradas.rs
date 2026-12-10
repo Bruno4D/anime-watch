@@ -217,6 +217,7 @@ mod tests {
                 proximo: None,
                 url: String::new(),
                 synonyms: vec![],
+                ..Default::default()
             },
         }
     }

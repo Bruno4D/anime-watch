@@ -33,6 +33,13 @@ fn texto_generos(generos: &[String]) -> String {
 /// Filtros activos en una línea («tendencia · Otoño 2026 · TV · Acción»).
 fn resumen(f: &Filtros) -> Vec<String> {
     let mut v = vec![nombre_orden(f.orden).to_string()];
+    v.extend(resumen_sin_orden(f));
+    v
+}
+
+/// Lo mismo sin el orden (para la Lista, que tiene el suyo).
+pub(super) fn resumen_sin_orden(f: &Filtros) -> Vec<String> {
+    let mut v = vec![];
     match (f.temporada, f.año) {
         (Some(t), Some(a)) => v.push(format!("{} {a}", nombre_temporada(t))),
         (Some(t), None) => v.push(nombre_temporada(t).into()),
@@ -372,9 +379,14 @@ pub(super) fn dibujar_filtros(f: &mut Frame, app: &mut App) {
 }
 
 fn dibujar_panel(f: &mut Frame, ed: &mut EditorFiltros) {
-    let filas = FilaFiltro::TODAS.len() as u16;
+    let filas = ed.filas().len() as u16;
     let area = centrado(f.area(), 78, filas + 6);
-    let marco = bloque(" Filtros ")
+    let titulo = if ed.en_lista {
+        " Filtrar tu lista "
+    } else {
+        " Filtros "
+    };
+    let marco = bloque(titulo)
         .title_bottom(Line::from(" se aplican al cerrar (Esc) ").right_aligned())
         .padding(Padding::new(1, 1, 1, 0));
     let interior = marco.inner(area);
@@ -387,7 +399,8 @@ fn dibujar_panel(f: &mut Frame, ed: &mut EditorFiltros) {
     ])
     .areas(interior);
 
-    let items: Vec<ListItem> = FilaFiltro::TODAS
+    let items: Vec<ListItem> = ed
+        .filas()
         .iter()
         .map(|&fila| {
             let (valor, nota) = valor_fila(&ed.filtros, fila);

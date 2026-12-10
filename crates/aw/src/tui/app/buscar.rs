@@ -100,6 +100,20 @@ impl FilaFiltro {
         FilaFiltro::Etiquetas,
         FilaFiltro::OcultarEnLista,
     ];
+
+    /// Las de la Lista: sin el orden (tiene el suyo) ni «ocultar los de tu lista».
+    pub const DE_LA_LISTA: [FilaFiltro; 10] = [
+        FilaFiltro::Temporada,
+        FilaFiltro::Año,
+        FilaFiltro::Formato,
+        FilaFiltro::Emision,
+        FilaFiltro::Pais,
+        FilaFiltro::Fuente,
+        FilaFiltro::Episodios,
+        FilaFiltro::NotaMinima,
+        FilaFiltro::Generos,
+        FilaFiltro::Etiquetas,
+    ];
 }
 
 /// Panel de filtros abierto: se aplica al cerrarlo.
@@ -107,11 +121,21 @@ pub struct EditorFiltros {
     pub filtros: Filtros,
     pub lista: ListState,
     pub selector: Option<Selector>,
+    /// Filtra tu lista (en local) en vez de la búsqueda en AniList.
+    pub en_lista: bool,
 }
 
 impl EditorFiltros {
+    pub fn filas(&self) -> &'static [FilaFiltro] {
+        if self.en_lista {
+            &FilaFiltro::DE_LA_LISTA
+        } else {
+            &FilaFiltro::TODAS
+        }
+    }
+
     pub fn fila(&self) -> FilaFiltro {
-        FilaFiltro::TODAS[self.lista.selected().unwrap_or(0)]
+        self.filas()[self.lista.selected().unwrap_or(0)]
     }
 }
 
@@ -541,13 +565,24 @@ impl App {
         v
     }
 
-    /// Abre el panel de filtros en esa fila.
+    /// Abre el panel de filtros de Buscar en esa fila.
     fn abrir_filtros(&mut self, fila: FilaFiltro) {
         let pos = FilaFiltro::TODAS.iter().position(|&f| f == fila);
         self.modo = Modo::Filtros(Box::new(EditorFiltros {
             filtros: self.buscar.filtros.clone(),
             lista: ListState::default().with_selected(pos),
             selector: None,
+            en_lista: false,
+        }));
+    }
+
+    /// Abre el panel de filtros de la Lista.
+    pub(super) fn abrir_filtros_lista(&mut self) {
+        self.modo = Modo::Filtros(Box::new(EditorFiltros {
+            filtros: self.lista.filtros.clone(),
+            lista: ListState::default().with_selected(Some(0)),
+            selector: None,
+            en_lista: true,
         }));
     }
 
@@ -557,9 +592,16 @@ impl App {
             self.modo = Modo::Filtros(ed);
             return;
         }
-        let n = FilaFiltro::TODAS.len();
+        let n = ed.filas().len();
         let fila = ed.fila();
         match t.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('f') if ed.en_lista => {
+                // Cerrar aplica los cambios.
+                let id_sel = self.seleccionada().map(|e| e.media.id);
+                self.lista.filtros = ed.filtros;
+                self.reseleccionar(id_sel);
+                return;
+            }
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('f') => {
                 // Cerrar aplica los cambios.
                 if ed.filtros != self.buscar.filtros {
