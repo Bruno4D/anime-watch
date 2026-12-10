@@ -233,40 +233,48 @@ impl App {
             return;
         }
         match t.code {
-            KeyCode::Char('q') => self.salir(),
             // Esc quita primero la búsqueda y luego los filtros.
             KeyCode::Esc if !self.lista.filtro.is_empty() => {
                 self.lista.filtro.clear();
                 self.ajustar_seleccion();
+                return;
             }
             KeyCode::Esc if self.con_filtros() => {
                 let id_sel = self.seleccionada().map(|e| e.media.id);
                 self.lista.filtros = Filtros::default();
                 self.reseleccionar(id_sel);
+                return;
             }
-            KeyCode::Char('f') => self.abrir_filtros_lista(),
-            KeyCode::Right | KeyCode::Char('l') => self.cambiar_grupo(self.indice_grupo() + 1),
-            KeyCode::Left | KeyCode::Char('h') => {
+            KeyCode::Char(c @ '1'..='6') => return self.cambiar_grupo(c as usize - '1' as usize),
+            _ => {}
+        }
+        match self.teclado.accion(Contexto::Lista, &t) {
+            Some(Accion::Salir) => self.salir(),
+            Some(Accion::Filtros) => self.abrir_filtros_lista(),
+            Some(Accion::Siguiente) => self.cambiar_grupo(self.indice_grupo() + 1),
+            Some(Accion::Anterior) => {
                 self.cambiar_grupo(self.indice_grupo() + Grupo::TODOS.len() - 1)
             }
-            KeyCode::Char(c @ '1'..='6') => self.cambiar_grupo(c as usize - '1' as usize),
-            _ if let Some(d) = desplazamiento(&t) => self.mover(d),
-            KeyCode::Enter | KeyCode::Char('i') => {
+            Some(Accion::AbrirFicha) => {
                 if let Some(id) = self.seleccionada().map(|e| e.media.id) {
                     self.abrir_ficha(id);
                 }
             }
-            KeyCode::Char('/') => self.modo = Modo::Filtro,
-            KeyCode::Char('o') => {
+            Some(Accion::Buscar) => self.modo = Modo::Filtro,
+            Some(Accion::Orden) => {
                 let pos = Orden::TODOS.iter().position(|&o| o == self.lista.orden);
                 self.modo = Modo::Orden(ListState::default().with_selected(pos));
             }
-            _ => {}
+            _ => {
+                if let Some(d) = self.teclado.desplazamiento(&t) {
+                    self.mover(d);
+                }
+            }
         }
     }
 
     pub(super) fn tecla_orden(&mut self, t: KeyEvent, mut lista: ListState) {
-        match tecla_menu(t, &mut lista, Orden::TODOS.len()) {
+        match tecla_menu(&self.teclado, t, &mut lista, Orden::TODOS.len()) {
             Menu::Abierto => self.modo = Modo::Orden(lista),
             Menu::Elegido(i) => {
                 let id_sel = self.seleccionada().map(|e| e.media.id);

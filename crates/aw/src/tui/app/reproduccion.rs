@@ -63,16 +63,21 @@ impl App {
 
     pub(super) fn tecla_episodios(&mut self, t: KeyEvent, mut m: Box<ElegirEpisodio>) {
         let n = m.opciones.len();
-        match t.code {
-            KeyCode::Esc | KeyCode::Char('q') => {}
-            KeyCode::Enter | KeyCode::Char('p') => {
+        let accion = if t.code == KeyCode::Esc {
+            Some(Accion::Cancelar)
+        } else {
+            self.teclado.accion(Contexto::Episodios, &t)
+        };
+        match accion {
+            Some(Accion::Cancelar) => {}
+            Some(Accion::Reproducir) => {
                 let Some(o) = m.lista.selected().and_then(|i| m.opciones.get(i)) else {
                     return;
                 };
                 self.reproducir(&o.archivo, m.media_id, o.episodio, &m.titulo);
             }
             // Marcar o desmarcar para borrar (sin moverse).
-            KeyCode::Char(' ') => {
+            Some(Accion::Marcar) => {
                 let actual = m.lista.selected().unwrap_or(0);
                 if let Some(o) = m.opciones.get(actual)
                     && !m.marcados.remove(&o.episodio)
@@ -81,7 +86,7 @@ impl App {
                 }
                 self.modo = Modo::Episodios(m);
             }
-            KeyCode::Char('*') => {
+            Some(Accion::MarcarTodos) => {
                 if m.marcados.len() == n {
                     m.marcados.clear();
                 } else {
@@ -90,9 +95,9 @@ impl App {
                 self.modo = Modo::Episodios(m);
             }
             // Borrar los episodios ya vistos (como «x» en la Lista).
-            KeyCode::Char('x') => self.borrar_vistos(),
+            Some(Accion::BorrarVistos) => self.borrar_vistos(),
             // Borrar los marcados o, si no hay ninguno, el seleccionado.
-            KeyCode::Char('d') | KeyCode::Delete => {
+            Some(Accion::Borrar) => {
                 let eps: Vec<u32> = if m.marcados.is_empty() {
                     m.lista
                         .selected()
@@ -105,7 +110,7 @@ impl App {
                 self.borrar_episodios(m.media_id, m.titulo.clone(), &eps);
             }
             _ => {
-                if let Some(d) = desplazamiento(&t) {
+                if let Some(d) = self.teclado.desplazamiento(&t) {
                     let actual = m.lista.selected().unwrap_or(0);
                     m.lista
                         .select(Some(actual.saturating_add_signed(d).min(n - 1)));

@@ -2,6 +2,7 @@
 
 mod app;
 mod campo;
+mod teclado;
 mod vista;
 
 #[cfg(test)]

@@ -564,8 +564,8 @@ impl App {
         if self.servidor.is_none() {
             return;
         }
-        match (t.code, c.nuevo, c.actual) {
-            (KeyCode::Enter, Some(s), _) => {
+        match (self.teclado.accion(Contexto::Seguir, &t), c.nuevo, c.actual) {
+            (Some(Accion::Si), Some(s), _) => {
                 let aviso = format!(
                     "Descarga automática de «{}» ({}) desde el ep {}",
                     s.titulo_anime, s.grupo, s.desde_episodio
@@ -578,7 +578,7 @@ impl App {
                     Mensaje::Seguido,
                 );
             }
-            (KeyCode::Char('d'), _, Some(s)) => {
+            (Some(Accion::Desactivar), _, Some(s)) => {
                 self.seguimientos.retain(|x| x.media_id != s.media_id);
                 let aviso = format!("Descarga automática de «{}» desactivada", s.titulo_anime);
                 self.al_servidor(
@@ -601,7 +601,8 @@ impl App {
     pub(super) fn tecla_grupos(&mut self, t: KeyEvent, mut ed: Box<EditorGrupos>) {
         if let Some(campo) = &mut ed.nuevo {
             match t.code {
-                KeyCode::Enter => {
+                KeyCode::Esc => ed.nuevo = None,
+                _ if self.teclado.accion(Contexto::Escribiendo, &t) == Some(Accion::Confirmar) => {
                     let g = campo.trim().to_string();
                     ed.nuevo = None;
                     if !g.is_empty() {
@@ -614,9 +615,8 @@ impl App {
                         }
                     }
                 }
-                KeyCode::Esc => ed.nuevo = None,
                 _ => {
-                    campo.tecla(&t);
+                    campo.tecla(&t, &self.teclado);
                 }
             }
             self.modo = Modo::Grupos(ed);
@@ -624,31 +624,26 @@ impl App {
         }
         let n = ed.grupos.len();
         let sel = ed.lista.selected().filter(|&i| i < n);
-        let shift = t.modifiers.contains(KeyModifiers::SHIFT);
-        match t.code {
-            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char('f') => {
-                return self.guardar_grupos(ed.grupos);
-            }
-            KeyCode::Up | KeyCode::Char('K') if shift || t.code == KeyCode::Char('K') => {
+        let accion = if t.code == KeyCode::Esc {
+            Some(Accion::Cerrar)
+        } else {
+            self.teclado.accion(Contexto::Grupos, &t)
+        };
+        match accion {
+            Some(Accion::Cerrar) => return self.guardar_grupos(ed.grupos),
+            Some(Accion::MoverArriba) => {
                 if let Some(i) = sel.filter(|&i| i > 0) {
                     ed.grupos.swap(i, i - 1);
                     ed.lista.select(Some(i - 1));
                 }
             }
-            KeyCode::Down | KeyCode::Char('J') if shift || t.code == KeyCode::Char('J') => {
+            Some(Accion::MoverAbajo) => {
                 if let Some(i) = sel.filter(|&i| i + 1 < n) {
                     ed.grupos.swap(i, i + 1);
                     ed.lista.select(Some(i + 1));
                 }
             }
-            KeyCode::Up | KeyCode::Char('k') => {
-                ed.lista.select(sel.map(|i| i.saturating_sub(1)));
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                ed.lista
-                    .select(sel.map(|i| (i + 1).min(n.saturating_sub(1))));
-            }
-            KeyCode::Char('a') | KeyCode::Char('+') => {
+            Some(Accion::Añadir) => {
                 // Propone el grupo del torrent seleccionado si aún no está.
                 let propuesto = self
                     .torrents
@@ -658,14 +653,19 @@ impl App {
                     .unwrap_or_default();
                 ed.nuevo = Some(Campo::new(propuesto));
             }
-            KeyCode::Char('d') | KeyCode::Char('-') | KeyCode::Delete | KeyCode::Backspace => {
+            Some(Accion::Quitar) => {
                 if let Some(i) = sel {
                     ed.grupos.remove(i);
                     let n = ed.grupos.len();
                     ed.lista.select((n > 0).then(|| i.min(n - 1)));
                 }
             }
-            _ => {}
+            _ => {
+                if let Some(d) = self.teclado.arriba_abajo(&t) {
+                    ed.lista
+                        .select(sel.map(|i| i.saturating_add_signed(d).min(n.saturating_sub(1))));
+                }
+            }
         }
         self.modo = Modo::Grupos(ed);
     }
@@ -687,7 +687,7 @@ impl App {
     }
 
     pub(super) fn tecla_orden_torrents(&mut self, t: KeyEvent, mut lista: ListState) {
-        match tecla_menu(t, &mut lista, OrdenTorrents::TODOS.len()) {
+        match tecla_menu(&self.teclado, t, &mut lista, OrdenTorrents::TODOS.len()) {
             Menu::Abierto => self.modo = Modo::OrdenTorrents(lista),
             Menu::Elegido(i) => {
                 self.torrents.orden = OrdenTorrents::TODOS[i];
@@ -699,17 +699,15 @@ impl App {
     }
 
     pub(super) fn tecla_descargar(&mut self, t: KeyEvent, c: ConfirmarDescarga) {
-        // «a» abre la página del torrent en nyaa sin cerrar el diálogo.
-        if t.code == KeyCode::Char('a') {
-            crate::abrir_url(&c.resultado.url_vista());
-            self.modo = Modo::Descargar(Box::new(c));
-            return;
-        }
-        if !matches!(
-            t.code,
-            KeyCode::Enter | KeyCode::Char('s') | KeyCode::Char('S')
-        ) {
-            return;
+        // Abrir la página del torrent en nyaa no cierra el diálogo.
+        match self.teclado.accion(Contexto::Descargar, &t) {
+            Some(Accion::AbrirNyaa) => {
+                crate::abrir_url(&c.resultado.url_vista());
+                self.modo = Modo::Descargar(Box::new(c));
+                return;
+            }
+            Some(Accion::Si) => {}
+            _ => return,
         }
         if self.servidor.is_none() {
             return;
@@ -745,7 +743,7 @@ impl App {
     pub(super) fn tecla_torrents(&mut self, t: KeyEvent) {
         if self.torrents.editando {
             match t.code {
-                KeyCode::Enter => {
+                _ if self.teclado.accion(Contexto::Escribiendo, &t) == Some(Accion::Confirmar) => {
                     self.torrents.editando = false;
                     self.torrents.anterior = None;
                     self.buscar_torrents();
@@ -759,32 +757,42 @@ impl App {
                     }
                 }
                 // Moverse por los resultados sin dejar de escribir.
-                _ if let Some(d) = desplazamiento_escribiendo(&t) => self.mover_torrents(d),
+                _ if let Some(d) = self.teclado.desplazamiento_escribiendo(&t) => {
+                    self.mover_torrents(d)
+                }
                 _ => {
-                    self.torrents.consulta.tecla(&t);
+                    self.torrents.consulta.tecla(&t, &self.teclado);
                 }
             }
             return;
         }
-        match t.code {
-            KeyCode::Char('q') => self.salir(),
-            KeyCode::Esc if self.torrents.objetivo.is_some() => self.torrents.objetivo = None,
-            KeyCode::Char('/') => self.torrents.empezar_a_escribir(true),
-            KeyCode::Char('e') => self.torrents.empezar_a_escribir(false),
-            KeyCode::Char('i') => self.info_torrent(),
-            _ if let Some(d) = desplazamiento(&t) => self.mover_torrents(d),
-            KeyCode::Enter | KeyCode::Char('d') => self.preparar_descarga(),
+        if t.code == KeyCode::Esc {
+            self.torrents.objetivo = None;
+            return;
+        }
+        let Some(accion) = self.teclado.accion(Contexto::Torrents, &t) else {
+            if let Some(d) = self.teclado.desplazamiento(&t) {
+                self.mover_torrents(d);
+            }
+            return;
+        };
+        match accion {
+            Accion::Salir => self.salir(),
+            Accion::Buscar => self.torrents.empezar_a_escribir(true),
+            Accion::EditarBusqueda => self.torrents.empezar_a_escribir(false),
+            Accion::AbrirFicha => self.info_torrent(),
+            Accion::Descargar => self.preparar_descarga(),
             // Volver a leer la página (p. ej. si falló o no decía nada) y, si hace falta, la
             // cabecera del vídeo.
-            KeyCode::Char('c') => self.comprobar_a_fondo(),
-            KeyCode::Char('a') => {
+            Accion::Comprobar => self.comprobar_a_fondo(),
+            Accion::AbrirNyaa => {
                 if let Some(url) = self.torrents.seleccionado().map(Resultado::url_vista) {
                     crate::abrir_url(&url);
                 }
             }
-            KeyCode::Char('r') => self.buscar_torrents(),
-            KeyCode::Char('s') => self.preparar_seguir(),
-            KeyCode::Char('f') => {
+            Accion::Recargar => self.buscar_torrents(),
+            Accion::Seguir => self.preparar_seguir(),
+            Accion::Grupos => {
                 let grupos = self.config_descargas.grupos_preferidos.clone();
                 let sel = (!grupos.is_empty()).then_some(0);
                 self.modo = Modo::Grupos(Box::new(EditorGrupos {
@@ -793,7 +801,7 @@ impl App {
                     nuevo: None,
                 }));
             }
-            KeyCode::Char('o') => {
+            Accion::Orden => {
                 let pos = OrdenTorrents::TODOS
                     .iter()
                     .position(|&o| o == self.torrents.orden);

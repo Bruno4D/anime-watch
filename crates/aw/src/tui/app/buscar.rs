@@ -594,15 +594,20 @@ impl App {
         }
         let n = ed.filas().len();
         let fila = ed.fila();
-        match t.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('f') if ed.en_lista => {
+        let accion = if t.code == KeyCode::Esc {
+            Some(Accion::Cerrar)
+        } else {
+            self.teclado.accion(Contexto::Filtros, &t)
+        };
+        match accion {
+            Some(Accion::Cerrar) if ed.en_lista => {
                 // Cerrar aplica los cambios.
                 let id_sel = self.seleccionada().map(|e| e.media.id);
                 self.lista.filtros = ed.filtros;
                 self.reseleccionar(id_sel);
                 return;
             }
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('f') => {
+            Some(Accion::Cerrar) => {
                 // Cerrar aplica los cambios.
                 if ed.filtros != self.buscar.filtros {
                     self.buscar.filtros = ed.filtros;
@@ -610,34 +615,32 @@ impl App {
                 }
                 return;
             }
-            KeyCode::Down | KeyCode::Char('j') => ed
-                .lista
-                .select(Some((ed.lista.selected().unwrap_or(0) + 1) % n)),
-            KeyCode::Up | KeyCode::Char('k') => ed
-                .lista
-                .select(Some((ed.lista.selected().unwrap_or(0) + n - 1) % n)),
-            KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Right | KeyCode::Char('l') => {
+            Some(Accion::Abrir) => {
                 if fila == FilaFiltro::OcultarEnLista {
                     elegir(&mut ed.filtros, fila, "");
                 } else {
                     self.abrir_selector(&mut ed, fila);
                 }
             }
-            KeyCode::Char('t') => {
+            Some(Accion::Temporada) => {
                 let (temporada, año) = Temporada::actual();
                 ed.filtros.temporada = Some(temporada);
                 ed.filtros.año = Some(año);
             }
-            KeyCode::Char('x') | KeyCode::Delete | KeyCode::Backspace => {
-                quitar_fila(&mut ed.filtros, fila)
-            }
-            KeyCode::Char('X') => {
+            Some(Accion::Quitar) => quitar_fila(&mut ed.filtros, fila),
+            Some(Accion::QuitarTodas) => {
                 ed.filtros = Filtros {
                     orden: ed.filtros.orden,
                     ..Default::default()
                 }
             }
-            _ => {}
+            _ => {
+                // La lista de filas da la vuelta.
+                if let Some(d) = self.teclado.arriba_abajo(&t) {
+                    let i = ed.lista.selected().unwrap_or(0);
+                    ed.lista.select(Some((i + n).saturating_add_signed(d) % n));
+                }
+            }
         }
         self.modo = Modo::Filtros(ed);
     }
@@ -677,27 +680,32 @@ impl App {
         let n = opciones.len();
         let actual = s.lista.selected().unwrap_or(0);
         let (multiple, filtrable) = (s.multiple(), s.filtrable());
+        let teclado = self.teclado.clone();
+        let accion = teclado.accion(Contexto::Selector, &t);
         let elegido = match t.code {
             KeyCode::Esc => {
                 ed.selector = None;
                 return;
             }
-            KeyCode::Left | KeyCode::Char('h') | KeyCode::Char('q') if !filtrable => {
+            _ if accion == Some(Accion::Volver) && !filtrable => {
                 ed.selector = None;
                 return;
             }
-            _ if let Some(d) = desplazamiento_escribiendo(&t) => {
+            _ if let Some(d) = teclado.desplazamiento_escribiendo(&t) => {
                 Err(actual.saturating_add_signed(d).min(n.saturating_sub(1)))
             }
-            KeyCode::Char('j') if !filtrable => Err((actual + 1).min(n.saturating_sub(1))),
-            KeyCode::Char('k') if !filtrable => Err(actual.saturating_sub(1)),
-            KeyCode::Enter => Ok(actual),
+            _ if let Some(d) = teclado.arriba_abajo(&t)
+                && !filtrable =>
+            {
+                Err(actual.saturating_add_signed(d).min(n.saturating_sub(1)))
+            }
+            _ if accion == Some(Accion::Elegir) => Ok(actual),
             // En las listas cortas, el número de la opción.
             KeyCode::Char(c @ '1'..='9') if !filtrable && (c as usize - '1' as usize) < n => {
                 Ok(c as usize - '1' as usize)
             }
             _ if filtrable => {
-                if s.filtro.tecla(&t) == Edicion::Cambiado {
+                if s.filtro.tecla(&t, &teclado) == Edicion::Cambiado {
                     s.lista.select(Some(0));
                     *s.lista.offset_mut() = 0;
                 }
@@ -757,42 +765,48 @@ impl App {
     pub(super) fn tecla_buscar(&mut self, t: KeyEvent) {
         if self.buscar.editando {
             match t.code {
-                KeyCode::Enter => {
+                KeyCode::Esc => self.buscar.editando = false,
+                _ if self.teclado.accion(Contexto::Escribiendo, &t) == Some(Accion::Confirmar) => {
                     self.buscar.editando = false;
                     self.lanzar_busqueda();
                 }
-                KeyCode::Esc => self.buscar.editando = false,
                 // Moverse por los resultados sin dejar de escribir.
-                _ if let Some(d) = desplazamiento_escribiendo(&t) => self.mover_buscar(d),
+                _ if let Some(d) = self.teclado.desplazamiento_escribiendo(&t) => {
+                    self.mover_buscar(d)
+                }
                 _ => {
-                    if self.buscar.consulta.tecla(&t) == Edicion::Cambiado {
+                    if self.buscar.consulta.tecla(&t, &self.teclado) == Edicion::Cambiado {
                         self.buscar.buscar_en = Some(Instant::now() + ESPERA_BUSQUEDA);
                     }
                 }
             }
             return;
         }
-        // «r» repite la búsqueda (como en Torrents) en vez de recargar tu lista.
-        if t.code == KeyCode::Char('r') {
-            self.buscar.buscado = None;
-            return self.lanzar_busqueda();
-        }
-        if self.tecla_entrada(t) {
+        // Las teclas de Buscar van antes que las de un anime: «r» repite la búsqueda (como en
+        // Torrents) en vez de recargar tu lista.
+        let accion = self.teclado.accion(Contexto::Buscar, &t);
+        if accion.is_none() && self.tecla_entrada(t) {
             return;
         }
-        match t.code {
-            KeyCode::Char('q') => self.salir(),
-            KeyCode::Char('/') => self.buscar.editando = true,
-            KeyCode::Char('f') => self.abrir_filtros(FilaFiltro::Orden),
-            KeyCode::Char('o') => self.abrir_filtros(FilaFiltro::Orden),
-            KeyCode::Char('t') => self.abrir_filtros(FilaFiltro::Temporada),
-            _ if let Some(d) = desplazamiento(&t) => self.mover_buscar(d),
-            KeyCode::Enter | KeyCode::Char('i') => {
+        match accion {
+            Some(Accion::Recargar) => {
+                self.buscar.buscado = None;
+                self.lanzar_busqueda();
+            }
+            Some(Accion::Salir) => self.salir(),
+            Some(Accion::Buscar) => self.buscar.editando = true,
+            Some(Accion::Filtros | Accion::Orden) => self.abrir_filtros(FilaFiltro::Orden),
+            Some(Accion::Temporada) => self.abrir_filtros(FilaFiltro::Temporada),
+            Some(Accion::AbrirFicha) => {
                 if let Some(id) = self.buscar.seleccionado().map(|r| r.id) {
                     self.abrir_ficha(id);
                 }
             }
-            _ => {}
+            _ => {
+                if let Some(d) = self.teclado.desplazamiento(&t) {
+                    self.mover_buscar(d);
+                }
+            }
         }
     }
 }

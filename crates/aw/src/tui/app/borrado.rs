@@ -243,8 +243,8 @@ impl App {
     }
 
     pub(super) fn tecla_confirmar(&mut self, t: KeyEvent, c: Confirmacion) {
-        // Solo «s» confirma; cualquier otra tecla cancela.
-        if !matches!(t.code, KeyCode::Char('s') | KeyCode::Char('S')) {
+        // Solo «sí» confirma; cualquier otra tecla cancela.
+        if self.teclado.accion(Contexto::Confirmar, &t) != Some(Accion::Si) {
             return self.avisar("Borrado cancelado".into());
         }
         let rutas = c.rutas;
@@ -334,7 +334,7 @@ impl App {
     }
 
     pub(super) fn tecla_organizar(&mut self, t: KeyEvent, _plan: PlanOrganizar) {
-        if !matches!(t.code, KeyCode::Char('s') | KeyCode::Char('S')) {
+        if self.teclado.accion(Contexto::Confirmar, &t) != Some(Accion::Si) {
             return self.avisar("No se ha movido nada".into());
         }
         // El servidor rehace el plan con los datos del momento (no se fía de rutas del cliente).

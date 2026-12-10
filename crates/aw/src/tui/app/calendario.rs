@@ -235,30 +235,32 @@ impl App {
     }
 
     pub(super) fn tecla_calendario(&mut self, t: KeyEvent) {
-        if let Some(d) = desplazamiento(&t) {
-            let n = self.calendario.programados().len();
-            mover(&mut self.calendario.tabla, n, d);
+        let Some(accion) = self.teclado.accion(Contexto::Calendario, &t) else {
+            if let Some(d) = self.teclado.desplazamiento(&t) {
+                let n = self.calendario.programados().len();
+                mover(&mut self.calendario.tabla, n, d);
+            }
             return;
-        }
-        match t.code {
-            KeyCode::Right | KeyCode::Char('l') => self.cambiar_semana(1),
-            KeyCode::Left | KeyCode::Char('h') => self.cambiar_semana(-1),
-            KeyCode::Char('t') => self.cambiar_semana(0),
-            KeyCode::Char('r') => self.pedir_calendario(),
-            KeyCode::Char('q') => self.salir(),
-            KeyCode::Enter | KeyCode::Char('i') => {
+        };
+        match accion {
+            Accion::Siguiente => self.cambiar_semana(1),
+            Accion::Anterior => self.cambiar_semana(-1),
+            Accion::Hoy => self.cambiar_semana(0),
+            Accion::Recargar => self.pedir_calendario(),
+            Accion::Salir => self.salir(),
+            Accion::AbrirFicha => {
                 if let Some(id) = self.calendario.seleccionado().map(|p| p.media_id) {
                     self.abrir_ficha(id);
                 }
             }
-            KeyCode::Char('b') => {
+            Accion::BuscarTorrents => {
                 if let Some(p) = self.calendario.seleccionado() {
                     let (id, ep) = (p.media_id, p.episodio);
                     self.buscar_torrents_episodio(id, Some(ep));
                 }
             }
-            KeyCode::Char('p') => self.reproducir_del_calendario(),
-            KeyCode::Char('a') => {
+            Accion::Reproducir => self.reproducir_del_calendario(),
+            Accion::AbrirAnilist => {
                 if let Some(p) = self.calendario.seleccionado() {
                     crate::abrir_url(&format!("https://anilist.co/anime/{}", p.media_id));
                 }

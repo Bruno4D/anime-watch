@@ -80,32 +80,39 @@ impl App {
             return;
         }
         let num_relaciones = self.relaciones_ficha().len();
+        let accion = if t.code == KeyCode::Esc {
+            Some(Accion::Volver)
+        } else {
+            self.teclado.accion(Contexto::Ficha, &t)
+        };
+        let desplazamiento = self.teclado.desplazamiento(&t);
         let Some(f) = self.ficha_mut().as_mut() else {
             return;
         };
-        match t.code {
-            KeyCode::Esc | KeyCode::Backspace => self.cerrar_ficha(),
-            // q sale de la ficha del todo, aunque se haya llegado por relacionados.
-            KeyCode::Char('q') => *self.ficha_mut() = None,
-            KeyCode::Down | KeyCode::Char('j') => f.scroll = f.scroll.saturating_add(1),
-            KeyCode::Up | KeyCode::Char('k') => f.scroll = f.scroll.saturating_sub(1),
-            KeyCode::PageDown => f.scroll = f.scroll.saturating_add(10),
-            KeyCode::PageUp => f.scroll = f.scroll.saturating_sub(10),
-            KeyCode::Home | KeyCode::Char('g') => f.scroll = 0,
-            KeyCode::Right | KeyCode::Char('l') if num_relaciones > 0 => {
+        match accion {
+            Some(Accion::Volver) => self.cerrar_ficha(),
+            // Cerrar sale de la ficha del todo, aunque se haya llegado por relacionados.
+            Some(Accion::Cerrar) => *self.ficha_mut() = None,
+            Some(Accion::Siguiente) if num_relaciones > 0 => {
                 f.relacion = (f.relacion + 1) % num_relaciones
             }
-            KeyCode::Left | KeyCode::Char('h') if num_relaciones > 0 => {
+            Some(Accion::Anterior) if num_relaciones > 0 => {
                 f.relacion = (f.relacion + num_relaciones - 1) % num_relaciones
             }
-            KeyCode::Enter => {
+            Some(Accion::Abrir) => {
                 let sel = f.relacion;
                 let id = self.relaciones_ficha().get(sel).map(|r| r.node.id);
                 if let Some(id) = id {
                     self.abrir_ficha(id);
                 }
             }
-            _ => {}
+            Some(_) => {}
+            None => match desplazamiento {
+                Some(isize::MIN) => f.scroll = 0,
+                // Hasta el final no: no se sabe aquí cuánto ocupa.
+                Some(isize::MAX) | None => {}
+                Some(d) => f.scroll = f.scroll.saturating_add_signed(d as i16),
+            },
         }
     }
 }

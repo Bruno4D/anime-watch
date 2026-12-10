@@ -23,6 +23,7 @@ use crate::reproductor;
 use crate::servidor::{self, Descargados, Servidor};
 use crate::sincro::{Deshecho, Guardado, MiLista};
 use crate::tui::campo::{Campo, Edicion};
+use crate::tui::teclado::{Accion, Contexto, Teclado};
 
 mod biblioteca;
 mod borrado;
@@ -187,6 +188,8 @@ pub struct App {
     pub fichas: HashMap<u64, Carga<Ficha>>,
     pub portadas: HashMap<u64, Carga<Portada>>,
     pub picker: Picker,
+    /// Qué hace cada tecla.
+    pub teclado: std::sync::Arc<Teclado>,
 
     // Servidor y biblioteca
     servidor: Option<Servidor>,
@@ -250,6 +253,7 @@ impl App {
             fichas: HashMap::new(),
             portadas: HashMap::new(),
             picker,
+            teclado: Default::default(),
             estado_servidor: if servidor.is_some() {
                 EstadoServidor::Conectando
             } else {
@@ -744,12 +748,16 @@ impl App {
             return self.tecla_buscar(t);
         }
         // Teclas globales
-        match t.code {
-            KeyCode::Tab => return self.cambiar_seccion(1),
-            KeyCode::BackTab => return self.cambiar_seccion(-1),
-            KeyCode::F(n @ 1..=5) => return self.ir_a(Seccion::TODAS[n as usize - 1]),
-            KeyCode::Char('?') => return self.modo = Modo::Ayuda,
-            KeyCode::Char('u') => return self.deshacer(),
+        match self.teclado.accion(Contexto::Global, &t) {
+            Some(Accion::SeccionSiguiente) => return self.cambiar_seccion(1),
+            Some(Accion::SeccionAnterior) => return self.cambiar_seccion(-1),
+            Some(Accion::IrLista) => return self.ir_a(Seccion::Lista),
+            Some(Accion::IrBiblioteca) => return self.ir_a(Seccion::Biblioteca),
+            Some(Accion::IrTorrents) => return self.ir_a(Seccion::Torrents),
+            Some(Accion::IrBuscar) => return self.ir_a(Seccion::Buscar),
+            Some(Accion::IrCalendario) => return self.ir_a(Seccion::Calendario),
+            Some(Accion::Ayuda) => return self.modo = Modo::Ayuda,
+            Some(Accion::Deshacer) => return self.deshacer(),
             _ => {}
         }
         match self.seccion {
@@ -768,10 +776,13 @@ impl App {
 
     /// Teclas que funcionan igual en la lista y en la ficha.
     fn tecla_entrada(&mut self, t: KeyEvent) -> bool {
-        match t.code {
-            KeyCode::Char('+') | KeyCode::Char('=') => self.sumar_progreso(1),
-            KeyCode::Char('-') => self.sumar_progreso(-1),
-            KeyCode::Char('e') => {
+        let Some(accion) = self.teclado.accion(Contexto::Anime, &t) else {
+            return false;
+        };
+        match accion {
+            Accion::EpisodioSiguiente => self.sumar_progreso(1),
+            Accion::EpisodioAnterior => self.sumar_progreso(-1),
+            Accion::CambiarEstado => {
                 // Si no está en tu lista, el menú sirve para añadirlo (por defecto, Pendiente).
                 let estado = match self.objetivo() {
                     Some(i) => Some(self.mi_lista.entradas[i].estado),
@@ -782,27 +793,27 @@ impl App {
                     self.modo = Modo::Estado(ListState::default().with_selected(pos));
                 }
             }
-            KeyCode::Char('s') => {
+            Accion::Puntuar => {
                 if let Some(i) = self.objetivo() {
                     let actual = entradas::texto_puntuacion(&self.mi_lista.entradas[i]);
                     let texto = if actual == "-" { String::new() } else { actual };
                     self.modo = Modo::Puntuacion(texto);
                 }
             }
-            KeyCode::Char('a') => {
+            Accion::AbrirAnilist => {
                 if let Some(id) = self.media_objetivo() {
                     crate::abrir_url(&format!("https://anilist.co/anime/{id}"));
                 }
             }
-            KeyCode::Char('r') => {
+            Accion::Recargar => {
                 self.refrescar();
                 self.refrescar_biblioteca();
             }
-            KeyCode::Char('p') => self.reproducir_siguiente(),
-            KeyCode::Char('v') => self.elegir_episodio(),
-            KeyCode::Char('x') => self.borrar_vistos(),
-            KeyCode::Char('X') => self.borrar_anime_seleccionado(),
-            KeyCode::Char('b') => self.buscar_torrents_de(),
+            Accion::Reproducir => self.reproducir_siguiente(),
+            Accion::GestionarEpisodios => self.elegir_episodio(),
+            Accion::BorrarVistos => self.borrar_vistos(),
+            Accion::BorrarAnime => self.borrar_anime_seleccionado(),
+            Accion::BuscarTorrents => self.buscar_torrents_de(),
             _ => return false,
         }
         true
@@ -825,7 +836,7 @@ impl App {
 
     fn tecla_filtro(&mut self, t: KeyEvent) {
         // Moverse por la lista sin dejar de escribir el filtro.
-        if let Some(d) = desplazamiento_escribiendo(&t) {
+        if let Some(d) = self.teclado.desplazamiento_escribiendo(&t) {
             self.modo = Modo::Filtro;
             match self.seccion {
                 Seccion::Biblioteca => {
@@ -836,14 +847,13 @@ impl App {
             }
             return;
         }
-        match t.code {
-            KeyCode::Enter => {}
-            KeyCode::Esc => self.filtro_actual_mut().clear(),
-            _ => {
-                self.modo = Modo::Filtro;
-                if self.filtro_actual_mut().tecla(&t) != Edicion::Cambiado {
-                    return;
-                }
+        let teclado = self.teclado.clone();
+        if t.code == KeyCode::Esc {
+            self.filtro_actual_mut().clear();
+        } else if teclado.accion(Contexto::Escribiendo, &t) != Some(Accion::Confirmar) {
+            self.modo = Modo::Filtro;
+            if self.filtro_actual_mut().tecla(&t, &teclado) != Edicion::Cambiado {
+                return;
             }
         }
         match self.seccion {
@@ -860,7 +870,7 @@ impl App {
     }
 
     fn tecla_estado(&mut self, t: KeyEvent, mut lista: ListState) {
-        match tecla_menu(t, &mut lista, Estado::TODOS.len()) {
+        match tecla_menu(&self.teclado, t, &mut lista, Estado::TODOS.len()) {
             Menu::Abierto => self.modo = Modo::Estado(lista),
             Menu::Elegido(i) => self.cambiar_estado(Estado::TODOS[i]),
             Menu::Cancelado => {}
@@ -868,13 +878,18 @@ impl App {
     }
 
     fn tecla_puntuacion(&mut self, t: KeyEvent, mut texto: String) {
-        match t.code {
-            KeyCode::Esc => {}
-            KeyCode::Enter => self.cambiar_puntuacion(&texto),
-            KeyCode::Backspace => {
+        if t.code == KeyCode::Esc {
+            return;
+        }
+        match self.teclado.accion(Contexto::Escribiendo, &t) {
+            Some(Accion::Confirmar) => return self.cambiar_puntuacion(&texto),
+            _ if self.teclado.accion(Contexto::Campo, &t) == Some(Accion::BorrarAtras) => {
                 texto.pop();
-                self.modo = Modo::Puntuacion(texto);
+                return self.modo = Modo::Puntuacion(texto);
             }
+            _ => {}
+        }
+        match t.code {
             KeyCode::Char(c) if (c.is_ascii_digit() || c == '.' || c == ',') && texto.len() < 4 => {
                 texto.push(c);
                 self.modo = Modo::Puntuacion(texto);
@@ -906,57 +921,30 @@ fn mover(tabla: &mut TableState, n: usize, delta: isize) -> Option<usize> {
     Some(nuevo)
 }
 
-/// Teclas de desplazamiento de las tablas: cuántas filas moverse.
-fn desplazamiento(t: &KeyEvent) -> Option<isize> {
-    Some(match t.code {
-        KeyCode::Down | KeyCode::Char('j') => 1,
-        KeyCode::Up | KeyCode::Char('k') => -1,
-        KeyCode::PageDown => 10,
-        KeyCode::PageUp => -10,
-        KeyCode::Home | KeyCode::Char('g') => isize::MIN,
-        KeyCode::End | KeyCode::Char('G') => isize::MAX,
-        _ => return None,
-    })
-}
-
-/// Desplazamiento mientras se escribe en un campo de texto: flechas, Re Pág/Av Pág y
-/// Ctrl+J/Ctrl+K (las letras solas son texto).
-fn desplazamiento_escribiendo(t: &KeyEvent) -> Option<isize> {
-    let ctrl = t.modifiers.contains(KeyModifiers::CONTROL);
-    Some(match t.code {
-        KeyCode::Down => 1,
-        KeyCode::Up => -1,
-        KeyCode::Char('j') if ctrl => 1,
-        KeyCode::Char('k') if ctrl => -1,
-        KeyCode::PageDown => 10,
-        KeyCode::PageUp => -10,
-        _ => return None,
-    })
-}
-
 enum Menu {
     Abierto,
     Elegido(usize),
     Cancelado,
 }
 
-/// Navegación común de los menús emergentes (↑/↓, j/k, número, Intro, Esc).
-fn tecla_menu(t: KeyEvent, lista: &mut ListState, n: usize) -> Menu {
+/// Navegación común de los menús emergentes (arriba/abajo, número, elegir, Esc o cancelar).
+fn tecla_menu(teclado: &Teclado, t: KeyEvent, lista: &mut ListState, n: usize) -> Menu {
     let actual = lista.selected().unwrap_or(0);
-    match t.code {
-        KeyCode::Esc | KeyCode::Char('q') => Menu::Cancelado,
-        KeyCode::Enter => Menu::Elegido(actual),
-        KeyCode::Char(c @ '1'..='9') if (c as usize - '1' as usize) < n => {
-            Menu::Elegido(c as usize - '1' as usize)
-        }
-        KeyCode::Down | KeyCode::Char('j') => {
-            lista.select(Some((actual + 1).min(n - 1)));
-            Menu::Abierto
-        }
-        KeyCode::Up | KeyCode::Char('k') => {
-            lista.select(Some(actual.saturating_sub(1)));
-            Menu::Abierto
-        }
-        _ => Menu::Abierto,
+    if t.code == KeyCode::Esc {
+        return Menu::Cancelado;
     }
+    match teclado.accion(Contexto::Menu, &t) {
+        Some(Accion::Cancelar) => return Menu::Cancelado,
+        Some(Accion::Elegir) => return Menu::Elegido(actual),
+        _ => {}
+    }
+    if let KeyCode::Char(c @ '1'..='9') = t.code
+        && (c as usize - '1' as usize) < n
+    {
+        return Menu::Elegido(c as usize - '1' as usize);
+    }
+    if let Some(d) = teclado.arriba_abajo(&t) {
+        lista.select(Some(actual.saturating_add_signed(d).min(n - 1)));
+    }
+    Menu::Abierto
 }

@@ -1,12 +1,15 @@
 //! Campo de texto de una línea con cursor, para búsquedas y filtros.
 //!
-//! Teclas: ←/→ (Ctrl: por palabras), Inicio/Fin (también Ctrl+E), Retroceso/Supr,
-//! Ctrl+W o Ctrl+Retroceso borra la palabra anterior, Ctrl+U hasta el principio y
-//! Ctrl+K hasta el final (en las búsquedas, Ctrl+J/K mueven la lista antes de llegar aquí).
+//! Las teclas de edición son las del contexto `Campo` del [`Teclado`]: por defecto ←/→ (Ctrl:
+//! por palabras), Inicio/Fin (también Ctrl+E), Retroceso/Supr, Ctrl+W o Ctrl+Retroceso borra la
+//! palabra anterior, Ctrl+U hasta el principio y Ctrl+K hasta el final (en las búsquedas,
+//! Ctrl+J/K mueven la lista antes de llegar aquí).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
+
+use super::teclado::{Accion, Contexto, Teclado};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Campo {
@@ -92,14 +95,28 @@ impl Campo {
         Edicion::Movido
     }
 
-    pub fn tecla(&mut self, t: &KeyEvent) -> Edicion {
+    pub fn tecla(&mut self, t: &KeyEvent, teclado: &Teclado) -> Edicion {
+        if let Some(a) = teclado.accion(Contexto::Campo, t) {
+            return match a {
+                Accion::BorrarPalabra => self.borrar(self.palabra_atras(), self.cursor),
+                Accion::BorrarHastaInicio => self.borrar(0, self.cursor),
+                Accion::BorrarHastaFinal => self.borrar(self.cursor, self.largo()),
+                Accion::BorrarAtras => self.borrar(self.cursor.saturating_sub(1), self.cursor),
+                Accion::BorrarDelante => {
+                    self.borrar(self.cursor, (self.cursor + 1).min(self.largo()))
+                }
+                Accion::CursorIzquierda => self.mover(self.cursor.saturating_sub(1)),
+                Accion::CursorDerecha => self.mover(self.cursor + 1),
+                Accion::PalabraIzquierda => self.mover(self.palabra_atras()),
+                Accion::PalabraDerecha => self.mover(self.palabra_adelante()),
+                Accion::CursorInicio => self.mover(0),
+                Accion::CursorFinal => self.mover(usize::MAX),
+                _ => Edicion::Ignorada,
+            };
+        }
         let ctrl = t.modifiers.contains(KeyModifiers::CONTROL);
         let alt = t.modifiers.contains(KeyModifiers::ALT);
         match t.code {
-            KeyCode::Char('w') if ctrl => self.borrar(self.palabra_atras(), self.cursor),
-            KeyCode::Char('u') if ctrl => self.borrar(0, self.cursor),
-            KeyCode::Char('k') if ctrl => self.borrar(self.cursor, self.largo()),
-            KeyCode::Char('e') if ctrl => self.mover(usize::MAX),
             KeyCode::Char(_) if ctrl || alt => Edicion::Ignorada,
             KeyCode::Char(c) => {
                 let b = self.byte(self.cursor);
@@ -107,15 +124,6 @@ impl Campo {
                 self.cursor += 1;
                 Edicion::Cambiado
             }
-            KeyCode::Backspace if ctrl || alt => self.borrar(self.palabra_atras(), self.cursor),
-            KeyCode::Backspace => self.borrar(self.cursor.saturating_sub(1), self.cursor),
-            KeyCode::Delete => self.borrar(self.cursor, (self.cursor + 1).min(self.largo())),
-            KeyCode::Left if ctrl => self.mover(self.palabra_atras()),
-            KeyCode::Right if ctrl => self.mover(self.palabra_adelante()),
-            KeyCode::Left => self.mover(self.cursor.saturating_sub(1)),
-            KeyCode::Right => self.mover(self.cursor + 1),
-            KeyCode::Home => self.mover(0),
-            KeyCode::End => self.mover(usize::MAX),
             _ => Edicion::Ignorada,
         }
     }
@@ -183,39 +191,46 @@ mod tests {
         KeyEvent::new(c, KeyModifiers::CONTROL)
     }
 
+    impl Campo {
+        /// Edita con las teclas de fábrica.
+        fn pulsar(&mut self, t: &KeyEvent) -> Edicion {
+            self.tecla(t, &Teclado::default())
+        }
+    }
+
     #[test]
     fn editar_en_medio() {
         let mut c = Campo::new("sayonara lara");
         for _ in 0..4 {
-            c.tecla(&k(KeyCode::Left));
+            c.pulsar(&k(KeyCode::Left));
         }
-        c.tecla(&k(KeyCode::Backspace));
+        c.pulsar(&k(KeyCode::Backspace));
         assert_eq!(c, "sayonaralara");
-        c.tecla(&k(KeyCode::Char('-')));
+        c.pulsar(&k(KeyCode::Char('-')));
         assert_eq!(c, "sayonara-lara");
-        c.tecla(&k(KeyCode::Home));
-        c.tecla(&k(KeyCode::Delete));
+        c.pulsar(&k(KeyCode::Home));
+        c.pulsar(&k(KeyCode::Delete));
         assert_eq!(c, "ayonara-lara");
-        c.tecla(&k(KeyCode::End));
-        c.tecla(&k(KeyCode::Char('!')));
+        c.pulsar(&k(KeyCode::End));
+        c.pulsar(&k(KeyCode::Char('!')));
         assert_eq!(c, "ayonara-lara!");
     }
 
     #[test]
     fn palabras_y_acentos() {
         let mut c = Campo::new("ñandú del Japón 1080p");
-        c.tecla(&ctrl(KeyCode::Char('w')));
+        c.pulsar(&ctrl(KeyCode::Char('w')));
         assert_eq!(c, "ñandú del Japón ");
-        c.tecla(&ctrl(KeyCode::Left));
-        c.tecla(&ctrl(KeyCode::Char('k')));
+        c.pulsar(&ctrl(KeyCode::Left));
+        c.pulsar(&ctrl(KeyCode::Char('k')));
         assert_eq!(c, "ñandú del ");
-        c.tecla(&ctrl(KeyCode::Left));
-        c.tecla(&k(KeyCode::Char('x')));
+        c.pulsar(&ctrl(KeyCode::Left));
+        c.pulsar(&k(KeyCode::Char('x')));
         assert_eq!(c, "ñandú xdel ");
-        c.tecla(&ctrl(KeyCode::Char('u')));
+        c.pulsar(&ctrl(KeyCode::Char('u')));
         assert_eq!(c, "del ");
-        assert_eq!(c.tecla(&ctrl(KeyCode::Char('p'))), Edicion::Ignorada);
-        assert_eq!(c.tecla(&k(KeyCode::Up)), Edicion::Ignorada);
+        assert_eq!(c.pulsar(&ctrl(KeyCode::Char('p'))), Edicion::Ignorada);
+        assert_eq!(c.pulsar(&k(KeyCode::Up)), Edicion::Ignorada);
     }
 
     #[test]
@@ -223,7 +238,7 @@ mod tests {
         let mut c = Campo::new("abc");
         let fin = c.spans(Style::new(), Some(Style::new()));
         assert_eq!(fin.last().unwrap().content, "▏");
-        c.tecla(&k(KeyCode::Left));
+        c.pulsar(&k(KeyCode::Left));
         let medio = c.spans(Style::new(), Some(Style::new()));
         let textos: Vec<_> = medio.iter().map(|s| s.content.to_string()).collect();
         assert_eq!(textos, ["ab", "c", ""]);

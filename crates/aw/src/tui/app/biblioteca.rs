@@ -466,19 +466,29 @@ impl App {
     // ---------- teclado ----------
 
     pub(super) fn tecla_biblioteca(&mut self, t: KeyEvent) {
-        match t.code {
-            KeyCode::Esc if !self.biblioteca.filtro.is_empty() => {
+        if t.code == KeyCode::Esc {
+            if !self.biblioteca.filtro.is_empty() {
                 self.biblioteca.filtro.clear();
                 self.ajustar_seleccion_biblioteca();
             }
-            KeyCode::Char('q') => self.salir(),
-            KeyCode::Char('/') => self.modo = Modo::Filtro,
-            KeyCode::Char(' ') => self.alternar_marca(),
-            KeyCode::Char('*') => self.alternar_marca_todos(),
-            KeyCode::Char('d') | KeyCode::Delete => self.borrar_seleccion_biblioteca(),
-            KeyCode::Char('D') => self.borrar_anime_de_archivo(),
-            KeyCode::Char('o') => self.pedir_plan_organizar(),
-            KeyCode::Char('f') => {
+            return;
+        }
+        let Some(accion) = self.teclado.accion(Contexto::Biblioteca, &t) else {
+            if let Some(d) = self.teclado.desplazamiento(&t) {
+                let n = self.archivos_visibles().len();
+                mover(&mut self.biblioteca.tabla, n, d);
+            }
+            return;
+        };
+        match accion {
+            Accion::Salir => self.salir(),
+            Accion::Buscar => self.modo = Modo::Filtro,
+            Accion::Marcar => self.alternar_marca(),
+            Accion::MarcarTodos => self.alternar_marca_todos(),
+            Accion::Borrar => self.borrar_seleccion_biblioteca(),
+            Accion::BorrarAnime => self.borrar_anime_de_archivo(),
+            Accion::Organizar => self.pedir_plan_organizar(),
+            Accion::OrdenFecha => {
                 let ruta = self.archivo_seleccionado().map(|a| a.ruta.clone());
                 self.biblioteca.recientes = !self.biblioteca.recientes;
                 let pos = ruta.and_then(|r| {
@@ -494,7 +504,7 @@ impl App {
                     "Biblioteca: por carpeta y nombre".into()
                 });
             }
-            KeyCode::Right | KeyCode::Left | KeyCode::Char('l') | KeyCode::Char('h') => {
+            Accion::CambiarVista => {
                 self.biblioteca.pestaña = match self.biblioteca.pestaña {
                     PestañaBiblioteca::SinIdentificar => PestañaBiblioteca::Todos,
                     PestañaBiblioteca::Todos => PestañaBiblioteca::SinIdentificar,
@@ -503,13 +513,9 @@ impl App {
                 *self.biblioteca.tabla.offset_mut() = 0;
                 self.ajustar_seleccion_biblioteca();
             }
-            _ if let Some(d) = desplazamiento(&t) => {
-                let n = self.archivos_visibles().len();
-                mover(&mut self.biblioteca.tabla, n, d);
-            }
-            KeyCode::Enter | KeyCode::Char('v') => self.abrir_vincular(),
-            KeyCode::Char('r') => self.refrescar_biblioteca(),
-            KeyCode::Char('p') => {
+            Accion::Vincular => self.abrir_vincular(),
+            Accion::Recargar => self.refrescar_biblioteca(),
+            Accion::Reproducir => {
                 if let Some(a) = self.archivo_seleccionado().cloned() {
                     match (a.media_id, a.episodio) {
                         (Some(id), Some(ep)) => {
@@ -529,35 +535,34 @@ impl App {
     }
 
     pub(super) fn tecla_vincular(&mut self, t: KeyEvent, mut v: Box<Vinculo>) {
-        // En los dos pasos: Ctrl+A abre el candidato en AniList, Ctrl+P abre el archivo en mpv.
+        // En los dos pasos: abrir el candidato en AniList (Ctrl+A) y el archivo en mpv (Ctrl+P).
         // El resto de combinaciones con Ctrl (Ctrl+W, Ctrl+U…) editan la búsqueda.
-        if t.modifiers.contains(KeyModifiers::CONTROL) {
-            match t.code {
-                KeyCode::Char('a') => {
-                    if let Some(id) = v.elegido().and_then(|c| c.media_id) {
-                        crate::abrir_url(&format!("https://anilist.co/anime/{id}"));
-                    }
-                    self.modo = Modo::Vincular(v);
-                    return;
+        match self.teclado.accion(Contexto::Vincular, &t) {
+            Some(Accion::AbrirAnilist) => {
+                if let Some(id) = v.elegido().and_then(|c| c.media_id) {
+                    crate::abrir_url(&format!("https://anilist.co/anime/{id}"));
                 }
-                KeyCode::Char('p') => {
-                    let archivo = v.archivo.clone();
-                    self.ver_archivo(&archivo);
-                    self.modo = Modo::Vincular(v);
-                    return;
-                }
-                _ => {}
+                self.modo = Modo::Vincular(v);
+                return;
             }
+            Some(Accion::VerArchivo) => {
+                let archivo = v.archivo.clone();
+                self.ver_archivo(&archivo);
+                self.modo = Modo::Vincular(v);
+                return;
+            }
+            _ => {}
         }
+        let confirmar = self.teclado.accion(Contexto::Escribiendo, &t) == Some(Accion::Confirmar);
         match v.paso {
             PasoVinculo::Buscar => match t.code {
                 KeyCode::Esc => return,
-                KeyCode::Enter => {
+                _ if confirmar => {
                     if v.elegido().is_some() {
                         v.paso = PasoVinculo::Alcance;
                     }
                 }
-                _ if let Some(d) = desplazamiento_escribiendo(&t) => {
+                _ if let Some(d) = self.teclado.desplazamiento_escribiendo(&t) => {
                     let n = v.candidatos.len();
                     let i = v
                         .lista
@@ -567,7 +572,7 @@ impl App {
                     Self::previsualizar_candidato(&mut v);
                 }
                 _ => {
-                    if v.consulta.tecla(&t) == Edicion::Cambiado {
+                    if v.consulta.tecla(&t, &self.teclado) == Edicion::Cambiado {
                         v.buscar_en = Some(Instant::now() + ESPERA_BUSQUEDA);
                         self.reconstruir_candidatos(&mut v);
                     }
@@ -575,19 +580,15 @@ impl App {
             },
             PasoVinculo::Alcance => match t.code {
                 KeyCode::Esc => v.paso = PasoVinculo::Buscar,
-                KeyCode::Enter => {
+                _ if confirmar => {
                     self.confirmar_vincular(&v);
                     return;
                 }
-                KeyCode::Down | KeyCode::Char('j') => {
-                    let i = (v.alcance.selected().unwrap_or(0) + 1).min(Alcance::TODOS.len() - 1);
-                    v.alcance.select(Some(i));
+                _ if let Some(d) = self.teclado.arriba_abajo(&t) => {
+                    let i = v.alcance.selected().unwrap_or(0).saturating_add_signed(d);
+                    v.alcance.select(Some(i.min(Alcance::TODOS.len() - 1)));
                 }
-                KeyCode::Up | KeyCode::Char('k') => {
-                    let i = v.alcance.selected().unwrap_or(0).saturating_sub(1);
-                    v.alcance.select(Some(i));
-                }
-                KeyCode::Backspace => {
+                _ if self.teclado.accion(Contexto::Campo, &t) == Some(Accion::BorrarAtras) => {
                     v.episodio.pop();
                 }
                 KeyCode::Char(c) if c.is_ascii_digit() && v.episodio.len() < 4 => {
