@@ -95,24 +95,24 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
         .collect();
 
     let cabecera = Row::new(vec![
-        Cell::from("   Título"),
+        Cell::from(t!("   Título")),
         Cell::from(Line::from("Progreso").alignment(Alignment::Right)),
         Cell::from(Line::from("Emitido").alignment(Alignment::Right)),
         Cell::from("Servidor"),
         Cell::from(Line::from("Nota").alignment(Alignment::Right)),
         Cell::from("Tipo"),
-        Cell::from("Próximo"),
+        Cell::from(t!("Próximo")),
         Cell::from(""),
     ])
     .style(Style::new().fg(ACENTO).bold());
 
     let mut titulo = if todas {
-        " Todas las listas ".to_string()
+        t!(" Todas las listas ").to_string()
     } else {
         format!(" {} ", grupo.nombre())
     };
     if !app.lista.filtro.is_empty() {
-        titulo.push_str(&format!("· búsqueda «{}» ", app.lista.filtro));
+        titulo.push_str(&t!("· búsqueda «%{filtro}» ", filtro = app.lista.filtro).to_string());
     }
     if app.con_filtros() {
         let r = super::buscar::resumen_sin_orden(&app.lista.filtros).join(" · ");
@@ -127,11 +127,11 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
         Span::styled("■", Style::new().fg(COLOR_REVIENDO)),
         Span::styled(" reviendo   ", Style::new().dark_gray()),
         indicador(Emision::Emitiendo),
-        Span::styled("en emisión  ", Style::new().dark_gray()),
+        Span::styled(t!("en emisión  "), Style::new().dark_gray()),
         indicador(Emision::Finalizado),
         Span::styled("finalizado  ", Style::new().dark_gray()),
         indicador(Emision::PorEstrenar),
-        Span::styled("por estrenar  ", Style::new().dark_gray()),
+        Span::styled(t!("por estrenar  "), Style::new().dark_gray()),
         indicador(Emision::Cancelado),
         Span::styled("cancelado ", Style::new().dark_gray()),
     ]);
@@ -153,7 +153,11 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
     )
     .header(cabecera)
     .column_spacing(2)
-    .block(bloque(&titulo).title_bottom(leyenda).title_bottom(orden))
+    .block(
+        bloque(titulo.as_str())
+            .title_bottom(leyenda)
+            .title_bottom(orden),
+    )
     .row_highlight_style(estilo_seleccion());
 
     f.render_stateful_widget(tabla, area, &mut app.lista.tabla);
@@ -227,16 +231,16 @@ pub(super) fn dibujar_detalle(f: &mut Frame, app: &App, area: Rect) {
         textos::emision(e.media.emision.as_deref().unwrap_or("")).to_string(),
     ];
     if let Some(n) = entradas::ultimo_emitido(e.media.proximo.as_ref()) {
-        info.push(format!("emitido hasta el ep {n}"));
+        info.push(t!("emitido hasta el ep %{n}", n = n).to_string());
     }
     if let Some(n) = entradas::episodios_disponibles(e).filter(|&n| n > 0) {
-        info.push(format!("{n} sin ver"));
+        info.push(t!("%{n} sin ver", n = n).to_string());
     }
     if let Some(d) = app.texto_descargados(e.media.id) {
-        info.push(format!("en el servidor: {d}"));
+        info.push(t!("en el servidor: %{d}", d = d).to_string());
     }
     if let Some(s) = app.seguimiento(e.media.id) {
-        info.push(format!("descarga automática: {}", s.grupo));
+        info.push(t!("descarga automática: %{grupo}", grupo = s.grupo).to_string());
     }
     let proximo = entradas::texto_proximo(e);
     if !proximo.is_empty() {
@@ -247,10 +251,11 @@ pub(super) fn dibujar_detalle(f: &mut Frame, app: &App, area: Rect) {
         Line::from(vec![
             Span::styled(t.preferido.clone(), Style::new().bold()),
             Span::styled(
-                format!(
-                    "   {}: ver ficha",
-                    app.teclado.texto(C::Lista, A::AbrirFicha)
-                ),
+                t!(
+                    "   %{valor}: ver ficha",
+                    valor = app.teclado.texto(C::Lista, A::AbrirFicha)
+                )
+                .to_string(),
                 Style::new().dark_gray(),
             ),
         ]),

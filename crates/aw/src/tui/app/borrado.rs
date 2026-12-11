@@ -82,7 +82,7 @@ impl App {
         };
         match (a.media_id, a.titulo_anime.clone()) {
             (Some(id), Some(t)) => self.borrar_anime(id, t),
-            _ => self.avisar_error("Este archivo no está vinculado a ningún anime".into()),
+            _ => self.avisar_error(t!("Este archivo no está vinculado a ningún anime").into()),
         }
     }
 
@@ -115,7 +115,9 @@ impl App {
             .filter(|a| a.media_id == Some(id))
             .collect();
         if del_anime.is_empty() {
-            return self.avisar(format!("No hay nada de «{titulo}» en el servidor"));
+            return self.avisar(
+                t!("No hay nada de «%{titulo}» en el servidor", titulo = titulo).to_string(),
+            );
         }
         // Carpetas en las que todo es de este anime o está ignorado (la raíz nunca).
         let limpias: HashSet<&str> = del_anime
@@ -140,10 +142,13 @@ impl App {
         rutas.extend_from_slice(&extras);
         let mut avisos = Vec::new();
         if !extras.is_empty() {
-            avisos.push(format!(
-                "Incluye {} extra(s) ignorado(s) de sus carpetas (openings, endings…).",
-                extras.len()
-            ));
+            avisos.push(
+                t!(
+                    "Incluye %{n} extra(s) ignorado(s) de sus carpetas (openings, endings…).",
+                    n = extras.len()
+                )
+                .to_string(),
+            );
         }
         if self.seguimiento(id).is_some() {
             avisos.push(
@@ -158,7 +163,7 @@ impl App {
     /// Lista o ficha: borrar los episodios ya vistos del anime.
     pub(super) fn borrar_vistos(&mut self) {
         let Some(i) = self.objetivo() else {
-            return self.avisar_error("Este anime no está en tu lista".into());
+            return self.avisar_error(t!("Este anime no está en tu lista").into());
         };
         let e = &self.mi_lista.entradas[i];
         let (id, progreso, titulo) = (e.media.id, e.progreso, e.media.titulo.preferido.clone());
@@ -172,9 +177,13 @@ impl App {
             .map(|a| a.ruta.clone())
             .collect();
         if rutas.is_empty() {
-            return self.avisar(format!(
-                "No hay episodios vistos de «{titulo}» en el servidor"
-            ));
+            return self.avisar(
+                t!(
+                    "No hay episodios vistos de «%{titulo}» en el servidor",
+                    titulo = titulo
+                )
+                .to_string(),
+            );
         }
         self.preparar_borrado(QueBorrar::Vistos(titulo), rutas, Vec::new());
     }
@@ -191,20 +200,20 @@ impl App {
             .map(|a| a.ruta.clone())
             .collect();
         if rutas.is_empty() {
-            return self.avisar("No hay nada que borrar".into());
+            return self.avisar(t!("No hay nada que borrar").into());
         }
         let mut avisos = Vec::new();
         if let Some(e) = self.entrada(media_id)
             && eps.iter().any(|&ep| ep > e.progreso)
         {
-            avisos.push("⚠ Incluye episodios que aún no has visto.".into());
+            avisos.push(t!("⚠ Incluye episodios que aún no has visto.").into());
         }
         self.preparar_borrado(QueBorrar::Episodios(titulo), rutas, avisos);
     }
 
     fn preparar_borrado(&mut self, que: QueBorrar, rutas: Vec<String>, avisos: Vec<String>) {
         if self.servidor.is_none() {
-            return self.avisar_error("No hay servidor configurado".into());
+            return self.avisar_error(t!("No hay servidor configurado").into());
         }
         if rutas.is_empty() {
             return;
@@ -218,22 +227,39 @@ impl App {
         let n = rutas.len();
         let tamaño = servidor::texto_tamaño(bytes);
         let titulo = match &que {
-            QueBorrar::Vistos(t) => {
-                format!("¿Borrar del servidor {n} episodio(s) visto(s) de «{t}» ({tamaño})?")
-            }
-            QueBorrar::Episodios(t) => {
-                format!("¿Borrar del servidor {n} archivo(s) de «{t}» ({tamaño})?")
-            }
-            QueBorrar::Anime(t) => {
-                format!("¿Borrar del servidor TODO «{t}»: {n} archivo(s), {tamaño}?")
-            }
-            QueBorrar::Archivos => format!("¿Borrar {n} archivo(s) del servidor ({tamaño})?"),
+            QueBorrar::Vistos(t) => t!(
+                "¿Borrar del servidor %{n} episodio(s) visto(s) de «%{t}» (%{tamaño})?",
+                n = n,
+                t = t,
+                tamaño = tamaño
+            )
+            .to_string(),
+            QueBorrar::Episodios(t) => t!(
+                "¿Borrar del servidor %{n} archivo(s) de «%{t}» (%{tamaño})?",
+                n = n,
+                t = t,
+                tamaño = tamaño
+            )
+            .to_string(),
+            QueBorrar::Anime(t) => t!(
+                "¿Borrar del servidor TODO «%{t}»: %{n} archivo(s), %{tamaño}?",
+                t = t,
+                n = n,
+                tamaño = tamaño
+            )
+            .to_string(),
+            QueBorrar::Archivos => t!(
+                "¿Borrar %{n} archivo(s) del servidor (%{tamaño})?",
+                n = n,
+                tamaño = tamaño
+            )
+            .to_string(),
         };
         const MOSTRAR: usize = 10;
         let mut lineas: Vec<String> = avisos;
         lineas.extend(rutas.iter().take(MOSTRAR).map(|r| nombre_de(r).to_string()));
         if n > MOSTRAR {
-            lineas.push(format!("…y {} más", n - MOSTRAR));
+            lineas.push(t!("…y %{n} más", n = n - MOSTRAR).to_string());
         }
         self.modo = Modo::Confirmar(Box::new(Confirmacion {
             titulo,
@@ -245,10 +271,10 @@ impl App {
     pub(super) fn tecla_confirmar(&mut self, t: KeyEvent, c: Confirmacion) {
         // Solo «sí» confirma; cualquier otra tecla cancela.
         if self.teclado.accion(Contexto::Confirmar, &t) != Some(Accion::Si) {
-            return self.avisar("Borrado cancelado".into());
+            return self.avisar(t!("Borrado cancelado").into());
         }
         let rutas = c.rutas;
-        let aviso = format!("Borrando {} archivo(s)…", rutas.len());
+        let aviso = t!("Borrando %{n} archivo(s)…", n = rutas.len()).to_string();
         if self.al_servidor(
             move |s| async move { s.borrar(rutas).await },
             Mensaje::Borrado,
@@ -264,11 +290,14 @@ impl App {
                     self.biblioteca.marcados.remove(ruta);
                 }
                 match r.errores.first() {
-                    None => self.avisar(format!(
-                        "Borrados {} archivo(s), {} liberados",
-                        r.borrados.len(),
-                        servidor::texto_tamaño(r.bytes_liberados)
-                    )),
+                    None => self.avisar(
+                        t!(
+                            "Borrados %{n} archivo(s), %{valor} liberados",
+                            n = r.borrados.len(),
+                            valor = servidor::texto_tamaño(r.bytes_liberados)
+                        )
+                        .to_string(),
+                    ),
                     Some((ruta, motivo)) => self.avisar_error(format!(
                         "Borrados {}, fallaron {}: {} ({motivo})",
                         r.borrados.len(),
@@ -278,7 +307,7 @@ impl App {
                 }
                 self.refrescar_biblioteca();
             }
-            Err(e) => self.avisar_error(format!("No se pudo borrar: {e}")),
+            Err(e) => self.avisar_error(t!("No se pudo borrar: %{e}", e = e).to_string()),
         }
     }
 }
@@ -288,16 +317,16 @@ impl App {
     pub(super) fn pedir_plan_organizar(&mut self) {
         if !self.qbit_interfaz_web {
             // Sin ver los torrents se moverían archivos a medio descargar.
-            return self.avisar_error(super::torrents::SIN_INTERFAZ_WEB.into());
+            return self.avisar_error(super::torrents::sin_interfaz_web());
         }
         let peticion = self.peticion_organizar();
         if self.al_servidor(
             move |s| async move { s.organizar_plan(&peticion).await },
             Mensaje::PlanOrganizar,
         ) {
-            self.avisar("Preparando la organización…".into());
+            self.avisar(t!("Preparando la organización…").into());
         } else {
-            self.avisar_error("No hay servidor configurado".into());
+            self.avisar_error(t!("No hay servidor configurado").into());
         }
     }
 
@@ -321,21 +350,27 @@ impl App {
                 let extra = if p.omitidos.is_empty() {
                     String::new()
                 } else {
-                    format!(" ({} archivo(s) no se pueden mover)", p.omitidos.len())
+                    t!(
+                        " (%{n} archivo(s) no se pueden mover)",
+                        n = p.omitidos.len()
+                    )
+                    .to_string()
                 };
-                self.avisar(format!("La biblioteca ya está organizada{extra}"));
+                self.avisar(
+                    t!("La biblioteca ya está organizada%{extra}", extra = extra).to_string(),
+                );
             }
             Ok(p) => {
                 self.aviso = None;
                 self.modo = Modo::Organizar(Box::new(p));
             }
-            Err(e) => self.avisar_error(format!("No se pudo preparar: {e}")),
+            Err(e) => self.avisar_error(t!("No se pudo preparar: %{e}", e = e).to_string()),
         }
     }
 
     pub(super) fn tecla_organizar(&mut self, t: KeyEvent, _plan: PlanOrganizar) {
         if self.teclado.accion(Contexto::Confirmar, &t) != Some(Accion::Si) {
-            return self.avisar("No se ha movido nada".into());
+            return self.avisar(t!("No se ha movido nada").into());
         }
         // El servidor rehace el plan con los datos del momento (no se fía de rutas del cliente).
         let peticion = self.peticion_organizar();
@@ -343,7 +378,7 @@ impl App {
             move |s| async move { s.organizar(&peticion).await },
             Mensaje::Organizado,
         ) {
-            self.avisar("Organizando la biblioteca…".into());
+            self.avisar(t!("Organizando la biblioteca…").into());
         }
     }
 
@@ -354,14 +389,18 @@ impl App {
             }
             Ok(r) => {
                 let (ruta, motivo) = &r.errores[0];
-                self.avisar_error(format!(
-                    "{} movido(s), {} con error (p. ej. {}: {motivo})",
-                    r.movidos,
-                    r.errores.len(),
-                    nombre_de(ruta)
-                ))
+                self.avisar_error(
+                    t!(
+                        "%{movidos} movido(s), %{n} con error (p. ej. %{valor}: %{motivo})",
+                        movidos = r.movidos,
+                        n = r.errores.len(),
+                        valor = nombre_de(ruta),
+                        motivo = motivo
+                    )
+                    .to_string(),
+                )
             }
-            Err(e) => self.avisar_error(format!("No se pudo organizar: {e}")),
+            Err(e) => self.avisar_error(t!("No se pudo organizar: %{e}", e = e).to_string()),
         }
         self.biblioteca.marcados.clear();
         self.refrescar_biblioteca();

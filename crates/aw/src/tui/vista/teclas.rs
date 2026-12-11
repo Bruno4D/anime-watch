@@ -51,7 +51,7 @@ impl Filas<'_> {
                 t.juntas(C::Movimiento, &[A::Subir, A::Bajar]),
                 t.juntas(C::Movimiento, &[A::Inicio, A::Final]),
             ),
-            ayuda: "moverse (también al inicio / al final)".into(),
+            ayuda: t!("moverse (también al inicio / al final)").into(),
             barra: None,
         }
     }
@@ -112,8 +112,8 @@ pub(super) fn de_la_seccion(app: &App) -> (&'static str, Vec<Tecla>) {
         let mut v = vec![
             Tecla {
                 teclas: format!("Esc  {}", app.teclado.todas(C::Ficha, A::Volver)),
-                ayuda: "volver (al relacionado anterior, si lo hay)".into(),
-                barra: Some("Esc volver".into()),
+                ayuda: t!("volver (al relacionado anterior, si lo hay)").into(),
+                barra: Some(t!("Esc volver").into()),
             },
             f.una(
                 C::Ficha,
@@ -134,7 +134,7 @@ pub(super) fn de_la_seccion(app: &App) -> (&'static str, Vec<Tecla>) {
                     app.teclado.juntas(C::Ficha, &[A::Anterior, A::Siguiente]),
                     app.teclado.todas(C::Ficha, A::Abrir)
                 ),
-                ayuda: "elegir un relacionado y abrirlo".into(),
+                ayuda: t!("elegir un relacionado y abrirlo").into(),
                 barra: None,
             },
         ];
@@ -355,10 +355,13 @@ pub(super) fn barra(app: &App, ancho: u16) -> Line<'static> {
     let primera = if app.ficha().is_some() {
         None
     } else {
-        Some(format!(
-            "{} sección",
-            app.teclado.texto(C::Global, A::SeccionSiguiente)
-        ))
+        Some(
+            t!(
+                "%{valor} sección",
+                valor = app.teclado.texto(C::Global, A::SeccionSiguiente)
+            )
+            .to_string(),
+        )
     };
     let disponible = (ancho as usize).saturating_sub(1 + fin.chars().count());
     let mut texto = String::new();
@@ -397,10 +400,10 @@ pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App) {
         .map(|t| fila(t.teclas, t.ayuda))
         .collect();
     r.push(vacia());
-    r.push(encabezado(" En todas las secciones".into()));
+    r.push(encabezado(t!(" En todas las secciones").into()));
     r.push(fila(
         t.juntas(C::Global, &[A::SeccionSiguiente, A::SeccionAnterior]),
-        "sección siguiente / anterior".into(),
+        t!("sección siguiente / anterior").into(),
     ));
     r.push(fila(
         t.principales(
@@ -413,15 +416,15 @@ pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App) {
                 A::IrCalendario,
             ],
         ),
-        "ir a cada sección".into(),
+        t!("ir a cada sección").into(),
     ));
     r.push(fila(
         t.todas(C::Global, A::Deshacer),
-        "deshacer el último cambio de episodio, estado o nota".into(),
+        t!("deshacer el último cambio de episodio, estado o nota").into(),
     ));
     r.push(fila(
         t.todas(contexto_seccion(app.seccion), A::Salir),
-        "salir (Ctrl+C desde cualquier sitio; otra vez, sin esperar)".into(),
+        t!("salir (Ctrl+C desde cualquier sitio; otra vez, sin esperar)").into(),
     ));
     r.push(fila(
         t.principales(
@@ -433,15 +436,16 @@ pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App) {
                 A::CursorFinal,
             ],
         ),
-        format!(
-            "al escribir: mover el cursor ({} / {} borran)",
-            t.texto(C::Campo, A::BorrarPalabra),
-            t.texto(C::Campo, A::BorrarHastaInicio),
-        ),
+        t!(
+            "al escribir: mover el cursor (%{valor} / %{valor2} borran)",
+            valor = t.texto(C::Campo, A::BorrarPalabra),
+            valor2 = t.texto(C::Campo, A::BorrarHastaInicio)
+        )
+        .to_string(),
     ));
     r.push(fila(
         t.juntas(C::Escribiendo, &[A::Subir, A::Bajar]),
-        "al escribir: moverse por la lista".into(),
+        t!("al escribir: moverse por la lista").into(),
     ));
     if matches!(app.seccion, Seccion::Lista | Seccion::Buscar) && app.ficha().is_none() {
         let filtros = if app.seccion == Seccion::Lista {
@@ -454,34 +458,36 @@ pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App) {
         if app.seccion == Seccion::Buscar {
             r.push(fila(
                 String::new(),
-                "orden · ocultar los de tu lista".into(),
+                t!("orden · ocultar los de tu lista").into(),
             ));
         }
         r.push(fila(
             String::new(),
-            "temporada · año · formato · emisión · país · fuente · episodios".into(),
+            t!("temporada · año · formato · emisión · país · fuente · episodios").into(),
         ));
         r.push(fila(
             String::new(),
-            "nota mínima · géneros · etiquetas".into(),
+            t!("nota mínima · géneros · etiquetas").into(),
         ));
         r.push(fila(
             t.principales(C::Filtros, &[A::Abrir, A::Quitar, A::QuitarTodas]),
-            format!(
-                "abrir una fila / quitarla / quitar todas ({}: temporada actual)",
-                t.texto(C::Filtros, A::Temporada)
-            ),
+            t!(
+                "abrir una fila / quitarla / quitar todas (%{valor}: temporada actual)",
+                valor = t.texto(C::Filtros, A::Temporada)
+            )
+            .to_string(),
         ));
         r.push(fila(
             String::new(),
-            format!(
-                "géneros y etiquetas: {} rota con ✓ → sin ✗ → nada; se escribe para buscar",
-                t.texto(C::Selector, A::Elegir)
-            ),
+            t!(
+                "géneros y etiquetas: %{valor} rota con ✓ → sin ✗ → nada; se escribe para buscar",
+                valor = t.texto(C::Selector, A::Elegir)
+            )
+            .to_string(),
         ));
         r.push(fila(
             "Esc".into(),
-            "cerrar el panel y aplicar los filtros".into(),
+            t!("cerrar el panel y aplicar los filtros").into(),
         ));
     }
     if app.seccion == Seccion::Lista && app.ficha().is_none() {
@@ -514,8 +520,8 @@ pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App) {
     f.render_widget(Clear, area);
     f.render_widget(
         Paragraph::new(lineas).block(
-            bloque(&titulo)
-                .title_bottom(Line::from(" cualquier tecla para cerrar ").right_aligned()),
+            bloque(titulo.as_str())
+                .title_bottom(Line::from(t!(" cualquier tecla para cerrar ")).right_aligned()),
         ),
         area,
     );
@@ -525,14 +531,14 @@ pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App) {
 fn leyenda_lista() -> Vec<Line<'static>> {
     vec![
         Line::from(vec![
-            Span::raw(" Títulos: "),
+            Span::raw(t!(" Títulos: ")),
             Span::styled("verde", Style::new().fg(COLOR_DESCARGADO)),
-            Span::raw(" siguiente episodio descargado"),
+            Span::raw(t!(" siguiente episodio descargado")),
         ]),
         Line::from(vec![
             Span::raw("          "),
             Span::styled("amarillo", Style::new().fg(COLOR_DISPONIBLE)),
-            Span::raw(" episodios emitidos sin ver"),
+            Span::raw(t!(" episodios emitidos sin ver")),
         ]),
         Line::from(vec![
             Span::raw("          "),
@@ -540,18 +546,18 @@ fn leyenda_lista() -> Vec<Line<'static>> {
             Span::raw(" reviendo"),
         ]),
         Line::from(vec![
-            Span::raw(" Emisión: "),
+            Span::raw(t!(" Emisión: ")),
             indicador(Emision::Emitiendo),
-            Span::raw("en emisión  "),
+            Span::raw(t!("en emisión  ")),
             indicador(Emision::Finalizado),
             Span::raw("finalizado  "),
             indicador(Emision::PorEstrenar),
-            Span::raw("por estrenar  "),
+            Span::raw(t!("por estrenar  ")),
             indicador(Emision::Cancelado),
             Span::raw("cancelado"),
         ]),
         Line::from(Span::styled(
-            " * cambio pendiente de enviar a AniList",
+            t!(" * cambio pendiente de enviar a AniList"),
             Style::new().fg(Color::Yellow),
         )),
     ]

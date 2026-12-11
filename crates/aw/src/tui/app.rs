@@ -1,5 +1,6 @@
 //! Estado de la interfaz y manejo de teclas.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -119,13 +120,13 @@ impl Seccion {
         Seccion::Calendario,
     ];
 
-    pub fn nombre(self) -> &'static str {
+    pub fn nombre(self) -> Cow<'static, str> {
         match self {
-            Seccion::Lista => "Lista",
-            Seccion::Biblioteca => "Biblioteca",
-            Seccion::Torrents => "Torrents",
-            Seccion::Buscar => "Buscar",
-            Seccion::Calendario => "Calendario",
+            Seccion::Lista => t!("Lista"),
+            Seccion::Biblioteca => t!("Biblioteca"),
+            Seccion::Torrents => t!("Torrents"),
+            Seccion::Buscar => t!("Buscar"),
+            Seccion::Calendario => t!("Calendario"),
         }
     }
 }
@@ -468,12 +469,14 @@ impl App {
             }
             Mensaje::Lista(Err(e)) => {
                 self.mi_lista.cargando = false;
-                self.avisar_error(format!("No se pudo cargar la lista: {e}"));
+                self.avisar_error(t!("No se pudo cargar la lista: %{e}", e = e).into());
             }
             Mensaje::Guardado(id, cambios, r) => self.guardado(id, cambios, *r),
             Mensaje::Quitado(Ok(())) => {}
             Mensaje::Quitado(Err(e)) => {
-                self.avisar_error(format!("No se pudo quitar de tu lista en AniList: {e}"));
+                self.avisar_error(
+                    t!("No se pudo quitar de tu lista en AniList: %{e}", e = e).into(),
+                );
                 self.refrescar();
             }
             Mensaje::Ficha(id, r) => match *r {
@@ -532,7 +535,7 @@ impl App {
             Guardado::Hecho => self.reseleccionar(id_sel),
             Guardado::Quitar(entrada) => self.quitar_entrada(entrada),
             Guardado::Rechazado(e) => {
-                self.avisar_error(format!("AniList rechazó el cambio: {e}"));
+                self.avisar_error(t!("AniList rechazó el cambio: %{e}", e = e).into());
                 self.refrescar();
             }
             Guardado::Reintento(e) => {
@@ -540,7 +543,7 @@ impl App {
                     // No esperar al reintento: se guardará en disco.
                     self.forzar_salida = self.mi_lista.enviando == 0;
                 }
-                self.avisar_error(format!("No se pudo guardar ({e}); se reintentará"));
+                self.avisar_error(t!("No se pudo guardar (%{e}); se reintentará", e = e).into());
             }
         }
     }
@@ -573,12 +576,19 @@ impl App {
 
     fn sumar_progreso(&mut self, delta: i64) {
         let Some(id) = self.objetivo().map(|i| self.mi_lista.entradas[i].media.id) else {
-            return self.avisar_error("Este anime no está en tu lista".into());
+            return self.avisar_error(t!("Este anime no está en tu lista").into());
         };
         if let Some(c) = self.mi_lista.sumar_progreso(id, delta)
             && let Some(estado) = c.estado
         {
-            self.avisar(format!("«{}» pasa a {}", c.titulo, estado.nombre()));
+            self.avisar(
+                t!(
+                    "«%{titulo}» pasa a %{estado}",
+                    titulo = c.titulo,
+                    estado = estado.nombre()
+                )
+                .into(),
+            );
             self.ajustar_seleccion();
         }
     }
@@ -598,15 +608,26 @@ impl App {
         {
             return;
         }
-        let titulo = datos.map_or_else(|| format!("anime {id}"), |d| d.titulo);
+        let titulo = datos.map_or_else(|| t!("anime %{id}", id = id).into(), |d| d.titulo);
         if en_lista {
-            self.avisar(format!("«{titulo}» pasa a {}", estado.nombre()));
+            self.avisar(
+                t!(
+                    "«%{titulo}» pasa a %{estado}",
+                    titulo = titulo,
+                    estado = estado.nombre()
+                )
+                .into(),
+            );
             self.ajustar_seleccion();
         } else {
-            self.avisar(format!(
-                "«{titulo}» se añade a tu lista: {}",
-                estado.nombre()
-            ));
+            self.avisar(
+                t!(
+                    "«%{titulo}» se añade a tu lista: %{estado}",
+                    titulo = titulo,
+                    estado = estado.nombre()
+                )
+                .into(),
+            );
         }
     }
 
@@ -614,7 +635,7 @@ impl App {
         let texto = texto.trim().replace(',', ".");
         let valor = match texto.parse::<f64>() {
             Ok(v) if (0.0..=10.0).contains(&v) => (v * 10.0).round() as u32,
-            _ => return self.avisar_error("La nota debe ser un número entre 0 y 10".into()),
+            _ => return self.avisar_error(t!("La nota debe ser un número entre 0 y 10").into()),
         };
         if let Some(id) = self.objetivo().map(|i| self.mi_lista.entradas[i].media.id) {
             self.mi_lista.puntuar(id, valor);
@@ -625,7 +646,7 @@ impl App {
     fn deshacer(&mut self) {
         let id_sel = self.seleccionada().map(|e| e.media.id);
         let texto = match self.mi_lista.deshacer() {
-            None => return self.avisar_error("No hay nada que deshacer".into()),
+            None => return self.avisar_error(t!("No hay nada que deshacer").into()),
             Some(Deshecho::Valores {
                 titulo,
                 progreso,
@@ -633,10 +654,14 @@ impl App {
                 estado,
             }) => {
                 let total = total.map_or("?".into(), |t| t.to_string());
-                format!(
-                    "Deshecho: «{titulo}» vuelve a {progreso}/{total} · {}",
-                    estado.nombre()
+                t!(
+                    "Deshecho: «%{titulo}» vuelve a %{progreso}/%{total} · %{estado}",
+                    titulo = titulo,
+                    progreso = progreso,
+                    total = total,
+                    estado = estado.nombre()
                 )
+                .into()
             }
             Some(Deshecho::Quitado {
                 media_id,
@@ -648,8 +673,12 @@ impl App {
                 }
                 let titulo = titulo
                     .or_else(|| self.datos_anime(media_id).map(|d| d.titulo))
-                    .unwrap_or_else(|| format!("anime {media_id}"));
-                format!("Deshecho: «{titulo}» se quita de tu lista")
+                    .unwrap_or_else(|| t!("anime %{id}", id = media_id).into());
+                t!(
+                    "Deshecho: «%{titulo}» se quita de tu lista",
+                    titulo = titulo
+                )
+                .into()
             }
         };
         self.avisar(texto);
@@ -734,7 +763,7 @@ impl App {
         if self.saliendo.is_none() {
             self.saliendo = Some(Instant::now());
             if !self.mi_lista.al_dia() {
-                self.avisar("Guardando cambios en AniList…".into());
+                self.avisar(t!("Guardando cambios en AniList…").into());
             }
         }
     }

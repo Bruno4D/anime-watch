@@ -3,6 +3,7 @@
 use aw_comun::anilist::{Filtros, Media};
 
 use super::*;
+use std::borrow::Cow;
 
 /// Pestañas dentro de «Lista». «Viendo» incluye lo que se está reviendo; «Todos», todo.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -34,14 +35,14 @@ impl Grupo {
             .unwrap_or(Grupo::Todos)
     }
 
-    pub fn nombre(self) -> &'static str {
+    pub fn nombre(self) -> Cow<'static, str> {
         match self {
-            Grupo::Viendo => "Viendo",
-            Grupo::Pendiente => "Pendiente",
-            Grupo::EnPausa => "En pausa",
-            Grupo::Completado => "Completado",
-            Grupo::Abandonado => "Abandonado",
-            Grupo::Todos => "Todos",
+            Grupo::Viendo => t!("Viendo"),
+            Grupo::Pendiente => t!("Pendiente"),
+            Grupo::EnPausa => t!("En pausa"),
+            Grupo::Completado => t!("Completado"),
+            Grupo::Abandonado => t!("Abandonado"),
+            Grupo::Todos => t!("Todos"),
         }
     }
 
@@ -79,26 +80,26 @@ impl Orden {
         Orden::Descargados,
     ];
 
-    pub fn nombre(self) -> &'static str {
+    pub fn nombre(self) -> Cow<'static, str> {
         match self {
-            Orden::Titulo => "título",
-            Orden::Emision => "emisión",
-            Orden::Proximo => "próximo episodio",
-            Orden::Actualizado => "actualizado",
-            Orden::Puntuacion => "nota",
-            Orden::Descargados => "descargados",
+            Orden::Titulo => t!("título"),
+            Orden::Emision => t!("emisión"),
+            Orden::Proximo => t!("próximo episodio"),
+            Orden::Actualizado => t!("actualizado"),
+            Orden::Puntuacion => t!("nota"),
+            Orden::Descargados => t!("descargados"),
         }
     }
 
     /// Explicación corta para el menú.
-    pub fn descripcion(self) -> &'static str {
+    pub fn descripcion(self) -> Cow<'static, str> {
         match self {
-            Orden::Titulo => "A → Z",
-            Orden::Emision => "en emisión → por estrenar → finalizado",
-            Orden::Proximo => "el que se emite antes, primero",
-            Orden::Actualizado => "cambiado más recientemente",
-            Orden::Puntuacion => "tu nota, de mayor a menor",
-            Orden::Descargados => "el siguiente por ver ya descargado, primero",
+            Orden::Titulo => t!("A → Z"),
+            Orden::Emision => t!("en emisión → por estrenar → finalizado"),
+            Orden::Proximo => t!("el que se emite antes, primero"),
+            Orden::Actualizado => t!("cambiado más recientemente"),
+            Orden::Puntuacion => t!("tu nota, de mayor a menor"),
+            Orden::Descargados => t!("el siguiente por ver ya descargado, primero"),
         }
     }
 }

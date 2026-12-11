@@ -275,13 +275,18 @@ impl App {
         };
         let (id, ep) = (p.media_id, p.episodio);
         let titulo = self.entrada(id).map_or_else(
-            || format!("anime {id}"),
+            || t!("anime %{id}", id = id).into(),
             |e| e.media.titulo.preferido.clone(),
         );
         let Some(archivo) = self.descargados.get(&id).and_then(|m| m.get(&ep)).cloned() else {
-            return self.avisar_error(format!(
-                "El episodio {ep} de «{titulo}» no está en el servidor"
-            ));
+            return self.avisar_error(
+                t!(
+                    "El episodio %{ep} de «%{titulo}» no está en el servidor",
+                    ep = ep,
+                    titulo = titulo
+                )
+                .into(),
+            );
         };
         self.reproducir(&archivo, id, ep, &titulo);
     }

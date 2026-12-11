@@ -11,6 +11,7 @@ use ratatui::{
         Tabs, Wrap,
     },
 };
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use ratatui_image::picker::Picker;
@@ -152,13 +153,17 @@ fn dibujar_episodios(f: &mut Frame, t: &Teclado, m: &mut ElegirEpisodio) {
         .map(|o| {
             let (marca, estilo) = if let Some(s) = o.posicion {
                 (
-                    format!("sigue en {}", crate::posiciones::texto_tiempo(s)),
+                    t!(
+                        "sigue en %{valor}",
+                        valor = crate::posiciones::texto_tiempo(s)
+                    )
+                    .to_string(),
                     Style::new().fg(COLOR_DISPONIBLE),
                 )
             } else if o.visto {
                 ("visto".to_string(), Style::new().dark_gray())
             } else {
-                ("sin ver".to_string(), Style::new().fg(COLOR_DESCARGADO))
+                (t!("sin ver").to_string(), Style::new().fg(COLOR_DESCARGADO))
             };
             let marcado = m.marcados.contains(&o.episodio);
             let (icono, estilo) = if marcado {
@@ -174,20 +179,14 @@ fn dibujar_episodios(f: &mut Frame, t: &Teclado, m: &mut ElegirEpisodio) {
             ]))
         })
         .collect();
-    let mut titulo = format!(" {} · gestionar episodios ", m.titulo);
+    let mut titulo = t!(" %{titulo} · gestionar episodios ", titulo = m.titulo).to_string();
     if !m.marcados.is_empty() {
         titulo.push_str(&format!("· ◆ {} marcado(s) ", m.marcados.len()));
     }
     let lista = List::new(items)
         .block(
-            bloque(&titulo).title_bottom(
-                Line::from(format!(
-                    " {} ver · {} marcar · {} borrar · {} borrar vistos · Esc cerrar ",
-                    t.texto(C::Episodios, A::Reproducir),
-                    t.principales(C::Episodios, &[A::Marcar, A::MarcarTodos]),
-                    t.texto(C::Episodios, A::Borrar),
-                    t.texto(C::Episodios, A::BorrarVistos),
-                ))
+            bloque(titulo.as_str()).title_bottom(
+                Line::from(t!(" %{valor} ver · %{valor2} marcar · %{valor3} borrar · %{valor4} borrar vistos · Esc cerrar ", valor = t.texto(C::Episodios, A::Reproducir), valor2 = t.principales(C::Episodios, &[A::Marcar, A::MarcarTodos]), valor3 = t.texto(C::Episodios, A::Borrar), valor4 = t.texto(C::Episodios, A::BorrarVistos)).to_string())
                 .right_aligned(),
             ),
         )
@@ -201,7 +200,7 @@ fn dibujar_episodios(f: &mut Frame, t: &Teclado, m: &mut ElegirEpisodio) {
 fn dibujar_menu_orden(
     f: &mut Frame,
     estado: &mut ListState,
-    opciones: &[(&str, &str)],
+    opciones: &[(Cow<'static, str>, Cow<'static, str>)],
     ancho_nombre: usize,
     ancho: u16,
 ) {
@@ -216,12 +215,12 @@ fn dibujar_menu_orden(
                     i + 1,
                     primera_mayuscula(nombre)
                 )),
-                Span::styled(*descripcion, Style::new().dark_gray()),
+                Span::styled(descripcion.clone(), Style::new().dark_gray()),
             ]))
         })
         .collect();
     let lista = List::new(items)
-        .block(bloque(" Ordenar por "))
+        .block(bloque(t!(" Ordenar por ")))
         .highlight_style(Style::new().fg(ACENTO).bold().reversed())
         .highlight_symbol("› ");
     f.render_widget(Clear, area);
@@ -305,7 +304,7 @@ fn primera_mayuscula(s: &str) -> String {
     }
 }
 
-fn bloque(titulo: &str) -> Block<'_> {
+fn bloque<'a>(titulo: impl Into<Line<'a>>) -> Block<'a> {
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(ACENTO))
@@ -347,11 +346,11 @@ fn dibujar_nav(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(Line::from(spans)), izq);
 
     let servidor = match &app.estado_servidor {
-        EstadoServidor::NoConfigurado => Span::styled("sin servidor", Style::new().dark_gray()),
+        EstadoServidor::NoConfigurado => Span::styled(t!("sin servidor"), Style::new().dark_gray()),
         EstadoServidor::Conectando => Span::styled("● servidor", Style::new().fg(Color::Yellow)),
         EstadoServidor::Conectado => Span::styled("● servidor", Style::new().fg(Color::Green)),
         EstadoServidor::SinConexion(_) => {
-            Span::styled("● servidor sin conexión", Style::new().fg(Color::Red))
+            Span::styled(t!("● servidor sin conexión"), Style::new().fg(Color::Red))
         }
     };
     let usuario = Paragraph::new(Line::from(vec![
@@ -414,16 +413,20 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
         Span::styled("guardando… ", Style::new().fg(Color::Yellow))
     } else if let Some((_, ep)) = app.reproduciendo {
         let texto = if ep == 0 {
-            "▶ vista previa ".to_string()
+            t!("▶ vista previa ").to_string()
         } else {
-            format!("▶ reproduciendo ep {ep} ")
+            t!("▶ reproduciendo ep %{ep} ", ep = ep).to_string()
         };
         Span::styled(texto, Style::new().fg(ACENTO))
     } else if app.mi_lista.cargando || app.mi_lista.enviando > 0 {
         Span::styled("⟳ sincronizando ", Style::new().fg(ACENTO))
     } else if app.num_pendientes() > 0 {
         Span::styled(
-            format!("* {} sin guardar ", app.num_pendientes()),
+            t!(
+                "* %{num_pendientes} sin guardar ",
+                num_pendientes = app.num_pendientes()
+            )
+            .to_string(),
             Style::new().fg(Color::Yellow),
         )
     } else {
@@ -448,11 +451,12 @@ fn dibujar_plan_organizar(f: &mut Frame, t: &Teclado, p: &PlanOrganizar) {
     carpetas.sort();
     let mut lineas = vec![
         Line::from(Span::styled(
-            format!(
-                "Se moverán {} archivo(s) a {} carpeta(s), una por anime:",
-                p.movimientos.len(),
-                carpetas.len()
-            ),
+            t!(
+                "Se moverán %{n} archivo(s) a %{n2} carpeta(s), una por anime:",
+                n = p.movimientos.len(),
+                n2 = carpetas.len()
+            )
+            .to_string(),
             Style::new().bold(),
         )),
         Line::default(),
@@ -466,43 +470,51 @@ fn dibujar_plan_organizar(f: &mut Frame, t: &Teclado, p: &PlanOrganizar) {
     }
     if carpetas.len() > max {
         lineas.push(Line::from(Span::styled(
-            format!("  …y {} carpeta(s) más", carpetas.len() - max),
+            t!("  …y %{n} carpeta(s) más", n = carpetas.len() - max).to_string(),
             Style::new().dark_gray(),
         )));
     }
     lineas.push(Line::default());
     lineas.push(Line::from(Span::styled(
-        "Cada archivo se queda identificado igual (anime y episodio) y se mueve con sus \
+        t!(
+            "Cada archivo se queda identificado igual (anime y episodio) y se mueve con sus \
          subtítulos externos. Las carpetas que queden vacías se borran. Lo que no está \
-         identificado no se toca.",
+         identificado no se toca."
+        ),
         Style::new().fg(Color::Gray),
     )));
     if p.torrents > 0 {
         lineas.push(Line::from(Span::styled(
-            format!(
-                "{} torrent(s) ya terminado(s) se quitarán de la lista de qBittorrent \
+            t!(
+                "%{torrents} torrent(s) ya terminado(s) se quitarán de la lista de qBittorrent \
                  (sin borrar archivos), para que no se queden sin encontrar sus archivos.",
-                p.torrents
-            ),
+                torrents = p.torrents
+            )
+            .to_string(),
             Style::new().fg(Color::Yellow),
         )));
     }
     if let Some((ruta, motivo)) = p.omitidos.first() {
         lineas.push(Line::from(Span::styled(
-            format!(
-                "No se moverán {} archivo(s) (p. ej. {}: {motivo}).",
-                p.omitidos.len(),
-                aw_comun::api::nombre_de(ruta)
-            ),
+            t!(
+                "No se moverán %{n} archivo(s) (p. ej. %{valor}: %{motivo}).",
+                n = p.omitidos.len(),
+                valor = aw_comun::api::nombre_de(ruta),
+                motivo = motivo
+            )
+            .to_string(),
             Style::new().fg(Color::Gray),
         )));
     }
     let alto = (lineas.len() as u16 + 6).min(f.area().height.saturating_sub(2));
-    let bloque = bloque(" Organizar la biblioteca ").title_bottom(
-        Line::from(format!(
-            " {} mover · cualquier otra tecla: cancelar ",
-            t.texto(C::Confirmar, A::Si)
-        ))
+    let bloque = bloque(t!(" Organizar la biblioteca ")).title_bottom(
+        Line::from(
+            t!(
+                " %{valor} mover · cualquier otra tecla: cancelar ",
+                valor = t.texto(C::Confirmar, A::Si)
+            )
+            .to_string(),
+        )
         .right_aligned(),
     );
     dibujar_dialogo(f, bloque, lineas, 100, alto, true);
@@ -521,21 +533,21 @@ fn dibujar_confirmacion(f: &mut Frame, t: &Teclado, c: &Confirmacion) {
     }
     lineas.push(Line::default());
     lineas.push(Line::from(Span::styled(
-        "Se borran del disco del servidor (con sus subtítulos externos). No se puede deshacer.",
+        t!("Se borran del disco del servidor (con sus subtítulos externos). No se puede deshacer."),
         Style::new().fg(Color::Red),
     )));
     let alto = lineas.len() as u16 + 4;
     let bloque = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(Color::Red))
-        .title(" Borrar del servidor ")
+        .title(t!(" Borrar del servidor "))
         .title_bottom(
             Line::from(vec![
                 Span::styled(
                     format!(" {} ", t.texto(C::Confirmar, A::Si)),
                     Style::new().fg(Color::Black).bg(Color::Red).bold(),
                 ),
-                Span::raw(" borrar · cualquier otra tecla: cancelar "),
+                Span::raw(t!(" borrar · cualquier otra tecla: cancelar ")),
             ])
             .right_aligned(),
         );

@@ -43,11 +43,11 @@ pub(super) fn dibujar_calendario(f: &mut Frame, app: &mut App, area: Rect) {
             let (color, situacion) = match app.situacion_episodio(p) {
                 SituacionEpisodio::EnServidor => (
                     Style::new().fg(COLOR_DESCARGADO),
-                    Span::styled("en el servidor", Style::new().fg(COLOR_DESCARGADO)),
+                    Span::styled(t!("en el servidor"), Style::new().fg(COLOR_DESCARGADO)),
                 ),
                 SituacionEpisodio::SinDescargar => (
                     Style::new().fg(COLOR_DISPONIBLE),
-                    Span::styled("sin descargar", Style::new().fg(COLOR_DISPONIBLE)),
+                    Span::styled(t!("sin descargar"), Style::new().fg(COLOR_DISPONIBLE)),
                 ),
                 SituacionEpisodio::Visto => (tenue, Span::styled("visto", tenue)),
                 SituacionEpisodio::PorEmitir => (Style::new(), Span::raw("")),
@@ -73,7 +73,7 @@ pub(super) fn dibujar_calendario(f: &mut Frame, app: &mut App, area: Rect) {
         .collect();
 
     let cabecera = Row::new(vec![
-        Cell::from("Día"),
+        Cell::from(t!("Día")),
         Cell::from("Hora"),
         Cell::from(" Anime"),
         Cell::from(Line::from("Ep").alignment(Alignment::Right)),
@@ -83,18 +83,18 @@ pub(super) fn dibujar_calendario(f: &mut Frame, app: &mut App, area: Rect) {
     .style(Style::new().fg(ACENTO).bold());
 
     let semana = match c.semana {
-        0 => "esta semana".to_string(),
-        1 => "la semana que viene".to_string(),
-        -1 => "la semana pasada".to_string(),
+        0 => t!("esta semana").to_string(),
+        1 => t!("la semana que viene").to_string(),
+        -1 => t!("la semana pasada").to_string(),
         _ => "semana".to_string(),
     };
     let titulo = format!(" Calendario · {semana}, {} ", c.reloj.texto_semana(rango));
     let leyenda = Line::from(vec![
         Span::raw(" "),
         Span::styled("■", Style::new().fg(COLOR_DESCARGADO)),
-        Span::styled(" en el servidor  ", Style::new().dark_gray()),
+        Span::styled(t!(" en el servidor  "), Style::new().dark_gray()),
         Span::styled("■", Style::new().fg(COLOR_DISPONIBLE)),
-        Span::styled(" emitido sin descargar ", Style::new().dark_gray()),
+        Span::styled(t!(" emitido sin descargar "), Style::new().dark_gray()),
     ]);
     let t = &app.teclado;
     let pista = Line::from(format!(
@@ -105,10 +105,12 @@ pub(super) fn dibujar_calendario(f: &mut Frame, app: &mut App, area: Rect) {
     .right_aligned();
 
     let mensaje = match &c.datos {
-        None | Some(Carga::Cargando) => Some("Cargando el calendario de AniList…".to_string()),
-        Some(Carga::Error(e)) => Some(format!("No se pudo cargar el calendario: {e}")),
+        None | Some(Carga::Cargando) => Some(t!("Cargando el calendario de AniList…").to_string()),
+        Some(Carga::Error(e)) => {
+            Some(t!("No se pudo cargar el calendario: %{e}", e = e).to_string())
+        }
         Some(Carga::Lista(v)) if v.is_empty() => {
-            Some("Nada de lo que estás viendo se emite esta semana.".to_string())
+            Some(t!("Nada de lo que estás viendo se emite esta semana.").to_string())
         }
         Some(Carga::Lista(_)) => None,
     };
@@ -126,7 +128,11 @@ pub(super) fn dibujar_calendario(f: &mut Frame, app: &mut App, area: Rect) {
     )
     .header(cabecera)
     .column_spacing(2)
-    .block(bloque(&titulo).title_bottom(leyenda).title_bottom(pista))
+    .block(
+        bloque(titulo.as_str())
+            .title_bottom(leyenda)
+            .title_bottom(pista),
+    )
     .row_highlight_style(estilo_seleccion());
     f.render_stateful_widget(tabla, area, &mut app.calendario.tabla);
 

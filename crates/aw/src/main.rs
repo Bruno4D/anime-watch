@@ -1,3 +1,9 @@
+// Textos traducibles: `t!("texto en español")`. El español es la clave; las traducciones están
+// en `locales/<idioma>.toml`. Si falta una, se ve el español.
+#[macro_use]
+extern crate rust_i18n;
+i18n!("locales", fallback = "es");
+
 mod calendario;
 mod config;
 mod configurar;
@@ -57,6 +63,7 @@ enum Orden {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    rust_i18n::set_locale("es");
     let cli = Cli::parse();
     match cli.orden {
         None => {

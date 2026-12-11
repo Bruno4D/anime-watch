@@ -10,18 +10,18 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
         f.render_widget(bloque(" Biblioteca "), area);
         let lineas = vec![
             Line::from(Span::styled(
-                "No hay servidor configurado",
+                t!("No hay servidor configurado"),
                 Style::new().bold(),
             )),
             Line::default(),
             Line::from(Span::styled(
-                "Añade esto a ~/.config/aw/config.toml y vuelve a abrir aw:",
+                t!("Añade esto a ~/.config/aw/config.toml y vuelve a abrir aw:"),
                 Style::new().dark_gray(),
             )),
             Line::default(),
             Line::from("[servidor]"),
             Line::from("url = \"http://IP-DEL-SERVIDOR:8081\""),
-            Line::from("token = \"el mismo token que en aw-servidor\""),
+            Line::from(t!("token = \"el mismo token que en aw-servidor\"")),
         ];
         let area = centrado(area, 60, lineas.len() as u16);
         f.render_widget(Paragraph::new(lineas), area);
@@ -69,12 +69,16 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
         ))
     } else if app.emparejando > 0 {
         Some(Span::styled(
-            format!("buscando {} serie(s) en AniList… ", app.emparejando),
+            t!(
+                "buscando %{emparejando} serie(s) en AniList… ",
+                emparejando = app.emparejando
+            )
+            .to_string(),
             Style::new().fg(ACENTO),
         ))
     } else if app.ffprobe == Some(false) {
         Some(Span::styled(
-            "instala ffmpeg en el servidor para ver los subtítulos ",
+            t!("instala ffmpeg en el servidor para ver los subtítulos "),
             Style::new().fg(Color::Yellow),
         ))
     } else {
@@ -113,7 +117,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
                     Span::raw(titulo)
                 }
                 (None, _) => Span::styled(
-                    format!("«{}»", a.analisis.busqueda()),
+                    t!("«%{busqueda}»", busqueda = a.analisis.busqueda()).to_string(),
                     Style::new().fg(Color::Yellow),
                 ),
             };
@@ -194,16 +198,17 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
         Span::styled("✓", Style::new().fg(Color::Green)),
         Span::styled(" vinculado  ", Style::new().dark_gray()),
         Span::styled("?", Style::new().fg(Color::Yellow)),
-        Span::styled(" sin identificar  ", Style::new().dark_gray()),
+        Span::styled(t!(" sin identificar  "), Style::new().dark_gray()),
         Span::styled("·", Style::new().dark_gray()),
         Span::styled(" ignorado ", Style::new().dark_gray()),
     ]);
     let mut titulo_tabla = format!(" {} ", app.biblioteca.pestaña.nombre());
     if app.biblioteca.recientes {
-        titulo_tabla.push_str("· más recientes primero ");
+        titulo_tabla.push_str(&t!("· más recientes primero "));
     }
     if !app.biblioteca.filtro.is_empty() {
-        titulo_tabla.push_str(&format!("· filtro «{}» ", app.biblioteca.filtro));
+        titulo_tabla
+            .push_str(&t!("· filtro «%{filtro}» ", filtro = app.biblioteca.filtro).to_string());
     }
     let tabla_w = Table::new(
         filas,
@@ -219,17 +224,19 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
     )
     .header(cabecera)
     .column_spacing(2)
-    .block(bloque(&titulo_tabla).title_bottom(leyenda))
+    .block(bloque(titulo_tabla.as_str()).title_bottom(leyenda))
     .row_highlight_style(estilo_seleccion());
     f.render_stateful_widget(tabla_w, tabla, &mut app.biblioteca.tabla);
 
     if vacio {
         let texto = match (&app.estado_servidor, app.biblioteca.pestaña) {
-            (EstadoServidor::SinConexion(e), _) => format!("Sin conexión con el servidor: {e}"),
-            (EstadoServidor::Conectando, _) => "Conectando con el servidor…".into(),
-            _ if !app.biblioteca.filtro.is_empty() => "Nada coincide con el filtro.".into(),
-            (_, PestañaBiblioteca::SinIdentificar) => "Todo está identificado. ✓".into(),
-            _ => "La biblioteca está vacía.".into(),
+            (EstadoServidor::SinConexion(e), _) => {
+                t!("Sin conexión con el servidor: %{e}", e = e).to_string()
+            }
+            (EstadoServidor::Conectando, _) => t!("Conectando con el servidor…").into(),
+            _ if !app.biblioteca.filtro.is_empty() => t!("Nada coincide con el filtro.").into(),
+            (_, PestañaBiblioteca::SinIdentificar) => t!("Todo está identificado. ✓").into(),
+            _ => t!("La biblioteca está vacía.").into(),
         };
         mensaje_centrado(f, tabla, &texto);
     }
@@ -241,7 +248,8 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
     let lineas = match seleccionado {
         Some(a) => {
             let an = &a.analisis;
-            let mut datos = vec![format!("título detectado «{}»", an.busqueda())];
+            let mut datos =
+                vec![t!("título detectado «%{busqueda}»", busqueda = an.busqueda()).to_string()];
             if let Some(e) = an.episodio {
                 datos.push(match an.episodio_fin {
                     Some(fin) => format!("episodios {e}-{fin}"),
@@ -262,7 +270,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
             if let Some(c) = &a.subs {
                 let (texto, color) = etiqueta_subs(c);
                 let pistas = if c.detalle.is_empty() {
-                    "sin pistas de subtítulos".to_string()
+                    t!("sin pistas de subtítulos").to_string()
                 } else {
                     c.detalle.join(" · ")
                 };
@@ -308,17 +316,10 @@ pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App) {
     let confirmar = t.texto(C::Escribiendo, A::Confirmar);
     let ver_archivo = t.texto(C::Vincular, A::VerArchivo);
     let ayuda = match v.paso {
-        PasoVinculo::Buscar => format!(
-            " escribe para buscar · {} elegir · {confirmar} siguiente · {} ver en AniList · \
-             {ver_archivo} ver el archivo · Esc cancelar ",
-            t.principales(C::Escribiendo, &[A::Subir, A::Bajar]),
-            t.texto(C::Vincular, A::AbrirAnilist),
-        ),
-        PasoVinculo::Alcance => format!(
-            " {} alcance · números: episodio · {confirmar} vincular · {ver_archivo} ver el \
-             archivo · Esc volver ",
-            t.principales(C::Movimiento, &[A::Subir, A::Bajar]),
-        ),
+        PasoVinculo::Buscar => t!(" escribe para buscar · %{valor} elegir · %{confirmar} siguiente · %{valor2} ver en AniList · \
+             %{ver_archivo} ver el archivo · Esc cancelar ", valor = t.principales(C::Escribiendo, &[A::Subir, A::Bajar]), confirmar = confirmar, valor2 = t.texto(C::Vincular, A::AbrirAnilist), ver_archivo = ver_archivo).to_string(),
+        PasoVinculo::Alcance => t!(" %{valor} alcance · números: episodio · %{confirmar} vincular · %{ver_archivo} ver el \
+             archivo · Esc volver ", valor = t.principales(C::Movimiento, &[A::Subir, A::Bajar]), confirmar = confirmar, ver_archivo = ver_archivo).to_string(),
     };
     let exterior = bloque(titulo)
         .title_bottom(Line::from(ayuda).right_aligned())
@@ -406,26 +407,28 @@ pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App) {
                 ]),
                 None => Line::from(vec![
                     Span::styled("Ignorar: ", Style::new().fg(ACENTO)),
-                    Span::raw("no contarán como episodios ni aparecerán en «Sin identificar»"),
+                    Span::raw(t!(
+                        "no contarán como episodios ni aparecerán en «Sin identificar»"
+                    )),
                 ]),
             }];
             if v.pide_episodio() {
                 let en_nombre = v.archivo.analisis.episodio.unwrap_or(0);
                 lineas.push(Line::default());
                 lineas.push(Line::from(vec![
-                    Span::raw("Este archivo es el episodio "),
+                    Span::raw(t!("Este archivo es el episodio ")),
                     Span::styled(
                         format!(" {} ", v.episodio),
                         Style::new().fg(Color::Black).bg(ACENTO).bold(),
                     ),
-                    Span::raw(" en AniList"),
+                    Span::raw(t!(" en AniList")),
                     Span::styled(
-                        format!("  (en el nombre pone {en_nombre})"),
+                        t!("  (en el nombre pone %{en_nombre})", en_nombre = en_nombre).to_string(),
                         Style::new().dark_gray(),
                     ),
                 ]));
                 lineas.push(Line::from(Span::styled(
-                    "Cámbialo si la serie sigue numerando desde la temporada anterior.",
+                    t!("Cámbialo si la serie sigue numerando desde la temporada anterior."),
                     Style::new().dark_gray(),
                 )));
             }
@@ -477,7 +480,7 @@ fn dibujar_vista_previa(
     let bloque = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().dark_gray())
-        .title(" Vista previa ")
+        .title(t!(" Vista previa "))
         .padding(Padding::new(1, 1, 0, 0));
     let interior = bloque.inner(area);
     f.render_widget(bloque, area);
@@ -491,8 +494,10 @@ fn dibujar_vista_previa(
             Line::from(Span::styled("Ignorar", Style::new().bold())),
             Line::default(),
             Line::from(Span::styled(
-                "Para openings, endings, extras o archivos que no son de ningún anime. \
-                 No contarán como episodios ni aparecerán en «Sin identificar».",
+                t!(
+                    "Para openings, endings, extras o archivos que no son de ningún anime. \
+                 No contarán como episodios ni aparecerán en «Sin identificar»."
+                ),
                 tenue,
             )),
         ];
@@ -504,7 +509,7 @@ fn dibujar_vista_previa(
         Some(Carga::Lista(ficha)) => ficha,
         otro => {
             let estado = match otro {
-                Some(Carga::Error(e)) => format!("No se pudo cargar: {e}"),
+                Some(Carga::Error(e)) => t!("No se pudo cargar: %{e}", e = e).to_string(),
                 _ => "cargando…".into(),
             };
             let texto = vec![

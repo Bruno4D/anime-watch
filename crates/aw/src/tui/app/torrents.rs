@@ -8,14 +8,16 @@ use aw_comun::subs::{Comprobacion, Subs};
 use super::*;
 use crate::config::ConfigDescargas;
 use crate::tui::campo::Campo;
+use std::borrow::Cow;
 
 /// Cuántos de los primeros resultados se comprueban automáticamente.
 const COMPROBAR_AUTOMATICOS: usize = 8;
 /// Espera antes de comprobar el resultado seleccionado al moverse por la lista.
 const ESPERA_COMPROBAR: Duration = Duration::from_millis(300);
 /// Lo que no se puede hacer sin la interfaz web de qBittorrent.
-pub const SIN_INTERFAZ_WEB: &str =
-    "Necesita la interfaz web de qBittorrent: actívala con `aw configurar`";
+pub fn sin_interfaz_web() -> String {
+    t!("Necesita la interfaz web de qBittorrent: actívala con `aw configurar`").into()
+}
 
 /// Cada cuánto se refrescan las descargas mientras se ve la sección.
 const INTERVALO_DESCARGAS: Duration = Duration::from_secs(3);
@@ -54,21 +56,21 @@ impl OrdenTorrents {
         OrdenTorrents::Tamaño,
     ];
 
-    pub fn nombre(self) -> &'static str {
+    pub fn nombre(self) -> Cow<'static, str> {
         match self {
-            OrdenTorrents::Fecha => "fecha",
-            OrdenTorrents::Recomendado => "recomendado",
-            OrdenTorrents::Semillas => "semillas",
-            OrdenTorrents::Tamaño => "tamaño",
+            OrdenTorrents::Fecha => t!("fecha"),
+            OrdenTorrents::Recomendado => t!("recomendado"),
+            OrdenTorrents::Semillas => t!("semillas"),
+            OrdenTorrents::Tamaño => t!("tamaño"),
         }
     }
 
-    pub fn descripcion(self) -> &'static str {
+    pub fn descripcion(self) -> Cow<'static, str> {
         match self {
-            OrdenTorrents::Fecha => "lo más nuevo primero",
-            OrdenTorrents::Recomendado => "tu episodio, castellano, tus grupos y resolución",
-            OrdenTorrents::Semillas => "más semillas primero",
-            OrdenTorrents::Tamaño => "más pequeño primero",
+            OrdenTorrents::Fecha => t!("lo más nuevo primero"),
+            OrdenTorrents::Recomendado => t!("tu episodio, castellano, tus grupos y resolución"),
+            OrdenTorrents::Semillas => t!("más semillas primero"),
+            OrdenTorrents::Tamaño => t!("más pequeño primero"),
         }
     }
 }
@@ -224,7 +226,8 @@ impl App {
     /// Busca en nyaa el episodio `episodio` del anime (sin él, el siguiente por ver).
     pub(super) fn buscar_torrents_episodio(&mut self, media_id: u64, episodio: Option<u32>) {
         let Some(datos) = self.datos_anime(media_id) else {
-            return self.avisar_error("Aún no se sabe qué anime es; espera a que cargue".into());
+            return self
+                .avisar_error(t!("Aún no se sabe qué anime es; espera a que cargue").into());
         };
         let progreso = self.entrada(media_id).map_or(0, |e| e.progreso);
         // En nyaa casi todo usa el título en romaji.
@@ -249,7 +252,7 @@ impl App {
 
     pub(super) fn buscar_torrents(&mut self) {
         if self.servidor.is_none() {
-            return self.avisar_error("No hay servidor configurado".into());
+            return self.avisar_error(t!("No hay servidor configurado").into());
         }
         // Vacía = lo último publicado en nyaa.
         let consulta = self.torrents.consulta.trim().to_string();
@@ -341,12 +344,20 @@ impl App {
                         .first()
                         .is_some_and(|d| d.starts_with("pistas del vídeo"))
                 {
-                    self.avisar(format!("Cabecera del vídeo leída: {}", etiqueta_subs(c).0));
+                    self.avisar(
+                        t!(
+                            "Cabecera del vídeo leída: %{valor}",
+                            valor = etiqueta_subs(c).0
+                        )
+                        .to_string(),
+                    );
                 }
                 self.comprobado_recibido(id, Ok(c));
             }
             Err(e) => {
-                self.avisar_error(format!("No se pudo leer la cabecera del vídeo: {e}"));
+                self.avisar_error(
+                    t!("No se pudo leer la cabecera del vídeo: %{e}", e = e).to_string(),
+                );
                 // Volver a lo que dice la página.
                 self.torrents.comprobaciones.remove(&id);
                 self.comprobar_torrent(id);
@@ -427,9 +438,9 @@ impl App {
         }
         let texto = r.analisis.busqueda();
         if texto.trim().is_empty() {
-            return self.avisar_error("No se sabe de qué anime es este torrent".into());
+            return self.avisar_error(t!("No se sabe de qué anime es este torrent").into());
         }
-        self.avisar(format!("Buscando «{texto}» en AniList…"));
+        self.avisar(t!("Buscando «%{texto}» en AniList…", texto = texto).to_string());
         let cliente = self.cliente.clone();
         let tx = self.tx.clone();
         tokio::spawn(async move {
@@ -450,8 +461,12 @@ impl App {
                 self.abrir_ficha(id);
             }
             Ok(Some(_)) => {}
-            Ok(None) => self.avisar_error(format!("«{texto}» no aparece en AniList")),
-            Err(e) => self.avisar_error(format!("No se pudo buscar en AniList: {e}")),
+            Ok(None) => {
+                self.avisar_error(t!("«%{texto}» no aparece en AniList", texto = texto).to_string())
+            }
+            Err(e) => {
+                self.avisar_error(t!("No se pudo buscar en AniList: %{e}", e = e).to_string())
+            }
         }
     }
 
@@ -527,11 +542,15 @@ impl App {
     /// y la resolución del torrent seleccionado.
     fn preparar_seguir(&mut self) {
         if !self.qbit_interfaz_web {
-            return self.avisar_error(SIN_INTERFAZ_WEB.into());
+            return self.avisar_error(sin_interfaz_web());
         }
         let Some(o) = self.torrents.objetivo.clone() else {
             return self.avisar_error(
-                "Para la descarga automática, busca el anime desde la Lista o la ficha (b)".into(),
+                t!(
+                    "Para la descarga automática, busca el anime desde la Lista o la ficha (%{tecla})",
+                    tecla = self.teclado.texto(Contexto::Anime, Accion::BuscarTorrents)
+                )
+                .into(),
             );
         };
         let actual = self.seguimiento(o.media_id).cloned();
@@ -543,7 +562,7 @@ impl App {
         let (nuevo, motivo) = match &r {
             None => (
                 None,
-                Some("No hay ningún torrent seleccionado.".to_string()),
+                Some(t!("No hay ningún torrent seleccionado.").to_string()),
             ),
             Some(r) => match nuevo_seguimiento(&o, r, self.torrents.consulta.trim()) {
                 Ok(s) => (Some(s), None),
@@ -566,10 +585,7 @@ impl App {
         }
         match (self.teclado.accion(Contexto::Seguir, &t), c.nuevo, c.actual) {
             (Some(Accion::Si), Some(s), _) => {
-                let aviso = format!(
-                    "Descarga automática de «{}» ({}) desde el ep {}",
-                    s.titulo_anime, s.grupo, s.desde_episodio
-                );
+                let aviso = t!("Descarga automática de «%{titulo_anime}» (%{grupo}) desde el ep %{desde_episodio}", titulo_anime = s.titulo_anime, grupo = s.grupo, desde_episodio = s.desde_episodio).to_string();
                 // Se ve ya; el estado real llega con la siguiente recarga de la biblioteca.
                 self.seguimientos.retain(|x| x.media_id != s.media_id);
                 self.seguimientos.push(s.clone());
@@ -580,7 +596,11 @@ impl App {
             }
             (Some(Accion::Desactivar), _, Some(s)) => {
                 self.seguimientos.retain(|x| x.media_id != s.media_id);
-                let aviso = format!("Descarga automática de «{}» desactivada", s.titulo_anime);
+                let aviso = t!(
+                    "Descarga automática de «%{titulo_anime}» desactivada",
+                    titulo_anime = s.titulo_anime
+                )
+                .to_string();
                 self.al_servidor(
                     move |srv| async move { srv.dejar_de_seguir(s.media_id).await.map(|()| aviso) },
                     Mensaje::Seguido,
@@ -593,7 +613,9 @@ impl App {
     pub(super) fn seguido_recibido(&mut self, r: Result<String, String>) {
         match r {
             Ok(aviso) => self.avisar(aviso),
-            Err(e) => self.avisar_error(format!("No se pudo cambiar la descarga automática: {e}")),
+            Err(e) => self.avisar_error(
+                t!("No se pudo cambiar la descarga automática: %{e}", e = e).to_string(),
+            ),
         }
         self.refrescar_biblioteca();
     }
@@ -681,8 +703,10 @@ impl App {
             return;
         }
         match crate::config::guardar_grupos_preferidos(&grupos) {
-            Ok(()) => self.avisar("Grupos preferidos guardados".into()),
-            Err(e) => self.avisar_error(format!("No se pudieron guardar los grupos: {e:#}")),
+            Ok(()) => self.avisar(t!("Grupos preferidos guardados").into()),
+            Err(e) => self.avisar_error(
+                t!("No se pudieron guardar los grupos: %{e}", e = e : {:#}).to_string(),
+            ),
         }
     }
 
@@ -729,14 +753,14 @@ impl App {
         match r {
             Ok(()) => {
                 self.avisar(if self.qbit_interfaz_web {
-                    "Descarga añadida a qBittorrent".into()
+                    t!("Descarga añadida a qBittorrent").into()
                 } else {
-                    "Torrent enviado a qBittorrent".into()
+                    t!("Torrent enviado a qBittorrent").into()
                 });
                 self.refrescar_descargas();
                 self.refrescar_biblioteca();
             }
-            Err(e) => self.avisar_error(format!("No se pudo descargar: {e}")),
+            Err(e) => self.avisar_error(t!("No se pudo descargar: %{e}", e = e).to_string()),
         }
     }
 
@@ -852,10 +876,10 @@ fn nuevo_seguimiento(o: &Objetivo, r: &Resultado, consulta: &str) -> Result<Segu
     let grupo = a
         .grupo
         .clone()
-        .ok_or("El torrent no indica el grupo que lo publica.")?;
-    let ep = a
-        .episodio
-        .ok_or("No se sabe qué episodio es este torrent: elige uno de un episodio.")?;
+        .ok_or(t!("El torrent no indica el grupo que lo publica."))?;
+    let ep = a.episodio.ok_or(t!(
+        "No se sabe qué episodio es este torrent: elige uno de un episodio."
+    ))?;
     let desde = match a.episodio_fin {
         Some(fin) if fin > ep => fin + 1,
         _ => ep,

@@ -9,8 +9,8 @@ pub(super) fn dibujar_ficha(f: &mut Frame, app: &mut App, area: Rect) {
         Some(Carga::Lista(ficha)) => ficha.clone(),
         otro => {
             let texto = match otro {
-                Some(Carga::Error(e)) => format!("No se pudo cargar la ficha: {e}"),
-                _ => "Cargando ficha…".to_string(),
+                Some(Carga::Error(e)) => t!("No se pudo cargar la ficha: %{e}", e = e).to_string(),
+                _ => t!("Cargando ficha…").to_string(),
             };
             f.render_widget(bloque(" Ficha "), area);
             mensaje_centrado(f, area, &texto);
@@ -19,7 +19,7 @@ pub(super) fn dibujar_ficha(f: &mut Frame, app: &mut App, area: Rect) {
     };
 
     let titulo = format!(" {} ", ficha.titulo.preferido);
-    let exterior = bloque(&titulo)
+    let exterior = bloque(titulo.as_str())
         .title_bottom(
             Line::from(format!(
                 " Esc: volver · {}: salir · {}: desplazar · {} + {}: relacionados · {}: AniList ",
@@ -183,7 +183,7 @@ pub(super) fn lineas_datos(ficha: &Ficha) -> Vec<Line<'static>> {
         v.push(dato("Popularidad", p.to_string()));
     }
     if let Some(n) = crate::entradas::ultimo_emitido(ficha.proximo.as_ref()) {
-        v.push(dato("Emitido", format!("hasta el ep {n}")));
+        v.push(dato("Emitido", t!("hasta el ep %{n}", n = n).to_string()));
     }
     if let Some(p) = &ficha.proximo {
         v.push(dato("Próximo", format!("ep {}", p.episodio)));
@@ -191,7 +191,7 @@ pub(super) fn lineas_datos(ficha: &Ficha) -> Vec<Line<'static>> {
     let plataformas = ficha.donde_se_emite();
     if !plataformas.is_empty() {
         v.push(Line::default());
-        v.push(encabezado("Emitido en").to_owned());
+        v.push(encabezado(t!("Emitido en")).to_owned());
         for (web, idioma) in plataformas {
             v.push(Line::from(match idioma {
                 Some(i) => format!("• {web} ({})", textos::idioma(i)),
@@ -202,7 +202,7 @@ pub(super) fn lineas_datos(ficha: &Ficha) -> Vec<Line<'static>> {
     v
 }
 
-pub(super) fn encabezado(texto: &str) -> Line<'_> {
+pub(super) fn encabezado<'a>(texto: impl Into<Cow<'a, str>>) -> Line<'a> {
     Line::from(Span::styled(texto, Style::new().fg(ACENTO).bold()))
 }
 
@@ -227,7 +227,7 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
     let mi_lista = match app.entrada(ficha.id) {
         Some(e) => {
             let mut spans = vec![
-                Span::styled("En tu lista: ", Style::new().fg(ACENTO)),
+                Span::styled(t!("En tu lista: "), Style::new().fg(ACENTO)),
                 Span::styled(e.estado.nombre(), Style::new().bold()),
                 Span::raw(format!(" · {}", entradas::texto_progreso(e))),
             ];
@@ -250,17 +250,18 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
             Line::from(spans)
         }
         None if app.sin_guardar(ficha.id) => Line::from(Span::styled(
-            "Añadiendo a tu lista…",
+            t!("Añadiendo a tu lista…"),
             Style::new().fg(Color::Yellow),
         )),
         None => Line::from(vec![
-            Span::styled("No está en tu lista", Style::new().dark_gray()),
+            Span::styled(t!("No está en tu lista"), Style::new().dark_gray()),
             Span::styled(
-                format!(
-                    "   ({} añadir · {} torrents)",
-                    app.teclado.texto(C::Anime, A::CambiarEstado),
-                    app.teclado.texto(C::Anime, A::BuscarTorrents)
-                ),
+                t!(
+                    "   (%{valor} añadir · %{valor2} torrents)",
+                    valor = app.teclado.texto(C::Anime, A::CambiarEstado),
+                    valor2 = app.teclado.texto(C::Anime, A::BuscarTorrents)
+                )
+                .to_string(),
                 Style::new().dark_gray(),
             ),
         ]),
@@ -268,14 +269,17 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
     v.push(mi_lista);
     if let Some(d) = app.texto_descargados(ficha.id) {
         v.push(Line::from(vec![
-            Span::styled("En el servidor: ", Style::new().fg(ACENTO)),
+            Span::styled(t!("En el servidor: "), Style::new().fg(ACENTO)),
             Span::raw(format!("episodios {d}")),
-            Span::styled("   (p reproducir el siguiente)", Style::new().dark_gray()),
+            Span::styled(
+                t!("   (p reproducir el siguiente)"),
+                Style::new().dark_gray(),
+            ),
         ]));
     }
     if let Some(s) = app.seguimiento(ficha.id) {
         let mut spans = vec![
-            Span::styled("Descarga automática: ", Style::new().fg(ACENTO)),
+            Span::styled(t!("Descarga automática: "), Style::new().fg(ACENTO)),
             Span::raw(torrents::texto_seguimiento(s)),
         ];
         if let Some(e) = &s.estado {
@@ -308,7 +312,7 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
             }
         }
         _ => v.push(Line::from(Span::styled(
-            "Sin sinopsis.",
+            t!("Sin sinopsis."),
             Style::new().dark_gray(),
         ))),
     }
@@ -322,7 +326,7 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
     alternativos.extend(ficha.synonyms.iter().map(String::as_str));
     if !alternativos.is_empty() {
         v.push(Line::default());
-        v.push(encabezado("Títulos alternativos"));
+        v.push(encabezado(t!("Títulos alternativos")));
         for a in alternativos {
             v.push(Line::from(format!("• {a}")));
         }

@@ -4,6 +4,7 @@
 use aw_comun::anilist::{Catalogo, Filtros, OrdenBusqueda, PaginaBusqueda, Temporada};
 
 use super::*;
+use std::borrow::Cow;
 
 /// Espera desde la última pulsación antes de buscar (búsqueda mientras se escribe).
 const ESPERA_BUSQUEDA: Duration = Duration::from_millis(400);
@@ -26,13 +27,16 @@ const FUENTES: [&str; 8] = [
     "VIDEO_GAME",
     "OTHER",
 ];
-/// Tramos de episodios: (mínimo, máximo, texto, aclaración).
-const TRAMOS_EPISODIOS: [(Option<u32>, Option<u32>, &str, &str); 4] = [
-    (None, Some(13), "hasta 13", "una temporada o menos"),
-    (Some(14), Some(26), "de 14 a 26", "unas dos temporadas"),
-    (Some(27), Some(60), "de 27 a 60", ""),
-    (Some(61), None, "más de 60", "series largas"),
-];
+/// Tramos de episodios: (mínimo, máximo, aclaración). El texto es el de
+/// [`texto_tramo_episodios`].
+fn tramos_episodios() -> [(Option<u32>, Option<u32>, Option<Cow<'static, str>>); 4] {
+    [
+        (None, Some(13), Some(t!("una temporada o menos"))),
+        (Some(14), Some(26), Some(t!("unas dos temporadas"))),
+        (Some(27), Some(60), None),
+        (Some(61), None, Some(t!("series largas"))),
+    ]
+}
 const EMISIONES: [&str; 5] = [
     "RELEASING",
     "NOT_YET_RELEASED",
@@ -169,38 +173,38 @@ pub struct Opcion {
     pub detalle: Option<String>,
 }
 
-pub fn nombre_orden(o: OrdenBusqueda) -> &'static str {
+pub fn nombre_orden(o: OrdenBusqueda) -> Cow<'static, str> {
     match o {
-        OrdenBusqueda::Relevancia => "relevancia",
-        OrdenBusqueda::Tendencia => "tendencia",
-        OrdenBusqueda::Popularidad => "popularidad",
-        OrdenBusqueda::Nota => "nota media",
-        OrdenBusqueda::Recientes => "más recientes",
+        OrdenBusqueda::Relevancia => t!("relevancia"),
+        OrdenBusqueda::Tendencia => t!("tendencia"),
+        OrdenBusqueda::Popularidad => t!("popularidad"),
+        OrdenBusqueda::Nota => t!("nota media"),
+        OrdenBusqueda::Recientes => t!("más recientes"),
     }
 }
 
-pub fn descripcion_orden(o: OrdenBusqueda) -> &'static str {
+pub fn descripcion_orden(o: OrdenBusqueda) -> Cow<'static, str> {
     match o {
-        OrdenBusqueda::Relevancia => "lo más parecido; sin texto, tendencia",
-        OrdenBusqueda::Tendencia => "lo que más se está viendo ahora",
-        OrdenBusqueda::Popularidad => "más usuarios lo tienen en su lista",
-        OrdenBusqueda::Nota => "mejor nota media primero",
-        OrdenBusqueda::Recientes => "estrenados más recientemente",
+        OrdenBusqueda::Relevancia => t!("lo más parecido; sin texto, tendencia"),
+        OrdenBusqueda::Tendencia => t!("lo que más se está viendo ahora"),
+        OrdenBusqueda::Popularidad => t!("más usuarios lo tienen en su lista"),
+        OrdenBusqueda::Nota => t!("mejor nota media primero"),
+        OrdenBusqueda::Recientes => t!("estrenados más recientemente"),
     }
 }
 
-pub fn nombre_temporada(t: Temporada) -> &'static str {
+pub fn nombre_temporada(t: Temporada) -> Cow<'static, str> {
     match t {
-        Temporada::Winter => "Invierno",
-        Temporada::Spring => "Primavera",
-        Temporada::Summer => "Verano",
-        Temporada::Fall => "Otoño",
+        Temporada::Winter => t!("Invierno"),
+        Temporada::Spring => t!("Primavera"),
+        Temporada::Summer => t!("Verano"),
+        Temporada::Fall => t!("Otoño"),
     }
 }
 
 /// «7.5 o más» (la nota de AniList va sobre 100; se muestra sobre 10, como en la ficha).
 pub fn texto_nota_minima(n: u32) -> String {
-    format!("{:.1} o más", f64::from(n) / 10.0)
+    t!("%{nota} o más", nota = f64::from(n) / 10.0 : {:.1}).into()
 }
 
 /// Nota escrita por el usuario, sobre 100: «7», «7.5» y «7,5» van sobre 10; «75», sobre 100.
@@ -218,9 +222,9 @@ pub fn leer_nota(texto: &str) -> Option<u32> {
 pub fn texto_tramo_episodios(min: Option<u32>, max: Option<u32>) -> Option<String> {
     Some(match (min, max) {
         (None, None) => return None,
-        (None, Some(b)) => format!("hasta {b}"),
-        (Some(a), None) => format!("más de {}", a.saturating_sub(1)),
-        (Some(a), Some(b)) => format!("de {a} a {b}"),
+        (None, Some(b)) => t!("hasta %{b}", b = b).into(),
+        (Some(a), None) => t!("más de %{a}", a = a.saturating_sub(1)).into(),
+        (Some(a), Some(b)) => t!("de %{a} a %{b}", a = a, b = b).into(),
     })
 }
 
@@ -474,7 +478,7 @@ impl App {
             texto: texto.to_string(),
             detalle: detalle.map(String::from),
         };
-        let cualquiera = || op(String::new(), "cualquiera", None);
+        let cualquiera = || op(String::new(), &t!("cualquiera"), None);
         let catalogo = match &self.buscar.catalogo {
             Some(Carga::Lista(c)) => Some(c),
             _ => None,
@@ -483,10 +487,16 @@ impl App {
             FilaFiltro::Orden => OrdenBusqueda::TODOS
                 .iter()
                 .enumerate()
-                .map(|(i, &o)| op(i.to_string(), nombre_orden(o), Some(descripcion_orden(o))))
+                .map(|(i, &o)| {
+                    op(
+                        i.to_string(),
+                        &nombre_orden(o),
+                        Some(descripcion_orden(o).as_ref()),
+                    )
+                })
                 .collect(),
             FilaFiltro::Temporada => std::iter::once(cualquiera())
-                .chain(Temporada::TODAS.map(|t| op(clave_temporada(t), nombre_temporada(t), None)))
+                .chain(Temporada::TODAS.map(|t| op(clave_temporada(t), &nombre_temporada(t), None)))
                 .collect(),
             FilaFiltro::Año => std::iter::once(cualquiera())
                 .chain(
@@ -524,11 +534,11 @@ impl App {
                 )
                 .collect(),
             FilaFiltro::Episodios => std::iter::once(cualquiera())
-                .chain(TRAMOS_EPISODIOS.iter().map(|&(min, max, texto, detalle)| {
+                .chain(tramos_episodios().into_iter().map(|(min, max, detalle)| {
                     op(
                         clave_episodios(min, max),
-                        texto,
-                        (!detalle.is_empty()).then_some(detalle),
+                        &texto_tramo_episodios(min, max).unwrap_or_default(),
+                        detalle.as_deref(),
                     )
                 }))
                 .collect(),

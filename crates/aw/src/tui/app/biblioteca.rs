@@ -3,6 +3,7 @@
 use aw_comun::api::{Alcance, Vincular};
 
 use super::*;
+use std::borrow::Cow;
 
 /// Retraso entre la última tecla y la búsqueda en AniList.
 const ESPERA_BUSQUEDA: Duration = Duration::from_millis(500);
@@ -22,10 +23,10 @@ impl PestañaBiblioteca {
     pub const TODAS: [PestañaBiblioteca; 2] =
         [PestañaBiblioteca::SinIdentificar, PestañaBiblioteca::Todos];
 
-    pub fn nombre(self) -> &'static str {
+    pub fn nombre(self) -> Cow<'static, str> {
         match self {
-            PestañaBiblioteca::SinIdentificar => "Sin identificar",
-            PestañaBiblioteca::Todos => "Todos",
+            PestañaBiblioteca::SinIdentificar => t!("Sin identificar"),
+            PestañaBiblioteca::Todos => t!("Todos"),
         }
     }
 }
@@ -235,11 +236,14 @@ impl App {
                     .map(|e| e.media.titulo.preferido.clone())
                     .or(a.titulo_anime.clone())
                     .unwrap_or_else(|| a.analisis.titulo.clone());
-                let ep = a.episodio.map(|e| format!(" ep {e}")).unwrap_or_default();
+                let ep = a
+                    .episodio
+                    .map(|e| t!(" ep %{ep}", ep = e).into_owned())
+                    .unwrap_or_default();
                 let que = if c.subs == Subs::Latino {
-                    "solo latino"
+                    t!("solo latino")
                 } else {
-                    "sin español"
+                    t!("sin español")
                 };
                 sin.push(format!("«{titulo}»{ep} ({que})"));
             }
@@ -247,22 +251,25 @@ impl App {
         self.subs_vistos = Some(vistos);
         match sin.as_slice() {
             [] => {}
-            [uno] => self.avisar_error(format!("Ha llegado sin castellano: {uno}")),
-            varios => self.avisar_error(format!(
-                "Han llegado {} episodios sin castellano: {}…",
-                varios.len(),
-                varios[0]
-            )),
+            [uno] => self.avisar_error(t!("Ha llegado sin castellano: %{uno}", uno = uno).into()),
+            varios => self.avisar_error(
+                t!(
+                    "Han llegado %{n} episodios sin castellano: %{primero}…",
+                    n = varios.len(),
+                    primero = varios[0]
+                )
+                .into(),
+            ),
         }
     }
 
     pub(super) fn vinculado(&mut self, r: Result<(), String>) {
         match r {
             Ok(()) => {
-                self.avisar("Vinculado".into());
+                self.avisar(t!("Vinculado").into());
                 self.refrescar_biblioteca();
             }
-            Err(e) => self.avisar_error(format!("No se pudo vincular: {e}")),
+            Err(e) => self.avisar_error(t!("No se pudo vincular: %{e}", e = e).into()),
         }
     }
 
@@ -381,7 +388,7 @@ impl App {
                 detalle.push(a.to_string());
             }
             if let Some(n) = r.episodes {
-                detalle.push(format!("{n} eps"));
+                detalle.push(t!("%{n} eps", n = n).into());
             }
             c.push(Candidato {
                 media_id: Some(r.id),
@@ -392,7 +399,7 @@ impl App {
         }
         c.push(Candidato {
             media_id: None,
-            titulo: "Ignorar (no es un episodio: opening, extra…)".into(),
+            titulo: t!("Ignorar (no es un episodio: opening, extra…)").into(),
             detalle: String::new(),
             en_lista: false,
         });
@@ -406,7 +413,7 @@ impl App {
 
     fn abrir_vincular(&mut self) {
         if self.servidor.is_none() {
-            return self.avisar_error("No hay servidor configurado".into());
+            return self.avisar_error(t!("No hay servidor configurado").into());
         }
         let Some(archivo) = self.archivo_seleccionado().cloned() else {
             return;
@@ -499,9 +506,9 @@ impl App {
                 self.biblioteca.tabla.select(pos);
                 self.ajustar_seleccion_biblioteca();
                 self.avisar(if self.biblioteca.recientes {
-                    "Biblioteca: lo último descargado primero".into()
+                    t!("Biblioteca: lo último descargado primero").into()
                 } else {
-                    "Biblioteca: por carpeta y nombre".into()
+                    t!("Biblioteca: por carpeta y nombre").into()
                 });
             }
             Accion::CambiarVista => {
@@ -526,7 +533,9 @@ impl App {
                                 .unwrap_or_else(|| a.nombre().to_string());
                             self.reproducir(&a, id, ep, &titulo);
                         }
-                        _ => self.avisar_error("Vincula el archivo antes de reproducirlo".into()),
+                        _ => {
+                            self.avisar_error(t!("Vincula el archivo antes de reproducirlo").into())
+                        }
                     }
                 }
             }

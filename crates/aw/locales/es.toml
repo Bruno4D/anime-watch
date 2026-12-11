@@ -1,0 +1,3 @@
+# Los textos en español son las propias claves (`t!("Borrado cancelado")`): este archivo queda
+# vacío a propósito. Las traducciones van en `<idioma>.toml`, del texto en español al traducido.
+_version = 1

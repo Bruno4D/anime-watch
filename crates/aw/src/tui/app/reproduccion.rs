@@ -26,17 +26,24 @@ impl App {
     /// Abre el menú con los episodios en el servidor del anime seleccionado (o de la ficha).
     pub(super) fn elegir_episodio(&mut self) {
         let Some(i) = self.objetivo() else {
-            return self.avisar_error("Este anime no está en tu lista".into());
+            return self.avisar_error(t!("Este anime no está en tu lista").into());
         };
         if self.servidor.is_none() {
             return self.avisar_error(
-                "No hay servidor configurado: añade [servidor] a ~/.config/aw/config.toml".into(),
+                t!("No hay servidor configurado: añade [servidor] a ~/.config/aw/config.toml")
+                    .into(),
             );
         }
         let e = &self.mi_lista.entradas[i];
         let (id, titulo, progreso) = (e.media.id, e.media.titulo.preferido.clone(), e.progreso);
         let Some(eps) = self.descargados.get(&id).filter(|m| !m.is_empty()) else {
-            return self.avisar_error(format!("No hay episodios de «{titulo}» en el servidor"));
+            return self.avisar_error(
+                t!(
+                    "No hay episodios de «%{titulo}» en el servidor",
+                    titulo = titulo
+                )
+                .into(),
+            );
         };
         let opciones: Vec<OpcionEpisodio> = eps
             .iter()
@@ -123,7 +130,7 @@ impl App {
     /// Reproduce el siguiente episodio por ver del anime seleccionado (o de la ficha abierta).
     pub(super) fn reproducir_siguiente(&mut self) {
         let Some(i) = self.objetivo() else {
-            return self.avisar_error("Este anime no está en tu lista".into());
+            return self.avisar_error(t!("Este anime no está en tu lista").into());
         };
         let e = &self.mi_lista.entradas[i];
         let (id, titulo) = (e.media.id, e.media.titulo.preferido.clone());
@@ -135,13 +142,19 @@ impl App {
         };
         if self.servidor.is_none() {
             return self.avisar_error(
-                "No hay servidor configurado: añade [servidor] a ~/.config/aw/config.toml".into(),
+                t!("No hay servidor configurado: añade [servidor] a ~/.config/aw/config.toml")
+                    .into(),
             );
         }
         let Some(archivo) = self.descargados.get(&id).and_then(|m| m.get(&ep)).cloned() else {
-            return self.avisar_error(format!(
-                "El episodio {ep} de «{titulo}» no está en el servidor"
-            ));
+            return self.avisar_error(
+                t!(
+                    "El episodio %{ep} de «%{titulo}» no está en el servidor",
+                    ep = ep,
+                    titulo = titulo
+                )
+                .into(),
+            );
         };
         self.reproducir(&archivo, id, ep, &titulo);
     }
@@ -152,7 +165,7 @@ impl App {
             return;
         };
         if self.reproduciendo.is_some() {
-            return self.avisar_error("Ya hay un episodio abierto en mpv".into());
+            return self.avisar_error(t!("Ya hay un episodio abierto en mpv").into());
         }
         self.reproduciendo = Some((media_id, ep));
         let inicio = (media_id != 0)
@@ -177,12 +190,24 @@ impl App {
             .await;
         });
         let desde = inicio.map_or(String::new(), |s| {
-            format!(" (sigue en {})", posiciones::texto_tiempo(s))
+            t!(
+                " (sigue en %{tiempo})",
+                tiempo = posiciones::texto_tiempo(s)
+            )
+            .into()
         });
         if media_id == 0 {
-            self.avisar(format!("Reproduciendo «{titulo}»"));
+            self.avisar(t!("Reproduciendo «%{titulo}»", titulo = titulo).into());
         } else {
-            self.avisar(format!("Reproduciendo «{titulo}», episodio {ep}{desde}"));
+            self.avisar(
+                t!(
+                    "Reproduciendo «%{titulo}», episodio %{ep}%{desde}",
+                    titulo = titulo,
+                    ep = ep,
+                    desde = desde
+                )
+                .into(),
+            );
         }
     }
 
@@ -205,11 +230,16 @@ impl App {
         let Some(c) = self.mi_lista.marcar_visto(media_id, episodio) else {
             return;
         };
-        let estado = c.estado.map_or("", |e| e.nombre());
-        self.avisar(format!(
-            "«{}»: episodio {episodio} visto ({estado})",
-            c.titulo
-        ));
+        let estado = c.estado.map_or("".into(), |e| e.nombre());
+        self.avisar(
+            t!(
+                "«%{titulo}»: episodio %{ep} visto (%{estado})",
+                titulo = c.titulo,
+                ep = episodio,
+                estado = estado
+            )
+            .into(),
+        );
         self.reseleccionar(id_sel);
     }
 }

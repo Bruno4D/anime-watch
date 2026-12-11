@@ -8,6 +8,7 @@ use crate::tui::app::{
     nombre_temporada, texto_nota_minima, texto_tramo_episodios,
 };
 use crate::tui::teclado::Teclado;
+use std::borrow::Cow;
 
 pub(super) fn dibujar_buscar(f: &mut Frame, app: &mut App, area: Rect) {
     let [busqueda, filtros, tabla, detalle] = Layout::vertical([
@@ -78,7 +79,7 @@ pub(super) fn resumen_sin_orden(f: &Filtros) -> Vec<String> {
         v.push(format!("sin #{e}"));
     }
     if f.ocultar_en_lista {
-        v.push("sin los de tu lista".into());
+        v.push(t!("sin los de tu lista").into());
     }
     v
 }
@@ -111,15 +112,24 @@ fn dibujar_campo(f: &mut Frame, app: &App, area: Rect) {
     let pista = if b.buscando {
         "   buscando…".to_string()
     } else if b.editando {
-        format!(
-            "   {}: ver resultados · {}: moverse · Esc: dejar de escribir",
-            t.texto(C::Escribiendo, A::Confirmar),
-            t.principales(C::Escribiendo, &[A::Subir, A::Bajar])
+        t!(
+            "   %{valor}: ver resultados · %{valor2}: moverse · Esc: dejar de escribir",
+            valor = t.texto(C::Escribiendo, A::Confirmar),
+            valor2 = t.principales(C::Escribiendo, &[A::Subir, A::Bajar])
         )
+        .to_string()
     } else if b.consulta.is_empty() {
-        format!("{} buscar por nombre", t.texto(C::Buscar, A::Buscar))
+        t!(
+            "%{valor} buscar por nombre",
+            valor = t.texto(C::Buscar, A::Buscar)
+        )
+        .to_string()
     } else {
-        format!("   {} editar la búsqueda", t.texto(C::Buscar, A::Buscar))
+        t!(
+            "   %{valor} editar la búsqueda",
+            valor = t.texto(C::Buscar, A::Buscar)
+        )
+        .to_string()
     };
     spans.push(Span::styled(pista, Style::new().dark_gray()));
     f.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -132,7 +142,9 @@ fn texto_en_lista<'a>(app: &App, id: u64) -> Span<'a> {
             format!("{} {}", e.estado.nombre(), entradas::texto_progreso(e)),
             Style::new().fg(Color::Green),
         ),
-        None if app.sin_guardar(id) => Span::styled("añadiendo…", Style::new().fg(Color::Yellow)),
+        None if app.sin_guardar(id) => {
+            Span::styled(t!("añadiendo…"), Style::new().fg(Color::Yellow))
+        }
         None => Span::raw(""),
     }
 }
@@ -171,12 +183,12 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
         .collect();
 
     let cabecera = Row::new(vec![
-        Cell::from("   Título"),
+        Cell::from(t!("   Título")),
         Cell::from("Tipo"),
         Cell::from(Line::from("Eps").alignment(Alignment::Right)),
-        Cell::from("Año"),
+        Cell::from(t!("Año")),
         Cell::from(Line::from("Nota").alignment(Alignment::Right)),
-        Cell::from("En tu lista"),
+        Cell::from(t!("En tu lista")),
         Cell::from(""),
     ])
     .style(Style::new().fg(ACENTO).bold());
@@ -184,18 +196,18 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
     let vacio = filas.is_empty();
     let b = &app.buscar;
     let titulo = match b.resultados.len() {
-        0 => " Buscar en AniList ".to_string(),
-        n if b.hay_mas => format!(" Buscar en AniList · {n}+ resultados "),
-        n => format!(" Buscar en AniList · {n} resultados "),
+        0 => t!(" Buscar en AniList ").to_string(),
+        n if b.hay_mas => t!(" Buscar en AniList · %{n}+ resultados ", n = n).to_string(),
+        n => t!(" Buscar en AniList · %{n} resultados ", n = n).to_string(),
     };
-    let mut marco = bloque(&titulo);
+    let mut marco = bloque(titulo.as_str());
     if !vacio && b.buscando {
-        marco = marco.title_bottom(Line::from(" cargando más… ").right_aligned());
+        marco = marco.title_bottom(Line::from(t!(" cargando más… ")).right_aligned());
     }
     if let (false, Some(e)) = (vacio, &app.buscar.error) {
         // Quedan los resultados de antes: el error, abajo.
         marco = marco.title_bottom(Line::from(Span::styled(
-            format!(" No se pudo buscar: {e} "),
+            t!(" No se pudo buscar: %{e} ", e = e).to_string(),
             Style::new().fg(Color::Red),
         )));
     }
@@ -220,13 +232,13 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
     if vacio {
         let b = &app.buscar;
         let texto = if let Some(e) = &b.error {
-            format!("No se pudo buscar: {e}")
+            t!("No se pudo buscar: %{e}", e = e).to_string()
         } else if b.buscando {
             "Buscando…".into()
         } else if b.consulta.trim().is_empty() {
-            "Pulsa / para buscar un anime por nombre.".into()
+            t!("Pulsa / para buscar un anime por nombre.").into()
         } else {
-            "Sin resultados.".into()
+            t!("Sin resultados.").into()
         };
         mensaje_centrado(f, area, &texto);
     }
@@ -289,7 +301,7 @@ fn info(r: &ResultadoBusqueda) -> Vec<String> {
         v.push(a.to_string());
     }
     if let Some(n) = r.nota_media {
-        v.push(format!("nota media {n}%"));
+        v.push(t!("nota media %{n}%", n = n).to_string());
     }
     v.retain(|s| !s.is_empty());
     v
@@ -297,8 +309,13 @@ fn info(r: &ResultadoBusqueda) -> Vec<String> {
 
 // ---------- panel de filtros ----------
 
-fn valor_fila(f: &Filtros, fila: FilaFiltro) -> (String, Option<&'static str>) {
-    let cualquiera = || "cualquiera".to_string();
+/// Valor de una fila del panel de filtros, si es el de por defecto (se ve atenuado) y una nota.
+fn valor_fila(
+    teclado: &Teclado,
+    f: &Filtros,
+    fila: FilaFiltro,
+) -> (String, Option<Cow<'static, str>>) {
+    let cualquiera = || t!("cualquiera").to_string();
     match fila {
         FilaFiltro::Orden => (
             nombre_orden(f.orden).into(),
@@ -307,7 +324,10 @@ fn valor_fila(f: &Filtros, fila: FilaFiltro) -> (String, Option<&'static str>) {
         FilaFiltro::Temporada => (
             f.temporada
                 .map_or_else(cualquiera, |t| nombre_temporada(t).into()),
-            Some("t: la de ahora"),
+            Some(t!(
+                "%{tecla}: la de ahora",
+                tecla = teclado.texto(C::Filtros, A::Temporada)
+            )),
         ),
         FilaFiltro::Año => (f.año.map_or_else(cualquiera, |a| a.to_string()), None),
         FilaFiltro::Formato => (
@@ -353,34 +373,42 @@ fn valor_fila(f: &Filtros, fila: FilaFiltro) -> (String, Option<&'static str>) {
             con_excluidos(f.etiquetas.join(" + "), f.etiquetas_excluidas.join(", ")),
             None,
         ),
-        FilaFiltro::OcultarEnLista => (if f.ocultar_en_lista { "sí" } else { "no" }.into(), None),
+        FilaFiltro::OcultarEnLista => (
+            if f.ocultar_en_lista {
+                t!("sí")
+            } else {
+                t!("no")
+            }
+            .into(),
+            None,
+        ),
     }
 }
 
 /// «Acción + Comedia, sin Harem» (o «cualquiera» si no hay nada).
 fn con_excluidos(incluidos: String, excluidos: String) -> String {
     match (incluidos.is_empty(), excluidos.is_empty()) {
-        (true, true) => "cualquiera".into(),
+        (true, true) => t!("cualquiera").into(),
         (false, true) => incluidos,
         (true, false) => format!("sin {excluidos}"),
         (false, false) => format!("{incluidos}, sin {excluidos}"),
     }
 }
 
-fn nombre_fila(fila: FilaFiltro) -> &'static str {
+fn nombre_fila(fila: FilaFiltro) -> Cow<'static, str> {
     match fila {
-        FilaFiltro::Orden => "Orden",
-        FilaFiltro::Temporada => "Temporada",
-        FilaFiltro::Año => "Año",
-        FilaFiltro::Formato => "Formato",
-        FilaFiltro::Emision => "Emisión",
-        FilaFiltro::Pais => "País",
-        FilaFiltro::Fuente => "Fuente",
-        FilaFiltro::Episodios => "Episodios",
-        FilaFiltro::NotaMinima => "Nota mínima",
-        FilaFiltro::Generos => "Géneros",
-        FilaFiltro::Etiquetas => "Etiquetas",
-        FilaFiltro::OcultarEnLista => "Ocultar los de tu lista",
+        FilaFiltro::Orden => t!("Orden"),
+        FilaFiltro::Temporada => t!("Temporada"),
+        FilaFiltro::Año => t!("Año"),
+        FilaFiltro::Formato => t!("Formato"),
+        FilaFiltro::Emision => t!("Emisión"),
+        FilaFiltro::Pais => t!("País"),
+        FilaFiltro::Fuente => t!("Fuente"),
+        FilaFiltro::Episodios => t!("Episodios"),
+        FilaFiltro::NotaMinima => t!("Nota mínima"),
+        FilaFiltro::Generos => t!("Géneros"),
+        FilaFiltro::Etiquetas => t!("Etiquetas"),
+        FilaFiltro::OcultarEnLista => t!("Ocultar los de tu lista"),
     }
 }
 
@@ -405,7 +433,7 @@ fn dibujar_panel(f: &mut Frame, teclado: &Teclado, ed: &mut EditorFiltros) {
         " Filtros "
     };
     let marco = bloque(titulo)
-        .title_bottom(Line::from(" se aplican al cerrar (Esc) ").right_aligned())
+        .title_bottom(Line::from(t!(" se aplican al cerrar (Esc) ")).right_aligned())
         .padding(Padding::new(1, 1, 1, 0));
     let interior = marco.inner(area);
     f.render_widget(Clear, area);
@@ -421,8 +449,8 @@ fn dibujar_panel(f: &mut Frame, teclado: &Teclado, ed: &mut EditorFiltros) {
         .filas()
         .iter()
         .map(|&fila| {
-            let (valor, nota) = valor_fila(&ed.filtros, fila);
-            let estilo = if valor == "cualquiera" || valor == "no" {
+            let (valor, nota) = valor_fila(teclado, &ed.filtros, fila);
+            let estilo = if valor == t!("cualquiera") || valor == t!("no") {
                 Style::new().dark_gray()
             } else {
                 Style::new().bold()
@@ -442,14 +470,7 @@ fn dibujar_panel(f: &mut Frame, teclado: &Teclado, ed: &mut EditorFiltros) {
         .highlight_symbol("› ");
     f.render_stateful_widget(lista_w, lista, &mut ed.lista);
     f.render_widget(
-        Paragraph::new(format!(
-            "{} elegir · {} abrir · {} quitar · {} quitar todos · {} temporada actual",
-            teclado.principales(C::Movimiento, &[A::Subir, A::Bajar]),
-            teclado.texto(C::Filtros, A::Abrir),
-            teclado.texto(C::Filtros, A::Quitar),
-            teclado.texto(C::Filtros, A::QuitarTodas),
-            teclado.texto(C::Filtros, A::Temporada)
-        ))
+        Paragraph::new(t!("%{valor} elegir · %{valor2} abrir · %{valor3} quitar · %{valor4} quitar todos · %{valor5} temporada actual", valor = teclado.principales(C::Movimiento, &[A::Subir, A::Bajar]), valor2 = teclado.texto(C::Filtros, A::Abrir), valor3 = teclado.texto(C::Filtros, A::Quitar), valor4 = teclado.texto(C::Filtros, A::QuitarTodas), valor5 = teclado.texto(C::Filtros, A::Temporada)).to_string())
         .dark_gray(),
         ayuda,
     );
@@ -483,12 +504,24 @@ fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtro
     };
     let elegir = app.teclado.texto(C::Selector, A::Elegir);
     let pie = match (multiple, filtrable) {
-        _ if nota => format!(" escribe la nota (p. ej. 7.5) · {elegir}: aplicar · Esc: volver "),
+        _ if nota => t!(
+            " escribe la nota (p. ej. 7.5) · %{elegir}: aplicar · Esc: volver ",
+            elegir = elegir
+        )
+        .to_string(),
         (true, _) => format!(" {elegir}: con ✓ → sin ✗ → nada · Esc: volver "),
-        (false, true) => format!(" escribe para filtrar · {elegir}: elegir · Esc: volver "),
-        (false, false) => format!(" número o {elegir}: elegir · Esc: volver "),
+        (false, true) => t!(
+            " escribe para filtrar · %{elegir}: elegir · Esc: volver ",
+            elegir = elegir
+        )
+        .to_string(),
+        (false, false) => t!(
+            " número o %{elegir}: elegir · Esc: volver ",
+            elegir = elegir
+        )
+        .to_string(),
     };
-    let marco = bloque(&titulo)
+    let marco = bloque(titulo.as_str())
         .title_bottom(Line::from(pie).right_aligned())
         .padding(Padding::new(1, 1, u16::from(!filtrable), 0));
     let interior = marco.inner(area);
@@ -510,7 +543,9 @@ fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtro
     if multiple {
         let aviso = match &app.buscar.catalogo {
             Some(Carga::Lista(_)) => None,
-            Some(Carga::Error(e)) => Some(format!("No se pudo cargar la lista: {e}")),
+            Some(Carga::Error(e)) => {
+                Some(t!("No se pudo cargar la lista: %{e}", e = e).to_string())
+            }
             _ => Some("Cargando…".to_string()),
         };
         if let Some(texto) = aviso {
