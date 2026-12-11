@@ -148,12 +148,18 @@ fn dibujar_automaticas(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(tabla, interior);
 }
 
-pub(super) fn dibujar_editor_grupos(f: &mut Frame, ed: &mut EditorGrupos) {
+pub(super) fn dibujar_editor_grupos(f: &mut Frame, t: &Teclado, ed: &mut EditorGrupos) {
     let alto = (ed.grupos.len().max(1) as u16 + 8).min(f.area().height.saturating_sub(2));
     let area = centrado(f.area(), 64.min(f.area().width.saturating_sub(4)), alto);
     f.render_widget(Clear, area);
     let bloque = bloque(" Grupos preferidos ").title_bottom(
-        Line::from(" a añadir · d quitar · Shift+↑/↓ mover · Esc guardar ").right_aligned(),
+        Line::from(format!(
+            " {} añadir · {} quitar · {} mover · Esc guardar ",
+            t.texto(C::Grupos, A::Añadir),
+            t.texto(C::Grupos, A::Quitar),
+            t.principales(C::Grupos, &[A::MoverArriba, A::MoverAbajo])
+        ))
+        .right_aligned(),
     );
     let interior = bloque.inner(area);
     f.render_widget(bloque, area);
@@ -174,7 +180,11 @@ pub(super) fn dibujar_editor_grupos(f: &mut Frame, ed: &mut EditorGrupos) {
     );
     if ed.grupos.is_empty() {
         f.render_widget(
-            Paragraph::new("Ninguno todavía: pulsa a para añadir (p. ej. Erai-raws).").dark_gray(),
+            Paragraph::new(format!(
+                "Ninguno todavía: pulsa {} para añadir (p. ej. Erai-raws).",
+                t.texto(C::Grupos, A::Añadir)
+            ))
+            .dark_gray(),
             lista,
         );
     } else {
@@ -196,14 +206,22 @@ pub(super) fn dibujar_editor_grupos(f: &mut Frame, ed: &mut EditorGrupos) {
         let mut spans = vec![Span::styled("Nuevo: ", Style::new().fg(ACENTO))];
         spans.extend(campo.spans(Style::new().bold(), Some(Style::new().fg(ACENTO))));
         spans.push(Span::styled(
-            "  Intro añadir · Esc cancelar",
+            format!(
+                "  {} añadir · Esc cancelar",
+                t.texto(C::Escribiendo, A::Confirmar)
+            ),
             Style::new().dark_gray(),
         ));
         f.render_widget(Paragraph::new(Line::from(spans)), entrada);
     }
 }
 
-pub(super) fn dibujar_confirmar_seguir(f: &mut Frame, c: &ConfirmarSeguir, comprobando: bool) {
+pub(super) fn dibujar_confirmar_seguir(
+    f: &mut Frame,
+    t: &Teclado,
+    c: &ConfirmarSeguir,
+    comprobando: bool,
+) {
     let mut lineas = vec![
         Line::from(Span::styled(c.titulo_anime.clone(), Style::new().bold())),
         Line::default(),
@@ -272,16 +290,17 @@ pub(super) fn dibujar_confirmar_seguir(f: &mut Frame, c: &ConfirmarSeguir, compr
     }
     let mut teclas = Vec::new();
     if c.nuevo.is_some() {
-        teclas.push(if c.actual.is_some() {
-            "Intro cambiar"
+        let que = if c.actual.is_some() {
+            "cambiar"
         } else {
-            "Intro activar"
-        });
+            "activar"
+        };
+        teclas.push(format!("{} {que}", t.texto(C::Seguir, A::Si)));
     }
     if c.actual.is_some() {
-        teclas.push("d desactivar");
+        teclas.push(format!("{} desactivar", t.texto(C::Seguir, A::Desactivar)));
     }
-    teclas.push("otra tecla: cancelar");
+    teclas.push("otra tecla: cancelar".into());
     let alto = lineas.len() as u16 + 7;
     let bloque = bloque(" Descarga automática ")
         .title_bottom(Line::from(format!(" {} ", teclas.join(" · "))).right_aligned());
@@ -296,21 +315,33 @@ fn dibujar_busqueda(f: &mut Frame, app: &App, area: Rect) {
         Style::new().bold(),
         t.editando.then(|| Style::new().fg(ACENTO)),
     ));
+    let k = &app.teclado;
     if t.editando {
         spans.push(Span::styled(
-            "   Intro: buscar · Esc: cancelar",
+            format!(
+                "   {}: buscar · Esc: cancelar",
+                k.texto(C::Escribiendo, A::Confirmar)
+            ),
             Style::new().dark_gray(),
         ));
     } else if t.buscando {
         spans.push(Span::styled("   buscando…", Style::new().dark_gray()));
     } else if t.consulta.is_empty() {
         spans.push(Span::styled(
-            "lo último publicado · / buscar (o b desde la Lista)",
+            format!(
+                "lo último publicado · {} buscar (o {} desde la Lista)",
+                k.texto(C::Torrents, A::Buscar),
+                k.texto(C::Anime, A::BuscarTorrents)
+            ),
             Style::new().dark_gray(),
         ));
     } else {
         spans.push(Span::styled(
-            "   / nueva búsqueda · e editar",
+            format!(
+                "   {} nueva búsqueda · {} editar",
+                k.texto(C::Torrents, A::Buscar),
+                k.texto(C::Torrents, A::EditarBusqueda)
+            ),
             Style::new().dark_gray(),
         ));
     }
@@ -431,9 +462,10 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
     ]);
     let vacio = filas.is_empty();
     let titulo = format!(
-        " Resultados ({}) · por {} (o) ",
+        " Resultados ({}) · por {} ({}) ",
         t.resultados.len(),
-        t.orden.nombre()
+        t.orden.nombre(),
+        app.teclado.texto(C::Torrents, A::Orden)
     );
     let tabla = Table::new(
         filas,
@@ -519,7 +551,11 @@ fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
     if r.remake {
         datos.push("remake".into());
     }
-    datos.push("Intro descargar · a ver en nyaa".into());
+    datos.push(format!(
+        "{} descargar · {} ver en nyaa",
+        app.teclado.texto(C::Torrents, A::Descargar),
+        app.teclado.texto(C::Torrents, A::AbrirNyaa)
+    ));
     lineas.push(Line::from(Span::styled(
         datos.join(" · "),
         Style::new().dark_gray(),
@@ -597,7 +633,12 @@ fn dibujar_descargas(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(tabla, interior);
 }
 
-pub(super) fn dibujar_confirmar_descarga(f: &mut Frame, c: &ConfirmarDescarga, comprobando: bool) {
+pub(super) fn dibujar_confirmar_descarga(
+    f: &mut Frame,
+    t: &Teclado,
+    c: &ConfirmarDescarga,
+    comprobando: bool,
+) {
     let r = &c.resultado;
     let (texto_subs, color_subs) = etiqueta_subs(&c.comprobacion);
     let mut lineas = vec![
@@ -644,8 +685,12 @@ pub(super) fn dibujar_confirmar_descarga(f: &mut Frame, c: &ConfirmarDescarga, c
     }
     let alto = lineas.len() as u16 + 4;
     let bloque = bloque(" Descargar con qBittorrent ").title_bottom(
-        Line::from(" Intro descargar · a ver en nyaa · cualquier otra tecla: cancelar ")
-            .right_aligned(),
+        Line::from(format!(
+            " {} descargar · {} ver en nyaa · cualquier otra tecla: cancelar ",
+            t.texto(C::Descargar, A::Si),
+            t.texto(C::Descargar, A::AbrirNyaa)
+        ))
+        .right_aligned(),
     );
     dibujar_dialogo(f, bloque, lineas, 110, alto, true);
 }

@@ -21,8 +21,17 @@ pub(super) fn dibujar_ficha(f: &mut Frame, app: &mut App, area: Rect) {
     let titulo = format!(" {} ", ficha.titulo.preferido);
     let exterior = bloque(&titulo)
         .title_bottom(
-            Line::from(" Esc: volver · q: salir · ↑/↓: desplazar · ←/→ + Intro: relacionados · a: AniList ")
-                .right_aligned(),
+            Line::from(format!(
+                " Esc: volver · {}: salir · {}: desplazar · {} + {}: relacionados · {}: AniList ",
+                app.teclado.texto(C::Ficha, A::Cerrar),
+                app.teclado
+                    .principales(C::Movimiento, &[A::Subir, A::Bajar]),
+                app.teclado
+                    .principales(C::Ficha, &[A::Anterior, A::Siguiente]),
+                app.teclado.texto(C::Ficha, A::Abrir),
+                app.teclado.texto(C::Anime, A::AbrirAnilist)
+            ))
+            .right_aligned(),
         )
         .padding(Padding::new(2, 2, 1, 0));
     let interior = exterior.inner(area);
@@ -229,7 +238,13 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
                 )));
             }
             spans.push(Span::styled(
-                "   (+/- episodio · e estado · s nota)",
+                format!(
+                    "   ({} episodio · {} estado · {} nota)",
+                    app.teclado
+                        .principales(C::Anime, &[A::EpisodioSiguiente, A::EpisodioAnterior]),
+                    app.teclado.texto(C::Anime, A::CambiarEstado),
+                    app.teclado.texto(C::Anime, A::Puntuar)
+                ),
                 Style::new().dark_gray(),
             ));
             Line::from(spans)
@@ -240,7 +255,14 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
         )),
         None => Line::from(vec![
             Span::styled("No está en tu lista", Style::new().dark_gray()),
-            Span::styled("   (e añadir · b torrents)", Style::new().dark_gray()),
+            Span::styled(
+                format!(
+                    "   ({} añadir · {} torrents)",
+                    app.teclado.texto(C::Anime, A::CambiarEstado),
+                    app.teclado.texto(C::Anime, A::BuscarTorrents)
+                ),
+                Style::new().dark_gray(),
+            ),
         ]),
     };
     v.push(mi_lista);

@@ -60,9 +60,10 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
             .sum();
         Some(Span::styled(
             format!(
-                "◆ {} marcado(s), {} · d borrar ",
+                "◆ {} marcado(s), {} · {} borrar ",
                 app.biblioteca.marcados.len(),
-                crate::servidor::texto_tamaño(bytes)
+                crate::servidor::texto_tamaño(bytes),
+                app.teclado.texto(C::Biblioteca, A::Borrar)
             ),
             Style::new().fg(Color::Red),
         ))
@@ -303,13 +304,21 @@ pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App) {
         PasoVinculo::Buscar => " Vincular archivo · 1/2: elegir anime ",
         PasoVinculo::Alcance => " Vincular archivo · 2/2: confirmar ",
     };
+    let t = &app.teclado;
+    let confirmar = t.texto(C::Escribiendo, A::Confirmar);
+    let ver_archivo = t.texto(C::Vincular, A::VerArchivo);
     let ayuda = match v.paso {
-        PasoVinculo::Buscar => {
-            " escribe para buscar · ↑/↓ elegir · Intro siguiente · Ctrl+A ver en AniList · Ctrl+P ver el archivo · Esc cancelar "
-        }
-        PasoVinculo::Alcance => {
-            " ↑/↓ alcance · números: episodio · Intro vincular · Ctrl+P ver el archivo · Esc volver "
-        }
+        PasoVinculo::Buscar => format!(
+            " escribe para buscar · {} elegir · {confirmar} siguiente · {} ver en AniList · \
+             {ver_archivo} ver el archivo · Esc cancelar ",
+            t.principales(C::Escribiendo, &[A::Subir, A::Bajar]),
+            t.texto(C::Vincular, A::AbrirAnilist),
+        ),
+        PasoVinculo::Alcance => format!(
+            " {} alcance · números: episodio · {confirmar} vincular · {ver_archivo} ver el \
+             archivo · Esc volver ",
+            t.principales(C::Movimiento, &[A::Subir, A::Bajar]),
+        ),
     };
     let exterior = bloque(titulo)
         .title_bottom(Line::from(ayuda).right_aligned())

@@ -20,6 +20,7 @@ use super::app::{
     App, Carga, Confirmacion, ElegirEpisodio, EstadoServidor, Grupo, Modo, Orden, OrdenTorrents,
     Portada, Seccion,
 };
+use super::teclado::{Accion as A, Contexto as C, Teclado};
 use aw_comun::api::PlanOrganizar;
 
 mod biblioteca;
@@ -80,6 +81,8 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
     dibujar_barra(f, app, barra);
 
     let en_lista = app.objetivo_en_lista();
+    let teclado = app.teclado.clone();
+    let t = &*teclado;
     match &mut app.modo {
         Modo::Estado(estado) => {
             let titulo = if en_lista {
@@ -119,26 +122,26 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
             f.render_widget(p, area);
         }
         Modo::Vincular(_) => biblioteca::dibujar_vincular(f, app),
-        Modo::Confirmar(c) => dibujar_confirmacion(f, c),
-        Modo::Grupos(ed) => torrents::dibujar_editor_grupos(f, ed),
-        Modo::Organizar(p) => dibujar_plan_organizar(f, p),
+        Modo::Confirmar(c) => dibujar_confirmacion(f, t, c),
+        Modo::Grupos(ed) => torrents::dibujar_editor_grupos(f, t, ed),
+        Modo::Organizar(p) => dibujar_plan_organizar(f, t, p),
         Modo::Seguir(c) => {
             let comprobando = c.torrent.is_some_and(|id| app.torrents.comprobando(id));
-            torrents::dibujar_confirmar_seguir(f, c, comprobando)
+            torrents::dibujar_confirmar_seguir(f, t, c, comprobando)
         }
         Modo::Descargar(c) => {
             let comprobando = app.torrents.comprobando(c.resultado.id);
-            torrents::dibujar_confirmar_descarga(f, c, comprobando)
+            torrents::dibujar_confirmar_descarga(f, t, c, comprobando)
         }
         Modo::Filtros(_) => buscar::dibujar_filtros(f, app),
-        Modo::Episodios(m) => dibujar_episodios(f, m),
+        Modo::Episodios(m) => dibujar_episodios(f, t, m),
         Modo::Ayuda => teclas::dibujar_ayuda(f, app),
         Modo::Normal | Modo::Filtro => {}
     }
 }
 
 /// Menú para gestionar los episodios descargados.
-fn dibujar_episodios(f: &mut Frame, m: &mut ElegirEpisodio) {
+fn dibujar_episodios(f: &mut Frame, t: &Teclado, m: &mut ElegirEpisodio) {
     let total = f.area();
     let ancho = total.width.saturating_sub(4).min(110);
     let alto = (m.opciones.len() as u16 + 2).min(total.height.saturating_sub(4));
@@ -178,9 +181,13 @@ fn dibujar_episodios(f: &mut Frame, m: &mut ElegirEpisodio) {
     let lista = List::new(items)
         .block(
             bloque(&titulo).title_bottom(
-                Line::from(
-                    " Intro ver · espacio/* marcar · d borrar · x borrar vistos · Esc cerrar ",
-                )
+                Line::from(format!(
+                    " {} ver · {} marcar · {} borrar · {} borrar vistos · Esc cerrar ",
+                    t.texto(C::Episodios, A::Reproducir),
+                    t.principales(C::Episodios, &[A::Marcar, A::MarcarTodos]),
+                    t.texto(C::Episodios, A::Borrar),
+                    t.texto(C::Episodios, A::BorrarVistos),
+                ))
                 .right_aligned(),
             ),
         )
@@ -381,7 +388,10 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
                 .spans(Style::new(), Some(Style::new().fg(ACENTO))),
         );
         spans.push(Span::styled(
-            "   Intro: aceptar · Esc: borrar",
+            format!(
+                "   {}: aceptar · Esc: borrar",
+                app.teclado.texto(C::Escribiendo, A::Confirmar)
+            ),
             Style::new().dark_gray(),
         ));
         Line::from(spans)
@@ -425,7 +435,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
     );
 }
 
-fn dibujar_plan_organizar(f: &mut Frame, p: &PlanOrganizar) {
+fn dibujar_plan_organizar(f: &mut Frame, t: &Teclado, p: &PlanOrganizar) {
     // Cuántos archivos van a cada carpeta.
     let mut carpetas: Vec<(String, usize)> = Vec::new();
     for m in &p.movimientos {
@@ -488,12 +498,17 @@ fn dibujar_plan_organizar(f: &mut Frame, p: &PlanOrganizar) {
         )));
     }
     let alto = (lineas.len() as u16 + 6).min(f.area().height.saturating_sub(2));
-    let bloque = bloque(" Organizar la biblioteca ")
-        .title_bottom(Line::from(" s mover · cualquier otra tecla: cancelar ").right_aligned());
+    let bloque = bloque(" Organizar la biblioteca ").title_bottom(
+        Line::from(format!(
+            " {} mover · cualquier otra tecla: cancelar ",
+            t.texto(C::Confirmar, A::Si)
+        ))
+        .right_aligned(),
+    );
     dibujar_dialogo(f, bloque, lineas, 100, alto, true);
 }
 
-fn dibujar_confirmacion(f: &mut Frame, c: &Confirmacion) {
+fn dibujar_confirmacion(f: &mut Frame, t: &Teclado, c: &Confirmacion) {
     let mut lineas = vec![
         Line::from(Span::styled(c.titulo.clone(), Style::new().bold())),
         Line::default(),
@@ -516,7 +531,10 @@ fn dibujar_confirmacion(f: &mut Frame, c: &Confirmacion) {
         .title(" Borrar del servidor ")
         .title_bottom(
             Line::from(vec![
-                Span::styled(" s ", Style::new().fg(Color::Black).bg(Color::Red).bold()),
+                Span::styled(
+                    format!(" {} ", t.texto(C::Confirmar, A::Si)),
+                    Style::new().fg(Color::Black).bg(Color::Red).bold(),
+                ),
                 Span::raw(" borrar · cualquier otra tecla: cancelar "),
             ])
             .right_aligned(),

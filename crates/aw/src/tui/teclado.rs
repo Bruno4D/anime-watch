@@ -429,6 +429,47 @@ pub struct Combo {
 }
 
 impl Combo {
+    /// Cómo se enseña: «Intro», «Ctrl+W», «G», «↑», «espacio».
+    pub fn texto(&self) -> String {
+        let mut t = String::new();
+        if self.mods.contains(KeyModifiers::CONTROL) {
+            t.push_str("Ctrl+");
+        }
+        if self.mods.contains(KeyModifiers::ALT) {
+            t.push_str("Alt+");
+        }
+        if self.mods.contains(KeyModifiers::SHIFT) {
+            t.push_str("Mayús+");
+        }
+        let ctrl_o_alt = self
+            .mods
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        match self.code {
+            KeyCode::Char(' ') => t.push_str("espacio"),
+            // Ctrl+W, como se suele escribir.
+            KeyCode::Char(c) if ctrl_o_alt => t.extend(c.to_uppercase()),
+            KeyCode::Char(c) => t.push(c),
+            KeyCode::Enter => t.push_str("Intro"),
+            KeyCode::Tab => t.push_str("Tab"),
+            KeyCode::BackTab => t.push_str("Mayús+Tab"),
+            KeyCode::Backspace => t.push_str("Retroceso"),
+            KeyCode::Delete => t.push_str("Supr"),
+            KeyCode::Insert => t.push_str("Insert"),
+            KeyCode::Up => t.push('↑'),
+            KeyCode::Down => t.push('↓'),
+            KeyCode::Left => t.push('←'),
+            KeyCode::Right => t.push('→'),
+            KeyCode::Home => t.push_str("Inicio"),
+            KeyCode::End => t.push_str("Fin"),
+            KeyCode::PageUp => t.push_str("RePág"),
+            KeyCode::PageDown => t.push_str("AvPág"),
+            KeyCode::F(n) => t.push_str(&format!("F{n}")),
+            KeyCode::Esc => t.push_str("Esc"),
+            otra => t.push_str(&format!("{otra:?}")),
+        }
+        t
+    }
+
     /// La tecla pulsada. Con letras y símbolos la Mayús ya va en el carácter («G»), así que no
     /// se guarda aparte; Mayús+Tab llega como `BackTab`.
     pub fn de(t: &KeyEvent) -> Combo {
@@ -497,23 +538,85 @@ impl Combo {
 /// Las teclas en uso: las de fábrica (más adelante, con los cambios de la configuración).
 pub struct Teclado {
     mapa: HashMap<(Contexto, Combo), Accion>,
+    /// Teclas de cada acción, en orden (la primera es la que se enseña en la barra).
+    teclas: HashMap<(Contexto, Accion), Vec<Combo>>,
 }
 
 impl Default for Teclado {
     fn default() -> Self {
         let mut mapa = HashMap::new();
+        let mut teclas: HashMap<_, Vec<_>> = HashMap::new();
         for def in DEFS {
             for t in def.teclas {
                 let combo =
                     Combo::leer(t).unwrap_or_else(|| panic!("tecla de fábrica mal escrita: {t}"));
                 mapa.insert((def.contexto, combo), def.accion);
+                teclas
+                    .entry((def.contexto, def.accion))
+                    .or_default()
+                    .push(combo);
             }
         }
-        Teclado { mapa }
+        Teclado { mapa, teclas }
     }
 }
 
+/// Lo que se enseña cuando una acción no tiene ninguna tecla.
+pub const SIN_TECLA: &str = "—";
+
 impl Teclado {
+    /// Teclas de una acción, en orden.
+    pub fn teclas(&self, contexto: Contexto, accion: Accion) -> &[Combo] {
+        self.teclas
+            .get(&(contexto, accion))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// La tecla principal de una acción, para las pistas («Intro: ver ficha»).
+    pub fn texto(&self, contexto: Contexto, accion: Accion) -> String {
+        self.teclas(contexto, accion)
+            .first()
+            .map_or_else(|| SIN_TECLA.into(), Combo::texto)
+    }
+
+    /// Todas las teclas de una acción, para la ayuda («Intro  i»).
+    pub fn todas(&self, contexto: Contexto, accion: Accion) -> String {
+        let v: Vec<_> = self
+            .teclas(contexto, accion)
+            .iter()
+            .map(Combo::texto)
+            .collect();
+        if v.is_empty() {
+            SIN_TECLA.into()
+        } else {
+            v.join("  ")
+        }
+    }
+
+    /// Acciones que van juntas («←/→  h/l»): si tienen las mismas teclas, emparejadas; si
+    /// no, la principal de cada una («+/-»).
+    pub fn juntas(&self, contexto: Contexto, acciones: &[Accion]) -> String {
+        let listas: Vec<_> = acciones.iter().map(|&a| self.teclas(contexto, a)).collect();
+        let n = listas[0].len();
+        if n > 0 && listas.iter().all(|l| l.len() == n) {
+            (0..n)
+                .map(|i| {
+                    let v: Vec<_> = listas.iter().map(|l| l[i].texto()).collect();
+                    v.join("/")
+                })
+                .collect::<Vec<_>>()
+                .join("  ")
+        } else {
+            self.principales(contexto, acciones)
+        }
+    }
+
+    /// La principal de cada acción, separadas por «/» («↑/↓»).
+    pub fn principales(&self, contexto: Contexto, acciones: &[Accion]) -> String {
+        let v: Vec<_> = acciones.iter().map(|&a| self.texto(contexto, a)).collect();
+        v.join("/")
+    }
+
     /// Acción de esa tecla en ese contexto. Si con Mayús no hay ninguna, se prueba sin ella
     /// (Mayús+← mueve el cursor igual que ←).
     pub fn accion(&self, contexto: Contexto, t: &KeyEvent) -> Option<Accion> {
@@ -622,6 +725,22 @@ mod tests {
         assert_eq!(Combo::leer("f13"), None);
         assert_eq!(Combo::leer("hiper+a"), None);
         assert_eq!(Combo::leer("nada"), None);
+    }
+
+    #[test]
+    fn textos_de_las_teclas() {
+        let t = Teclado::default();
+        assert_eq!(t.todas(C::Lista, A::AbrirFicha), "Intro  i");
+        assert_eq!(t.juntas(C::Lista, &[A::Anterior, A::Siguiente]), "←/→  h/l");
+        assert_eq!(
+            t.juntas(C::Anime, &[A::EpisodioSiguiente, A::EpisodioAnterior]),
+            "+/-"
+        );
+        assert_eq!(t.texto(C::Campo, A::BorrarPalabra), "Ctrl+W");
+        assert_eq!(t.texto(C::Global, A::SeccionAnterior), "Mayús+Tab");
+        assert_eq!(t.texto(C::Grupos, A::MoverArriba), "Mayús+↑");
+        assert_eq!(t.texto(C::Biblioteca, A::Marcar), "espacio");
+        assert_eq!(t.texto(C::Lista, A::Desactivar), SIN_TECLA);
     }
 
     #[test]

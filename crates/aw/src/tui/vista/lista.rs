@@ -246,7 +246,13 @@ pub(super) fn dibujar_detalle(f: &mut Frame, app: &App, area: Rect) {
     let lineas = vec![
         Line::from(vec![
             Span::styled(t.preferido.clone(), Style::new().bold()),
-            Span::styled("   Intro: ver ficha", Style::new().dark_gray()),
+            Span::styled(
+                format!(
+                    "   {}: ver ficha",
+                    app.teclado.texto(C::Lista, A::AbrirFicha)
+                ),
+                Style::new().dark_gray(),
+            ),
         ]),
         Line::from(Span::styled(
             alternativos.join(" · "),

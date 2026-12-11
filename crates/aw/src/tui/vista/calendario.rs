@@ -96,7 +96,13 @@ pub(super) fn dibujar_calendario(f: &mut Frame, app: &mut App, area: Rect) {
         Span::styled("■", Style::new().fg(COLOR_DISPONIBLE)),
         Span::styled(" emitido sin descargar ", Style::new().dark_gray()),
     ]);
-    let pista = Line::from(" ←/→ semana · t hoy ").right_aligned();
+    let t = &app.teclado;
+    let pista = Line::from(format!(
+        " {} semana · {} hoy ",
+        t.principales(C::Calendario, &[A::Anterior, A::Siguiente]),
+        t.texto(C::Calendario, A::Hoy)
+    ))
+    .right_aligned();
 
     let mensaje = match &c.datos {
         None | Some(Carga::Cargando) => Some("Cargando el calendario de AniList…".to_string()),

@@ -7,6 +7,7 @@ use crate::tui::app::{
     EditorFiltros, FilaFiltro, Selector, descripcion_orden, elegida, excluida, nombre_orden,
     nombre_temporada, texto_nota_minima, texto_tramo_episodios,
 };
+use crate::tui::teclado::Teclado;
 
 pub(super) fn dibujar_buscar(f: &mut Frame, app: &mut App, area: Rect) {
     let [busqueda, filtros, tabla, detalle] = Layout::vertical([
@@ -87,7 +88,12 @@ fn dibujar_resumen(f: &mut Frame, app: &App, area: Rect) {
         Span::styled(" Filtros: ", Style::new().fg(ACENTO).bold()),
         Span::raw(resumen(&app.buscar.filtros).join(" · ")),
         Span::styled(
-            "   f: cambiar · t: temporada · o: orden",
+            format!(
+                "   {}: cambiar · {}: temporada · {}: orden",
+                app.teclado.texto(C::Buscar, A::Filtros),
+                app.teclado.texto(C::Buscar, A::Temporada),
+                app.teclado.texto(C::Buscar, A::Orden)
+            ),
             Style::new().dark_gray(),
         ),
     ]);
@@ -101,14 +107,19 @@ fn dibujar_campo(f: &mut Frame, app: &App, area: Rect) {
         Style::new().bold(),
         b.editando.then(|| Style::new().fg(ACENTO)),
     ));
+    let t = &app.teclado;
     let pista = if b.buscando {
-        "   buscando…"
+        "   buscando…".to_string()
     } else if b.editando {
-        "   Intro: ver resultados · ↑/↓: moverse · Esc: dejar de escribir"
+        format!(
+            "   {}: ver resultados · {}: moverse · Esc: dejar de escribir",
+            t.texto(C::Escribiendo, A::Confirmar),
+            t.principales(C::Escribiendo, &[A::Subir, A::Bajar])
+        )
     } else if b.consulta.is_empty() {
-        "/ buscar por nombre"
+        format!("{} buscar por nombre", t.texto(C::Buscar, A::Buscar))
     } else {
-        "   / editar la búsqueda"
+        format!("   {} editar la búsqueda", t.texto(C::Buscar, A::Buscar))
     };
     spans.push(Span::styled(pista, Style::new().dark_gray()));
     f.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -227,11 +238,18 @@ fn dibujar_detalle_resultado(f: &mut Frame, app: &App, area: Rect) {
         f.render_widget(bloque, area);
         return;
     };
-    let pista = if app.entrada(r.id).is_some() {
-        "   Intro: ficha · e: estado · b: torrents"
-    } else {
-        "   Intro: ficha · e: añadir a tu lista · b: torrents"
-    };
+    let t = &app.teclado;
+    let pista = format!(
+        "   {}: ficha · {}: {} · {}: torrents",
+        t.texto(C::Buscar, A::AbrirFicha),
+        t.texto(C::Anime, A::CambiarEstado),
+        if app.entrada(r.id).is_some() {
+            "estado"
+        } else {
+            "añadir a tu lista"
+        },
+        t.texto(C::Anime, A::BuscarTorrents)
+    );
     let lineas = vec![
         Line::from(vec![
             Span::styled(r.titulo.preferido.clone(), Style::new().bold()),
@@ -371,14 +389,14 @@ pub(super) fn dibujar_filtros(f: &mut Frame, app: &mut App) {
     let Modo::Filtros(mut ed) = std::mem::replace(&mut app.modo, Modo::Normal) else {
         return;
     };
-    dibujar_panel(f, &mut ed);
+    dibujar_panel(f, &app.teclado, &mut ed);
     if let Some(s) = ed.selector.as_mut() {
         dibujar_selector(f, app, s, &ed.filtros);
     }
     app.modo = Modo::Filtros(ed);
 }
 
-fn dibujar_panel(f: &mut Frame, ed: &mut EditorFiltros) {
+fn dibujar_panel(f: &mut Frame, teclado: &Teclado, ed: &mut EditorFiltros) {
     let filas = ed.filas().len() as u16;
     let area = centrado(f.area(), 78, filas + 6);
     let titulo = if ed.en_lista {
@@ -424,8 +442,15 @@ fn dibujar_panel(f: &mut Frame, ed: &mut EditorFiltros) {
         .highlight_symbol("› ");
     f.render_stateful_widget(lista_w, lista, &mut ed.lista);
     f.render_widget(
-        Paragraph::new("↑/↓ elegir · Intro abrir · x quitar · X quitar todos · t temporada actual")
-            .dark_gray(),
+        Paragraph::new(format!(
+            "{} elegir · {} abrir · {} quitar · {} quitar todos · {} temporada actual",
+            teclado.principales(C::Movimiento, &[A::Subir, A::Bajar]),
+            teclado.texto(C::Filtros, A::Abrir),
+            teclado.texto(C::Filtros, A::Quitar),
+            teclado.texto(C::Filtros, A::QuitarTodas),
+            teclado.texto(C::Filtros, A::Temporada)
+        ))
+        .dark_gray(),
         ayuda,
     );
 }
@@ -456,11 +481,12 @@ fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtro
         (0, e) => format!(" {que} · {e} sin "),
         (i, e) => format!(" {que} · {i} con, {e} sin "),
     };
+    let elegir = app.teclado.texto(C::Selector, A::Elegir);
     let pie = match (multiple, filtrable) {
-        _ if nota => " escribe la nota (p. ej. 7.5) · Intro: aplicar · Esc: volver ",
-        (true, _) => " Intro: con ✓ → sin ✗ → nada · Esc: volver ",
-        (false, true) => " escribe para filtrar · Intro: elegir · Esc: volver ",
-        (false, false) => " número o Intro: elegir · Esc: volver ",
+        _ if nota => format!(" escribe la nota (p. ej. 7.5) · {elegir}: aplicar · Esc: volver "),
+        (true, _) => format!(" {elegir}: con ✓ → sin ✗ → nada · Esc: volver "),
+        (false, true) => format!(" escribe para filtrar · {elegir}: elegir · Esc: volver "),
+        (false, false) => format!(" número o {elegir}: elegir · Esc: volver "),
     };
     let marco = bloque(&titulo)
         .title_bottom(Line::from(pie).right_aligned())
