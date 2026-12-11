@@ -511,28 +511,28 @@ impl App {
                 .chain(
                     FORMATOS
                         .iter()
-                        .map(|x| op(x.to_string(), crate::textos::formato(x), None)),
+                        .map(|x| op(x.to_string(), &crate::textos::formato(x), None)),
                 )
                 .collect(),
             FilaFiltro::Emision => std::iter::once(cualquiera())
                 .chain(
                     EMISIONES
                         .iter()
-                        .map(|x| op(x.to_string(), crate::textos::emision(x), None)),
+                        .map(|x| op(x.to_string(), &crate::textos::emision(x), None)),
                 )
                 .collect(),
             FilaFiltro::Pais => std::iter::once(cualquiera())
                 .chain(
                     PAISES
                         .iter()
-                        .map(|x| op(x.to_string(), crate::textos::pais(x), None)),
+                        .map(|x| op(x.to_string(), &crate::textos::pais(x), None)),
                 )
                 .collect(),
             FilaFiltro::Fuente => std::iter::once(cualquiera())
                 .chain(
                     FUENTES
                         .iter()
-                        .map(|x| op(x.to_string(), crate::textos::fuente(x), None)),
+                        .map(|x| op(x.to_string(), &crate::textos::fuente(x), None)),
                 )
                 .collect(),
             FilaFiltro::Episodios => std::iter::once(cualquiera())
@@ -556,7 +556,7 @@ impl App {
             FilaFiltro::Generos => catalogo.map_or_else(Vec::new, |c| {
                 c.generos
                     .iter()
-                    .map(|g| op(g.clone(), crate::textos::genero(g), None))
+                    .map(|g| op(g.clone(), &crate::textos::genero(g), None))
                     .collect()
             }),
             FilaFiltro::Etiquetas => catalogo.map_or_else(Vec::new, |c| {

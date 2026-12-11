@@ -34,14 +34,14 @@ fn ruta_info() -> Result<PathBuf> {
 fn abrir_cerrojo() -> Result<File> {
     let datos = dir_datos()?;
     std::fs::create_dir_all(&datos)
-        .with_context(|| format!("no se pudo crear {}", datos.display()))?;
+        .with_context(|| t!("no se pudo crear %{datos}", datos = datos.display()).to_string())?;
     let ruta = datos.join("servidor.lock");
     OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(&ruta)
-        .with_context(|| format!("no se pudo abrir {}", ruta.display()))
+        .with_context(|| t!("no se pudo abrir %{ruta}", ruta = ruta.display()).to_string())
 }
 
 /// Para la interfaz: usa el servidor local que ya esté en marcha (`aw servidor` u otro `aw`)
@@ -69,16 +69,19 @@ pub async fn conectar(c: &ConfigLocal) -> Result<ConfigServidor> {
                 }
                 if tokio::time::Instant::now() >= limite {
                     bail!(
-                        "hay otro servidor local en marcha, pero no responde; mira {} o, si \
-                         está como servicio, `{}`",
-                        ruta_registro()?.display(),
-                        crate::servicio::como_ver_registro()
+                        "{}",
+                        t!(
+                            "hay otro servidor local en marcha, pero no responde; mira %{ruta_registro} o, si \
+                         está como servicio, `%{como_ver_registro}`",
+                            ruta_registro = ruta_registro()?.display(),
+                            como_ver_registro = crate::servicio::como_ver_registro()
+                        )
                     );
                 }
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         }
-        Err(TryLockError::Error(e)) => Err(e).context("no se pudo comprobar el servidor local"),
+        Err(TryLockError::Error(e)) => Err(e).context(t!("no se pudo comprobar el servidor local")),
     }
 }
 
@@ -124,9 +127,12 @@ async fn preparar(
     let biblioteca = expandir(&c.biblioteca);
     if !biblioteca.is_dir() {
         bail!(
-            "la biblioteca {} ([local] en {}) no existe o no es una carpeta",
-            biblioteca.display(),
-            config::ruta_config()?.display()
+            "{}",
+            t!(
+                "la biblioteca %{biblioteca} ([local] en %{ruta_config}) no existe o no es una carpeta",
+                biblioteca = biblioteca.display(),
+                ruta_config = config::ruta_config()?.display()
+            )
         );
     }
     let token = aw_servidor::generar_token()?;
@@ -153,7 +159,7 @@ async fn preparar(
     })?;
     let escucha = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
-        .context("no se pudo abrir un puerto local para el servidor")?;
+        .context(t!("no se pudo abrir un puerto local para el servidor"))?;
     let dir = escucha.local_addr()?;
     info!("servidor local en http://{dir}");
     let conexion = ConfigServidor {
@@ -181,7 +187,7 @@ fn iniciar_registro(terminal: bool) -> Result<()> {
             .create(true)
             .append(true)
             .open(&ruta)
-            .with_context(|| format!("no se pudo abrir {}", ruta.display()))?;
+            .with_context(|| t!("no se pudo abrir %{ruta}", ruta = ruta.display()).to_string())?;
         base.with_ansi(false)
             .with_writer(Mutex::new(archivo))
             .try_init()

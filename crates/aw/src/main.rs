@@ -70,7 +70,10 @@ async fn main() -> Result<()> {
             let sesion = match Sesion::cargar()? {
                 Some(sesion) => sesion,
                 None => {
-                    println!("¡Bienvenido a aw! Primero, inicia sesión en AniList.\n");
+                    println!(
+                        "{}",
+                        t!("¡Bienvenido a aw! Primero, inicia sesión en AniList.\n")
+                    );
                     iniciar_sesion().await?
                 }
             };
@@ -87,9 +90,12 @@ async fn main() -> Result<()> {
         Some(Orden::Configurar) => {
             configurar::ejecutar().await?;
             if Sesion::cargar()?.is_none() {
-                println!("\nFalta iniciar sesión en AniList: ejecuta `aw login`.");
+                println!(
+                    "{}",
+                    t!("\nFalta iniciar sesión en AniList: ejecuta `aw login`.")
+                );
             } else {
-                println!("\nListo. Ejecuta `aw` para abrir la interfaz.");
+                println!("{}", t!("\nListo. Ejecuta `aw` para abrir la interfaz."));
             }
             Ok(())
         }
@@ -97,15 +103,16 @@ async fn main() -> Result<()> {
         Some(Orden::Login) => login().await,
         Some(Orden::Logout) => {
             if Sesion::borrar()? {
-                println!("Sesión cerrada.");
+                println!("{}", t!("Sesión cerrada."));
             } else {
-                println!("No había ninguna sesión iniciada.");
+                println!("{}", t!("No había ninguna sesión iniciada."));
             }
             Ok(())
         }
         Some(Orden::Lista { estado }) => {
-            let estado = Estado::desde_texto(&estado)
-                .with_context(|| format!("estado desconocido: «{estado}»"))?;
+            let estado = Estado::desde_texto(&estado).with_context(|| {
+                t!("estado desconocido: «%{estado}»", estado = estado).to_string()
+            })?;
             mostrar_lista(sesion_obligatoria()?, estado).await
         }
         Some(Orden::Progreso { anime, episodio }) => {
@@ -121,8 +128,11 @@ async fn conexion(mut config: Config) -> Result<Config> {
     };
     if config.servidor.is_some() {
         bail!(
-            "en {} hay [servidor] y [local] a la vez; deja solo uno",
-            config::ruta_config()?.display()
+            "{}",
+            t!(
+                "en %{ruta_config} hay [servidor] y [local] a la vez; deja solo uno",
+                ruta_config = config::ruta_config()?.display()
+            )
         );
     }
     #[cfg(feature = "local")]
@@ -133,7 +143,12 @@ async fn conexion(mut config: Config) -> Result<Config> {
     #[cfg(not(feature = "local"))]
     {
         let _ = local;
-        bail!("este aw se compiló sin el modo local; quita [local] o compila con --features local")
+        bail!(
+            "{}",
+            t!(
+                "este aw se compiló sin el modo local; quita [local] o compila con --features local"
+            )
+        )
     }
 }
 
@@ -142,7 +157,10 @@ async fn servidor_local() -> Result<()> {
     let config = Config::cargar()?;
     let Some(local) = config.local else {
         bail!(
-            "`aw servidor` es para el modo local y no hay [local] en la configuración; ejecuta `aw configurar`"
+            "{}",
+            t!(
+                "`aw servidor` es para el modo local y no hay [local] en la configuración; ejecuta `aw configurar`"
+            )
         );
     };
     #[cfg(feature = "local")]
@@ -152,7 +170,7 @@ async fn servidor_local() -> Result<()> {
     #[cfg(not(feature = "local"))]
     {
         let _ = local;
-        bail!("este aw se compiló sin el modo local")
+        bail!("{}", t!("este aw se compiló sin el modo local"))
     }
 }
 
@@ -176,7 +194,7 @@ pub fn abrir_url(url: &str) {
 }
 
 fn sesion_obligatoria() -> Result<Sesion> {
-    Sesion::cargar()?.context("no has iniciado sesión; ejecuta `aw login`")
+    Sesion::cargar()?.context(t!("no has iniciado sesión; ejecuta `aw login`"))
 }
 
 pub(crate) fn preguntar(texto: &str) -> Result<String> {
@@ -196,11 +214,14 @@ async fn login() -> Result<()> {
     let config = Config::cargar()?;
     if config.servidor.is_none() && config.local.is_none() {
         println!(
-            "Para ver y descargar episodios, ejecuta `aw configurar` (biblioteca en este PC o \
+            "{}",
+            t!(
+                "Para ver y descargar episodios, ejecuta `aw configurar` (biblioteca en este PC o \
              en un servidor). Solo con la lista: `aw`."
+            )
         );
     } else {
-        println!("Ejecuta `aw` para abrir la interfaz.");
+        println!("{}", t!("Ejecuta `aw` para abrir la interfaz."));
     }
     Ok(())
 }
@@ -214,25 +235,37 @@ async fn iniciar_sesion() -> Result<Sesion> {
         .unwrap_or_else(|| CLIENTE_ANILIST.to_string());
 
     let url = anilist::url_autorizacion(&client_id);
-    println!("Abre este enlace, autoriza la aplicación y copia el token que aparece:\n  {url}\n");
+    println!(
+        "{}",
+        t!(
+            "Abre este enlace, autoriza la aplicación y copia el token que aparece:\n  %{url}\n",
+            url = url
+        )
+    );
     // Intentar abrir el navegador; si falla, el usuario tiene el enlace.
     abrir_url(&url);
 
     let token = preguntar("Token: ")?;
     if token.is_empty() {
-        bail!("no se ha introducido ningún token");
+        bail!("{}", t!("no se ha introducido ningún token"));
     }
     let usuario = Cliente::new(Some(token.clone()))
         .yo()
         .await
-        .context("no se pudo verificar el token")?;
+        .context(t!("no se pudo verificar el token"))?;
     let sesion = Sesion {
         token,
         usuario_id: usuario.id,
         usuario: usuario.nombre.clone(),
     };
     sesion.guardar()?;
-    println!("¡Hola, {}! Sesión guardada.", usuario.nombre);
+    println!(
+        "{}",
+        t!(
+            "¡Hola, %{nombre}! Sesión guardada.",
+            nombre = usuario.nombre
+        )
+    );
     Ok(sesion)
 }
 
@@ -243,7 +276,10 @@ async fn mostrar_lista(sesion: Sesion, estado: Estado) -> Result<()> {
     entradas.retain(|e| e.estado == estado);
     entradas.sort_by_key(|e| e.media.titulo.preferido.to_lowercase());
     if entradas.is_empty() {
-        println!("No hay nada en «{}».", estado.nombre());
+        println!(
+            "{}",
+            t!("No hay nada en «%{nombre}».", nombre = estado.nombre())
+        );
         return Ok(());
     }
     println!("{} ({})", estado.nombre(), entradas.len());
@@ -269,29 +305,45 @@ async fn progreso(sesion: Sesion, anime: &str, episodio: &str) -> Result<()> {
     let entradas = cliente.lista(sesion.usuario_id).await?;
     let encontrados = entradas::buscar(&entradas, anime);
     let mut entrada = match encontrados.as_slice() {
-        [] => bail!("ningún anime de tu lista coincide con «{anime}»"),
+        [] => bail!(
+            "{}",
+            t!(
+                "ningún anime de tu lista coincide con «%{anime}»",
+                anime = anime
+            )
+        ),
         [e] => (*e).clone(),
         varios => {
-            eprintln!("«{anime}» coincide con varios anime; sé más específico o usa el id:");
+            eprintln!(
+                "{}",
+                t!(
+                    "«%{anime}» coincide con varios anime; sé más específico o usa el id:",
+                    anime = anime
+                )
+            );
             for e in varios {
                 eprintln!("  {:>7}  {}", e.media.id, e.media.titulo.preferido);
             }
-            bail!("búsqueda ambigua");
+            bail!("{}", t!("búsqueda ambigua"));
         }
     };
     let actual = i64::from(entrada.progreso);
     let nuevo = if let Some(n) = episodio.strip_prefix('+') {
-        actual + n.parse::<i64>().context("número no válido")?
+        actual + n.parse::<i64>().context(t!("número no válido"))?
     } else if let Some(n) = episodio.strip_prefix('-') {
-        actual - n.parse::<i64>().context("número no válido")?
+        actual - n.parse::<i64>().context(t!("número no válido"))?
     } else {
-        episodio.parse::<i64>().context("número no válido")?
+        episodio.parse::<i64>().context(t!("número no válido"))?
     };
     let titulo = entrada.media.titulo.preferido.clone();
     let Some(cambios) = entradas::cambiar_progreso(&mut entrada, nuevo) else {
         println!(
-            "{titulo}: sin cambios ({}).",
-            entradas::texto_progreso(&entrada)
+            "{}",
+            t!(
+                "%{titulo}: sin cambios (%{valor}).",
+                titulo = titulo,
+                valor = entradas::texto_progreso(&entrada)
+            )
         );
         return Ok(());
     };

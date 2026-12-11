@@ -11,7 +11,7 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
 fn dirs() -> Result<ProjectDirs> {
-    ProjectDirs::from("", "", "aw").context("no se pudo determinar el directorio personal")
+    ProjectDirs::from("", "", "aw").context(t!("no se pudo determinar el directorio personal"))
 }
 
 pub fn ruta_config() -> Result<PathBuf> {
@@ -151,10 +151,15 @@ impl Config {
         let ruta = ruta_config()?;
         match fs::read_to_string(&ruta) {
             Ok(texto) => toml::from_str(&texto).with_context(|| {
-                format!("error en el archivo de configuración {}", ruta.display())
+                t!(
+                    "error en el archivo de configuración %{ruta}",
+                    ruta = ruta.display()
+                )
+                .to_string()
             }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
-            Err(e) => Err(e).with_context(|| format!("no se pudo leer {}", ruta.display())),
+            Err(e) => Err(e)
+                .with_context(|| t!("no se pudo leer %{ruta}", ruta = ruta.display()).to_string()),
         }
     }
 }
@@ -172,10 +177,18 @@ pub fn editar(cambio: impl FnOnce(&str) -> Result<String>) -> Result<()> {
     let texto = match fs::read_to_string(&ruta) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e).with_context(|| format!("no se pudo leer {}", ruta.display())),
+        Err(e) => {
+            return Err(e)
+                .with_context(|| t!("no se pudo leer %{ruta}", ruta = ruta.display()).to_string());
+        }
     };
-    let nuevo = cambio(&texto)
-        .with_context(|| format!("error en el archivo de configuración {}", ruta.display()))?;
+    let nuevo = cambio(&texto).with_context(|| {
+        t!(
+            "error en el archivo de configuración %{ruta}",
+            ruta = ruta.display()
+        )
+        .to_string()
+    })?;
     // Privado: puede contener el token del servidor o la contraseña de qBittorrent.
     escribir(&ruta, nuevo.as_bytes(), true)
 }
@@ -186,7 +199,7 @@ fn con_grupos_preferidos(texto: &str, grupos: &[String]) -> Result<String> {
         .entry("descargas")
         .or_insert_with(toml_edit::table)
         .as_table_like_mut()
-        .context("«descargas» no es una tabla")?;
+        .context(t!("«descargas» no es una tabla"))?;
     let lista: toml_edit::Array = grupos.iter().map(String::as_str).collect();
     tabla.insert("grupos_preferidos", toml_edit::value(lista));
     Ok(doc.to_string())
@@ -204,7 +217,7 @@ impl Sesion {
         let ruta = ruta_sesion()?;
         match fs::read_to_string(&ruta) {
             Ok(texto) => Ok(Some(
-                serde_json::from_str(&texto).context("sesión corrupta; ejecuta `aw login`")?,
+                serde_json::from_str(&texto).context(t!("sesión corrupta; ejecuta `aw login`"))?,
             )),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.into()),
@@ -311,7 +324,7 @@ pub fn escribir(ruta: &PathBuf, datos: &[u8], privado: bool) -> Result<()> {
         }
         let mut f = opts
             .open(&tmp)
-            .with_context(|| format!("no se pudo escribir {}", tmp.display()))?;
+            .with_context(|| t!("no se pudo escribir %{tmp}", tmp = tmp.display()).to_string())?;
         // `mode` solo cuenta al crear: si quedó un temporal de antes, ajustarlo también.
         #[cfg(unix)]
         if privado {

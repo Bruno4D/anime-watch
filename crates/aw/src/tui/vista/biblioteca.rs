@@ -588,7 +588,7 @@ fn dibujar_vista_previa(
         lineas.push(Line::from(Span::styled(estudios.join(", "), tenue)));
     }
     if !ficha.genres.is_empty() {
-        let generos: Vec<&str> = ficha.genres.iter().map(|g| textos::genero(g)).collect();
+        let generos: Vec<_> = ficha.genres.iter().map(|g| textos::genero(g)).collect();
         lineas.push(Line::from(Span::styled(generos.join(" · "), tenue)));
     }
     if let Some(d) = ficha

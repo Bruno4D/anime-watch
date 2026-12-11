@@ -39,23 +39,27 @@ impl Instalacion {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => {
-                return Err(e).with_context(|| format!("no se pudo leer {}", self.conf.display()));
+                return Err(e).with_context(|| {
+                    t!("no se pudo leer %{conf}", conf = self.conf.display()).to_string()
+                });
             }
         };
         if !texto.is_empty() {
             let copia = std::path::PathBuf::from(format!("{}.antes-de-aw", self.conf.display()));
             if !copia.exists() {
-                std::fs::write(&copia, &texto)
-                    .with_context(|| format!("no se pudo escribir {}", copia.display()))?;
+                std::fs::write(&copia, &texto).with_context(|| {
+                    t!("no se pudo escribir %{copia}", copia = copia.display()).to_string()
+                })?;
             }
         }
         let (nuevo, puerto) = con_interfaz_web(&texto);
         if let Some(dir) = self.conf.parent() {
             std::fs::create_dir_all(dir)
-                .with_context(|| format!("no se pudo crear {}", dir.display()))?;
+                .with_context(|| t!("no se pudo crear %{dir}", dir = dir.display()).to_string())?;
         }
-        std::fs::write(&self.conf, nuevo)
-            .with_context(|| format!("no se pudo escribir {}", self.conf.display()))?;
+        std::fs::write(&self.conf, nuevo).with_context(|| {
+            t!("no se pudo escribir %{conf}", conf = self.conf.display()).to_string()
+        })?;
         Ok(format!("http://127.0.0.1:{puerto}"))
     }
 
@@ -64,7 +68,7 @@ impl Instalacion {
         self.programa
             .orden()
             .spawn()
-            .context("no se pudo abrir qBittorrent")?;
+            .context(t!("no se pudo abrir qBittorrent"))?;
         Ok(())
     }
 }

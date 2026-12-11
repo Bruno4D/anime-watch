@@ -1,142 +1,160 @@
-//! Traducciones al español de los valores que devuelve AniList y limpieza de texto.
+//! Traducciones de los valores que devuelve AniList y limpieza de texto.
 
-pub fn genero(g: &str) -> &str {
+use std::borrow::Cow;
+
+pub fn genero(g: &str) -> Cow<'_, str> {
     match g {
-        "Action" => "Acción",
-        "Adventure" => "Aventura",
-        "Comedy" => "Comedia",
-        "Drama" => "Drama",
-        "Ecchi" => "Ecchi",
-        "Fantasy" => "Fantasía",
-        "Hentai" => "Hentai",
-        "Horror" => "Terror",
-        "Mahou Shoujo" => "Mahou shoujo",
-        "Mecha" => "Mecha",
-        "Music" => "Música",
-        "Mystery" => "Misterio",
-        "Psychological" => "Psicológico",
-        "Romance" => "Romance",
-        "Sci-Fi" => "Ciencia ficción",
-        "Slice of Life" => "Recuentos de la vida",
-        "Sports" => "Deportes",
-        "Supernatural" => "Sobrenatural",
-        "Thriller" => "Suspense",
-        otro => otro,
+        "Action" => t!("Acción"),
+        "Adventure" => t!("Aventura"),
+        "Comedy" => t!("Comedia"),
+        "Drama" => t!("Drama"),
+        "Ecchi" => t!("Ecchi"),
+        "Fantasy" => t!("Fantasía"),
+        "Hentai" => t!("Hentai"),
+        "Horror" => t!("Terror"),
+        "Mahou Shoujo" => t!("Mahou shoujo"),
+        "Mecha" => t!("Mecha"),
+        "Music" => t!("Música"),
+        "Mystery" => t!("Misterio"),
+        "Psychological" => t!("Psicológico"),
+        "Romance" => t!("Romance"),
+        "Sci-Fi" => t!("Ciencia ficción"),
+        "Slice of Life" => t!("Recuentos de la vida"),
+        "Sports" => t!("Deportes"),
+        "Supernatural" => t!("Sobrenatural"),
+        "Thriller" => t!("Suspense"),
+        otro => otro.into(),
     }
 }
 
-pub fn temporada(s: &str) -> &str {
+pub fn temporada(s: &str) -> Cow<'_, str> {
     match s {
-        "WINTER" => "Invierno",
-        "SPRING" => "Primavera",
-        "SUMMER" => "Verano",
-        "FALL" => "Otoño",
-        otro => otro,
+        "WINTER" => t!("Invierno"),
+        "SPRING" => t!("Primavera"),
+        "SUMMER" => t!("Verano"),
+        "FALL" => t!("Otoño"),
+        otro => otro.into(),
     }
 }
 
-pub fn fuente(s: &str) -> &str {
+pub fn fuente(s: &str) -> Cow<'_, str> {
     match s {
-        "ORIGINAL" => "Original",
-        "MANGA" => "Manga",
-        "LIGHT_NOVEL" => "Novela ligera",
-        "VISUAL_NOVEL" => "Novela visual",
-        "VIDEO_GAME" => "Videojuego",
-        "NOVEL" => "Novela",
-        "DOUJINSHI" => "Doujinshi",
-        "ANIME" => "Anime",
-        "WEB_NOVEL" => "Novela web",
-        "LIVE_ACTION" => "Acción real",
-        "GAME" => "Juego",
-        "COMIC" => "Cómic",
-        "MULTIMEDIA_PROJECT" => "Proyecto multimedia",
-        "PICTURE_BOOK" => "Libro ilustrado",
-        _ => "Otra",
+        "ORIGINAL" => t!("Original"),
+        "MANGA" => t!("Manga"),
+        "LIGHT_NOVEL" => t!("Novela ligera"),
+        "VISUAL_NOVEL" => t!("Novela visual"),
+        "VIDEO_GAME" => t!("Videojuego"),
+        "NOVEL" => t!("Novela"),
+        "DOUJINSHI" => t!("Doujinshi"),
+        "ANIME" => t!("Anime"),
+        "WEB_NOVEL" => t!("Novela web"),
+        "LIVE_ACTION" => t!("Acción real"),
+        "GAME" => t!("Juego"),
+        "COMIC" => t!("Cómic"),
+        "MULTIMEDIA_PROJECT" => t!("Proyecto multimedia"),
+        "PICTURE_BOOK" => t!("Libro ilustrado"),
+        _ => t!("Otra"),
     }
 }
 
-pub fn relacion(s: &str) -> &str {
+pub fn relacion(s: &str) -> Cow<'_, str> {
     match s {
-        "PREQUEL" => "Precuela",
-        "SEQUEL" => "Secuela",
-        "PARENT" => "Historia principal",
-        "SIDE_STORY" => "Historia paralela",
-        "SPIN_OFF" => "Spin-off",
-        "ALTERNATIVE" => "Versión alternativa",
-        "ADAPTATION" => "Adaptación",
-        "SOURCE" => "Fuente",
-        "SUMMARY" => "Resumen",
-        "CHARACTER" => "Personajes",
-        "COMPILATION" => "Recopilación",
-        "CONTAINS" => "Contiene",
-        _ => "Otra",
+        "PREQUEL" => t!("Precuela"),
+        "SEQUEL" => t!("Secuela"),
+        "PARENT" => t!("Historia principal"),
+        "SIDE_STORY" => t!("Historia paralela"),
+        "SPIN_OFF" => t!("Spin-off"),
+        "ALTERNATIVE" => t!("Versión alternativa"),
+        "ADAPTATION" => t!("Adaptación"),
+        "SOURCE" => t!("Fuente"),
+        "SUMMARY" => t!("Resumen"),
+        "CHARACTER" => t!("Personajes"),
+        "COMPILATION" => t!("Recopilación"),
+        "CONTAINS" => t!("Contiene"),
+        _ => t!("Otra"),
     }
 }
 
-pub fn formato(s: &str) -> &str {
+pub fn formato(s: &str) -> Cow<'_, str> {
     match s {
-        "TV" => "TV",
-        "TV_SHORT" => "TV corto",
-        "MOVIE" => "Película",
-        "SPECIAL" => "Especial",
-        "OVA" => "OVA",
-        "ONA" => "ONA",
-        "MUSIC" => "Música",
-        "MANGA" => "Manga",
-        "NOVEL" => "Novela",
-        "ONE_SHOT" => "One-shot",
-        _ => "-",
+        "TV" => t!("TV"),
+        "TV_SHORT" => t!("TV corto"),
+        "MOVIE" => t!("Película"),
+        "SPECIAL" => t!("Especial"),
+        "OVA" => t!("OVA"),
+        "ONA" => t!("ONA"),
+        "MUSIC" => t!("Música"),
+        "MANGA" => t!("Manga"),
+        "NOVEL" => t!("Novela"),
+        "ONE_SHOT" => t!("One-shot"),
+        _ => "-".into(),
     }
 }
 
-pub fn pais(s: &str) -> &str {
+pub fn pais(s: &str) -> Cow<'_, str> {
     match s {
-        "JP" => "Japón",
-        "CN" => "China",
-        "KR" => "Corea del Sur",
-        "TW" => "Taiwán",
-        _ => s,
+        "JP" => t!("Japón"),
+        "CN" => t!("China"),
+        "KR" => t!("Corea del Sur"),
+        "TW" => t!("Taiwán"),
+        _ => s.into(),
     }
 }
 
 /// Idioma de un enlace de AniList (viene en inglés).
-pub fn idioma(s: &str) -> &str {
+pub fn idioma(s: &str) -> Cow<'_, str> {
     match s {
-        "Japanese" => "japonés",
-        "English" => "inglés",
-        "Spanish" => "español",
-        "Portuguese" => "portugués",
-        "French" => "francés",
-        "German" => "alemán",
-        "Italian" => "italiano",
-        "Chinese" => "chino",
-        "Korean" => "coreano",
-        "Russian" => "ruso",
-        "Arabic" => "árabe",
-        _ => s,
+        "Japanese" => t!("japonés"),
+        "English" => t!("inglés"),
+        "Spanish" => t!("español"),
+        "Portuguese" => t!("portugués"),
+        "French" => t!("francés"),
+        "German" => t!("alemán"),
+        "Italian" => t!("italiano"),
+        "Chinese" => t!("chino"),
+        "Korean" => t!("coreano"),
+        "Russian" => t!("ruso"),
+        "Arabic" => t!("árabe"),
+        _ => s.into(),
     }
 }
 
-pub fn emision(s: &str) -> &str {
+pub fn emision(s: &str) -> Cow<'_, str> {
     match s {
-        "FINISHED" => "Finalizado",
-        "RELEASING" => "En emisión",
-        "NOT_YET_RELEASED" => "Sin estrenar",
-        "CANCELLED" => "Cancelado",
-        "HIATUS" => "En pausa",
-        _ => "-",
+        "FINISHED" => t!("Finalizado"),
+        "RELEASING" => t!("En emisión"),
+        "NOT_YET_RELEASED" => t!("Sin estrenar"),
+        "CANCELLED" => t!("Cancelado"),
+        "HIATUS" => t!("En pausa"),
+        _ => "-".into(),
     }
 }
 
-const MESES: [&str; 12] = [
-    "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
-];
+/// Mes abreviado (1 = enero).
+fn mes(m: u32) -> Cow<'static, str> {
+    match m {
+        1 => t!("ene"),
+        2 => t!("feb"),
+        3 => t!("mar"),
+        4 => t!("abr"),
+        5 => t!("may"),
+        6 => t!("jun"),
+        7 => t!("jul"),
+        8 => t!("ago"),
+        9 => t!("sep"),
+        10 => t!("oct"),
+        11 => t!("nov"),
+        _ => t!("dic"),
+    }
+}
 
 pub fn fecha(f: &aw_comun::anilist::Fecha) -> Option<String> {
     let año = f.year?;
     Some(match (f.month, f.day) {
-        (Some(m @ 1..=12), Some(d)) => format!("{d} {} {año}", MESES[m as usize - 1]),
-        (Some(m @ 1..=12), None) => format!("{} {año}", MESES[m as usize - 1]),
+        (Some(m @ 1..=12), Some(d)) => {
+            t!("%{d} %{mes} %{año}", d = d, mes = mes(m), año = año).into()
+        }
+        (Some(m @ 1..=12), None) => t!("%{mes} %{año}", mes = mes(m), año = año).into(),
         _ => año.to_string(),
     })
 }
@@ -176,7 +194,7 @@ pub fn limpiar_descripcion(html: &str) -> String {
         if b < a {
             break;
         }
-        texto.replace_range(a..b + 2, "[spoiler oculto]");
+        texto.replace_range(a..b + 2, &t!("[spoiler oculto]"));
     }
 
     let texto = texto

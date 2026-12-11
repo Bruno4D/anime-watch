@@ -113,7 +113,10 @@ impl MiLista {
             .map(|(id, p)| (*id, p.cambios.clone()))
             .collect();
         if let Err(e) = config::guardar_pendientes(&pendientes) {
-            eprintln!("No se pudieron guardar los cambios pendientes: {e:#}");
+            eprintln!(
+                "{}",
+                t!("No se pudieron guardar los cambios pendientes: %{e}", e = e : {:#})
+            );
         }
         let _ = config::guardar_cache_lista(&self.entradas);
         pendientes.len()

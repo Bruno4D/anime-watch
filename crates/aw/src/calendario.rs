@@ -4,30 +4,38 @@
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, ZonedDateTime};
+use std::borrow::Cow;
 
-const DIAS: [&str; 7] = [
-    "lunes",
-    "martes",
-    "miércoles",
-    "jueves",
-    "viernes",
-    "sábado",
-    "domingo",
-];
-const MESES: [&str; 12] = [
-    "enero",
-    "febrero",
-    "marzo",
-    "abril",
-    "mayo",
-    "junio",
-    "julio",
-    "agosto",
-    "septiembre",
-    "octubre",
-    "noviembre",
-    "diciembre",
-];
+/// Día de la semana (0 = lunes).
+fn dia(n: usize) -> Cow<'static, str> {
+    match n {
+        0 => t!("lunes"),
+        1 => t!("martes"),
+        2 => t!("miércoles"),
+        3 => t!("jueves"),
+        4 => t!("viernes"),
+        5 => t!("sábado"),
+        _ => t!("domingo"),
+    }
+}
+
+/// Nombre del mes (1 = enero).
+fn mes_largo(n: usize) -> Cow<'static, str> {
+    match n {
+        1 => t!("enero"),
+        2 => t!("febrero"),
+        3 => t!("marzo"),
+        4 => t!("abril"),
+        5 => t!("mayo"),
+        6 => t!("junio"),
+        7 => t!("julio"),
+        8 => t!("agosto"),
+        9 => t!("septiembre"),
+        10 => t!("octubre"),
+        11 => t!("noviembre"),
+        _ => t!("diciembre"),
+    }
+}
 
 /// Zona horaria con la que se dibuja el calendario.
 pub struct Reloj {
@@ -97,12 +105,12 @@ impl Reloj {
         let d = self.fecha(ts);
         let nombre = format!(
             "{} {}",
-            DIAS[d.weekday().to_monday_zero_offset() as usize],
+            dia(d.weekday().to_monday_zero_offset() as usize),
             d.day()
         );
         match self.dia(ts) - self.dia(ahora) {
-            0 => format!("hoy · {nombre}"),
-            1 => format!("mañana · {nombre}"),
+            0 => t!("hoy · %{nombre}", nombre = nombre).to_string(),
+            1 => t!("mañana · %{nombre}", nombre = nombre).to_string(),
             -1 => format!("ayer · {nombre}"),
             _ => nombre,
         }
@@ -117,11 +125,24 @@ impl Reloj {
     /// «del 1 al 7 de diciembre», «del 29 de diciembre al 4 de enero».
     pub fn texto_semana(&self, s: Semana) -> String {
         let (a, b) = (self.fecha(s.desde), self.fecha(s.hasta - 1));
-        let mes = |d: Date| MESES[d.month() as usize - 1];
+        let mes = |d: Date| mes_largo(d.month() as usize);
         if a.month() == b.month() {
-            format!("del {} al {} de {}", a.day(), b.day(), mes(b))
+            t!(
+                "del %{day} al %{day2} de %{valor}",
+                day = a.day(),
+                day2 = b.day(),
+                valor = mes(b)
+            )
+            .to_string()
         } else {
-            format!("del {} de {} al {} de {}", a.day(), mes(a), b.day(), mes(b))
+            t!(
+                "del %{day} de %{valor} al %{day2} de %{valor2}",
+                day = a.day(),
+                valor = mes(a),
+                day2 = b.day(),
+                valor2 = mes(b)
+            )
+            .to_string()
         }
     }
 }

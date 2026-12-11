@@ -37,13 +37,22 @@ enum Modo {
 pub async fn ejecutar() -> Result<()> {
     let actual = Config::cargar()?;
     println!(
-        "Configuración de aw ({})\n",
-        config::ruta_config()?.display()
+        "{}",
+        t!(
+            "Configuración de aw (%{ruta_config})\n",
+            ruta_config = config::ruta_config()?.display()
+        )
     );
-    println!("¿Dónde está tu anime?");
-    println!("  1) En otro equipo con aw-servidor");
-    println!("  2) En este PC (modo local: no hace falta servidor)");
-    println!("  3) En ningún sitio: solo quiero mi lista de AniList");
+    println!("{}", t!("¿Dónde está tu anime?"));
+    println!("{}", t!("  1) En otro equipo con aw-servidor"));
+    println!(
+        "{}",
+        t!("  2) En este PC (modo local: no hace falta servidor)")
+    );
+    println!(
+        "{}",
+        t!("  3) En ningún sitio: solo quiero mi lista de AniList")
+    );
     let defecto = match (&actual.servidor, &actual.local) {
         (Some(_), _) => "1",
         (_, Some(_)) => "2",
@@ -54,7 +63,7 @@ pub async fn ejecutar() -> Result<()> {
             "1" => break configurar_servidor(&actual).await?,
             "2" => break configurar_local(&actual).await?,
             "3" => break Modo::Ninguno,
-            _ => println!("Escribe 1, 2 o 3."),
+            _ => println!("{}", t!("Escribe 1, 2 o 3.")),
         }
     };
     let local = matches!(modo, Modo::Local { .. });
@@ -66,7 +75,13 @@ pub async fn ejecutar() -> Result<()> {
         }
     );
     config::editar(|texto| aplicar(texto, &modo))?;
-    println!("\n✔ Guardado en {}", config::ruta_config()?.display());
+    println!(
+        "{}",
+        t!(
+            "\n✔ Guardado en %{ruta_config}",
+            ruta_config = config::ruta_config()?.display()
+        )
+    );
 
     // Sin interfaz web no hay descargas automáticas: el servicio no aporta nada (y desde él
     // no se podría abrir qBittorrent en tu sesión gráfica).
@@ -74,9 +89,15 @@ pub async fn ejecutar() -> Result<()> {
         preguntar_servicio()?;
     } else if servicio::instalado() {
         if local {
-            println!("Sin la interfaz web de qBittorrent, quito el servicio en segundo plano.");
+            println!(
+                "{}",
+                t!("Sin la interfaz web de qBittorrent, quito el servicio en segundo plano.")
+            );
         } else {
-            println!("Ya no usas el modo local: quito el servicio en segundo plano.");
+            println!(
+                "{}",
+                t!("Ya no usas el modo local: quito el servicio en segundo plano.")
+            );
         }
         servicio::quitar()?;
     }
@@ -84,7 +105,10 @@ pub async fn ejecutar() -> Result<()> {
 }
 
 async fn configurar_servidor(actual: &Config) -> Result<Modo> {
-    println!("\nLa URL y el token están en /etc/aw-servidor/config.toml del servidor.");
+    println!(
+        "{}",
+        t!("\nLa URL y el token están en /etc/aw-servidor/config.toml del servidor.")
+    );
     let (url_actual, token_actual) = actual
         .servidor
         .as_ref()
@@ -96,35 +120,43 @@ async fn configurar_servidor(actual: &Config) -> Result<Modo> {
         } else {
             url_actual.clone()
         };
-        let url = preguntar_o(&format!("URL del servidor [{pista}]: "), &url_actual)?;
+        let url = preguntar_o(
+            t!("URL del servidor [%{pista}]: ", pista = pista).as_ref(),
+            &url_actual,
+        )?;
         if !url.is_empty() {
             break normalizar_url(&url);
         }
     };
     let token = loop {
         let pista = if token_actual.is_empty() {
-            ""
+            "".into()
         } else {
-            " [el guardado]"
+            t!(" [el guardado]")
         };
         let token = preguntar_o(&format!("Token{pista}: "), &token_actual)?;
         if !token.is_empty() {
             break token;
         }
     };
-    avance("Comprobando la conexión… ");
+    avance(&t!("Comprobando la conexión… "));
     match Servidor::new(&url, &token)
         .estado(Duration::from_secs(5))
         .await
     {
         Ok(e) => println!(
-            "✔ aw-servidor {}: {} archivos ({} sin identificar)",
-            e.version, e.archivos, e.sin_identificar
+            "{}",
+            t!(
+                "✔ aw-servidor %{version}: %{archivos} archivos (%{sin_identificar} sin identificar)",
+                version = e.version,
+                archivos = e.archivos,
+                sin_identificar = e.sin_identificar
+            )
         ),
         Err(e) => {
             println!("✘ {e:#}");
-            if !si_no("¿Guardar de todas formas?", false)? {
-                bail!("no se ha cambiado nada");
+            if !si_no(&t!("¿Guardar de todas formas?"), false)? {
+                bail!("{}", t!("no se ha cambiado nada"));
             }
         }
     }
@@ -133,27 +165,40 @@ async fn configurar_servidor(actual: &Config) -> Result<Modo> {
 
 async fn configurar_local(actual: &Config) -> Result<Modo> {
     if cfg!(not(feature = "local")) {
-        bail!("este aw se compiló sin el modo local (cargo install --path crates/aw)");
+        bail!(
+            "{}",
+            t!("este aw se compiló sin el modo local (cargo install --path crates/aw)")
+        );
     }
     let previo = actual.local.as_ref();
     let bib_actual = previo.map_or("~/Anime".to_string(), |l| l.biblioteca.clone());
     let biblioteca = preguntar_o(
-        &format!("\nCarpeta con tu anime [{bib_actual}]: "),
+        t!(
+            "\nCarpeta con tu anime [%{bib_actual}]: ",
+            bib_actual = bib_actual
+        )
+        .as_ref(),
         &bib_actual,
     )?;
     let ruta = expandir(&biblioteca);
     if ruta.exists() && !ruta.is_dir() {
-        bail!("{} no es una carpeta", ruta.display());
+        bail!("{}", t!("%{ruta} no es una carpeta", ruta = ruta.display()));
     }
     if !ruta.exists() {
-        if !si_no(&format!("{} no existe. ¿La creo?", ruta.display()), true)? {
-            bail!("no se ha cambiado nada");
+        if !si_no(
+            t!("%{ruta} no existe. ¿La creo?", ruta = ruta.display()).as_ref(),
+            true,
+        )? {
+            bail!("{}", t!("no se ha cambiado nada"));
         }
         std::fs::create_dir_all(&ruta)
-            .with_context(|| format!("no se pudo crear {}", ruta.display()))?;
+            .with_context(|| t!("no se pudo crear %{ruta}", ruta = ruta.display()).to_string())?;
     }
 
-    println!("\nPara descargar, aw usa tu qBittorrent a través de su interfaz web.");
+    println!(
+        "{}",
+        t!("\nPara descargar, aw usa tu qBittorrent a través de su interfaz web.")
+    );
     let qprevio = previo.map(|l| l.qbittorrent.clone()).unwrap_or_default();
     // Sin preguntar: la que ya hubiera, la de su configuración o la de por defecto. Otra
     // (qBittorrent en otro equipo) se pone a mano en [local.qbittorrent] url.
@@ -169,15 +214,24 @@ async fn configurar_local(actual: &Config) -> Result<Modo> {
         .iter()
         .any(|p| qbit_url.starts_with(p));
     let se_puede_autoconfigurar = url_local && qbit_local::buscar().is_some();
-    avance(&format!("Comprobando qBittorrent en {qbit_url}… "));
+    avance(
+        t!(
+            "Comprobando qBittorrent en %{qbit_url}… ",
+            qbit_url = qbit_url
+        )
+        .as_ref(),
+    );
     match qbit_responde(&qbit_url, None).await {
         Ok(QbitAcceso::Libre) => {
-            println!("✔ responde sin contraseña");
+            println!("{}", t!("✔ responde sin contraseña"));
             (usuario, contraseña) = (None, None);
         }
         Ok(QbitAcceso::PideContraseña) => {
             let auto = se_puede_autoconfigurar
-                && si_no("pide contraseña. ¿Hago que no la pida desde este PC?", true)?;
+                && si_no(
+                    &t!("pide contraseña. ¿Hago que no la pida desde este PC?"),
+                    true,
+                )?;
             match if auto {
                 autoconfigurar_qbit().await?
             } else {
@@ -193,8 +247,8 @@ async fn configurar_local(actual: &Config) -> Result<Modo> {
                 url_local && q.url_interfaz_web().as_deref() == Some(qbit_url.as_str())
             }) =>
         {
-            println!("✘ no responde: qBittorrent está cerrado");
-            if si_no("¿Lo abro?", true)?
+            println!("{}", t!("✘ no responde: qBittorrent está cerrado"));
+            if si_no(&t!("¿Lo abro?"), true)?
                 && let Some(QbitAcceso::PideContraseña) = abrir_y_esperar(&qbit, &qbit_url).await?
             {
                 (usuario, contraseña) = pedir_credenciales_qbit(&qbit_url, usuario).await?;
@@ -202,7 +256,10 @@ async fn configurar_local(actual: &Config) -> Result<Modo> {
         }
         Err(e) => {
             if url_local {
-                println!("✘ no responde (está cerrado o sin la interfaz web activada)");
+                println!(
+                    "{}",
+                    t!("✘ no responde (está cerrado o sin la interfaz web activada)")
+                );
             } else {
                 println!("✘ {e:#}");
             }
@@ -214,7 +271,10 @@ async fn configurar_local(actual: &Config) -> Result<Modo> {
                 )?;
             if url_local && !se_puede_autoconfigurar {
                 println!(
-                    "  No encuentro qBittorrent en este PC; instálalo con tu gestor de paquetes."
+                    "{}",
+                    t!(
+                        "  No encuentro qBittorrent en este PC; instálalo con tu gestor de paquetes."
+                    )
                 );
             }
             match if auto {
@@ -228,26 +288,39 @@ async fn configurar_local(actual: &Config) -> Result<Modo> {
                     interfaz_web = false;
                     (usuario, contraseña) = (None, None);
                     println!(
-                        "  De acuerdo: al descargar, aw le pasará el torrent a qBittorrent \
+                        "{}",
+                        t!(
+                            "  De acuerdo: al descargar, aw le pasará el torrent a qBittorrent \
                          (abriéndolo si hace falta).\n  Sin la interfaz web no hay descargas \
                          automáticas, lista de descargas ni organizar; para tenerlas, vuelve \
                          a ejecutar `aw configurar`."
+                        )
                     );
                 }
                 None => println!(
-                    "  Sin qBittorrent no podrás descargar, pero lo demás funciona. Puedes \
+                    "{}",
+                    t!(
+                        "  Sin qBittorrent no podrás descargar, pero lo demás funciona. Puedes \
                      volver a ejecutar `aw configurar` cuando lo tengas."
+                    )
                 ),
             }
         }
     }
 
     for (programa, para) in [
-        ("mpv", "reproducir"),
-        ("ffprobe", "comprobar los subtítulos de lo descargado"),
+        ("mpv", t!("reproducir")),
+        ("ffprobe", t!("comprobar los subtítulos de lo descargado")),
     ] {
         if !existe_programa(programa) {
-            println!("⚠ No encuentro `{programa}` (lo necesitas para {para}).");
+            println!(
+                "{}",
+                t!(
+                    "⚠ No encuentro `%{programa}` (lo necesitas para %{para}).",
+                    programa = programa,
+                    para = para
+                )
+            );
         }
     }
 
@@ -266,22 +339,26 @@ async fn pedir_credenciales_qbit(
     url: &str,
     usuario: Option<String>,
 ) -> Result<(Option<String>, Option<String>)> {
-    println!("Entonces necesito el usuario y la contraseña.");
+    println!("{}", t!("Entonces necesito el usuario y la contraseña."));
     let defecto = usuario.unwrap_or_else(|| "admin".into());
     loop {
         let u = preguntar_o(
-            &format!("Usuario de la interfaz web [{defecto}]: "),
+            t!(
+                "Usuario de la interfaz web [%{defecto}]: ",
+                defecto = defecto
+            )
+            .as_ref(),
             &defecto,
         )?;
-        let c = preguntar_oculto("Contraseña: ")?;
+        let c = preguntar_oculto(&t!("Contraseña: "))?;
         match qbit_responde(url, Some((&u, &c))).await {
             Ok(QbitAcceso::Libre) => {
-                println!("✔ sesión iniciada en qBittorrent");
+                println!("{}", t!("✔ sesión iniciada en qBittorrent"));
                 return Ok((Some(u), Some(c)));
             }
             Ok(QbitAcceso::PideContraseña) => {
-                println!("✘ usuario o contraseña incorrectos");
-                if !si_no("¿Probar otra vez?", true)? {
+                println!("{}", t!("✘ usuario o contraseña incorrectos"));
+                if !si_no(&t!("¿Probar otra vez?"), true)? {
                     return Ok((Some(u), Some(c)));
                 }
             }
@@ -301,20 +378,34 @@ async fn autoconfigurar_qbit() -> Result<Option<String>> {
     };
     if qbit_local::en_marcha() {
         println!(
-            "qBittorrent está abierto y, al cerrarse, sobrescribiría el cambio. Ciérralo del todo \
+            "{}",
+            t!(
+                "qBittorrent está abierto y, al cerrarse, sobrescribiría el cambio. Ciérralo del todo \
              (Archivo → Salir, no solo la ventana)."
+            )
         );
         while qbit_local::en_marcha() {
-            let r = preguntar("Pulsa Intro cuando esté cerrado (o «c» para cancelar): ")?;
+            let r = preguntar(&t!(
+                "Pulsa Intro cuando esté cerrado (o «c» para cancelar): "
+            ))?;
             if r.eq_ignore_ascii_case("c") {
                 return Ok(None);
             }
         }
     }
     let url = qbit.activar_interfaz_web()?;
-    println!("✔ Interfaz web activada en {}", qbit.conf.display());
+    println!(
+        "{}",
+        t!(
+            "✔ Interfaz web activada en %{conf}",
+            conf = qbit.conf.display()
+        )
+    );
     if let Some(QbitAcceso::PideContraseña) = abrir_y_esperar(&qbit, &url).await? {
-        println!("  Revisa Herramientas → Opciones → Interfaz web de qBittorrent.");
+        println!(
+            "{}",
+            t!("  Revisa Herramientas → Opciones → Interfaz web de qBittorrent.")
+        );
     }
     Ok(Some(url))
 }
@@ -322,22 +413,25 @@ async fn autoconfigurar_qbit() -> Result<Option<String>> {
 /// Abre qBittorrent y espera (hasta 20 s) a que responda su interfaz web en `url`.
 async fn abrir_y_esperar(qbit: &qbit_local::Instalacion, url: &str) -> Result<Option<QbitAcceso>> {
     qbit.abrir()?;
-    avance("Abriendo qBittorrent… ");
+    avance(&t!("Abriendo qBittorrent… "));
     for _ in 0..40 {
         tokio::time::sleep(Duration::from_millis(500)).await;
         match qbit_responde(url, None).await {
             Ok(QbitAcceso::Libre) => {
-                println!("✔ responde en {url}");
+                println!("{}", t!("✔ responde en %{url}", url = url));
                 return Ok(Some(QbitAcceso::Libre));
             }
             Ok(QbitAcceso::PideContraseña) => {
-                println!("✘ pide contraseña");
+                println!("{}", t!("✘ pide contraseña"));
                 return Ok(Some(QbitAcceso::PideContraseña));
             }
             Err(_) => {}
         }
     }
-    println!("aún no responde (¿está pidiendo algo en su ventana?). Cuando arranque, aw lo usará.");
+    println!(
+        "{}",
+        t!("aún no responde (¿está pidiendo algo en su ventana?). Cuando arranque, aw lo usará.")
+    );
     Ok(None)
 }
 
@@ -367,7 +461,13 @@ async fn qbit_responde(url: &str, credenciales: Option<(&str, &str)>) -> Result<
                 .await
         }
     }
-    .with_context(|| format!("no se puede conectar con qBittorrent en {base}"))?;
+    .with_context(|| {
+        t!(
+            "no se puede conectar con qBittorrent en %{base}",
+            base = base
+        )
+        .to_string()
+    })?;
     let estado = resp.status();
     let cuerpo = resp.text().await.unwrap_or_default();
     match (credenciales, estado.as_u16()) {
@@ -375,8 +475,11 @@ async fn qbit_responde(url: &str, credenciales: Option<(&str, &str)>) -> Result<
         (None, 401 | 403) => Ok(QbitAcceso::PideContraseña),
         (Some(_), 200) if cuerpo.trim() == "Ok." => Ok(QbitAcceso::Libre),
         (Some(_), 200 | 401) => Ok(QbitAcceso::PideContraseña),
-        (Some(_), 403) => bail!("qBittorrent ha bloqueado la IP por demasiados intentos fallidos"),
-        _ => bail!("qBittorrent respondió {estado}"),
+        (Some(_), 403) => bail!(
+            "{}",
+            t!("qBittorrent ha bloqueado la IP por demasiados intentos fallidos")
+        ),
+        _ => bail!("{}", t!("qBittorrent respondió %{estado}", estado = estado)),
     }
 }
 
@@ -427,7 +530,7 @@ fn aplicar(texto: &str, modo: &Modo) -> Result<String> {
                     Item::Table(t)
                 })
                 .as_table_mut()
-                .context("«local.qbittorrent» no es una tabla")?;
+                .context(t!("«local.qbittorrent» no es una tabla"))?;
             for (clave, v) in [
                 ("url", qbit_url),
                 ("usuario", usuario),
@@ -463,7 +566,7 @@ fn tabla<'a>(doc: &'a mut DocumentMut, nombre: &str) -> Result<&'a mut Table> {
     doc.entry(nombre)
         .or_insert_with(toml_edit::table)
         .as_table_mut()
-        .with_context(|| format!("«{nombre}» no es una tabla"))
+        .with_context(|| t!("«%{nombre}» no es una tabla", nombre = nombre).to_string())
 }
 
 /// Texto sin salto de línea, visible antes de una espera.
@@ -512,7 +615,7 @@ fn preguntar_oculto(texto: &str) -> Result<String> {
     println!();
     match r? {
         Some(linea) => Ok(linea),
-        None => bail!("cancelado"),
+        None => bail!("{}", t!("cancelado")),
     }
 }
 
@@ -522,7 +625,7 @@ fn preguntar_o(texto: &str, defecto: &str) -> Result<String> {
 }
 
 fn si_no(texto: &str, defecto: bool) -> Result<bool> {
-    let opciones = if defecto { "[S/n]" } else { "[s/N]" };
+    let opciones = if defecto { t!("[S/n]") } else { t!("[s/N]") };
     loop {
         match preguntar(&format!("{texto} {opciones} "))?
             .to_lowercase()
@@ -541,18 +644,28 @@ fn si_no(texto: &str, defecto: bool) -> Result<bool> {
 fn preguntar_servicio() -> Result<()> {
     if !servicio::disponible() {
         println!(
-            "\nEl servidor local funciona mientras aw está abierto. Para dejarlo en marcha \
+            "{}",
+            t!(
+                "\nEl servidor local funciona mientras aw está abierto. Para dejarlo en marcha \
              (vigilar la carpeta y las descargas automáticas con aw cerrado), ejecuta \
              `aw servidor` en segundo plano."
+            )
         );
         return Ok(());
     }
     println!(
-        "\nEl servidor local funciona mientras aw está abierto. Si lo dejas en segundo plano, \
+        "{}",
+        t!(
+            "\nEl servidor local funciona mientras aw está abierto. Si lo dejas en segundo plano, \
          también\nvigila la carpeta y hace las descargas automáticas con aw cerrado."
+        )
     );
     if si_no(
-        &format!("¿Dejarlo siempre en marcha ({})?", servicio::nombre()),
+        t!(
+            "¿Dejarlo siempre en marcha (%{nombre})?",
+            nombre = servicio::nombre()
+        )
+        .as_ref(),
         servicio::instalado(),
     )? {
         servicio::instalar()

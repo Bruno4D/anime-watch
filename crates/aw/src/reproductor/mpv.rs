@@ -91,10 +91,11 @@ impl Mpv {
             .stderr(Stdio::null())
             .spawn()
             .with_context(|| {
-                format!(
-                    "no se pudo ejecutar «{}»; ¿está instalado mpv?",
-                    self.programa
+                t!(
+                    "no se pudo ejecutar «%{programa}»; ¿está instalado mpv?",
+                    programa = self.programa
                 )
+                .to_string()
             })?;
 
         // Esperar a que mpv cree el socket.
@@ -105,13 +106,16 @@ impl Mpv {
                 break;
             }
             if let Ok(Some(estado)) = hijo.try_wait() {
-                anyhow::bail!("mpv se cerró al arrancar ({estado})");
+                anyhow::bail!(
+                    "{}",
+                    t!("mpv se cerró al arrancar (%{estado})", estado = estado)
+                );
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         let Some(conexion) = conexion else {
             let _ = hijo.wait().await;
-            anyhow::bail!("no se pudo conectar con mpv");
+            anyhow::bail!("{}", t!("no se pudo conectar con mpv"));
         };
 
         // Con el socket abierto, mpv ya ha leído sus opciones: el archivo sobra.

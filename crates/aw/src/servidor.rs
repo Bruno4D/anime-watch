@@ -72,14 +72,24 @@ impl Servidor {
         let resp = req
             .send()
             .await
-            .context("no se pudo conectar con el servidor")?;
+            .context(t!("no se pudo conectar con el servidor"))?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED {
-            bail!("el servidor rechazó el token; revisa [servidor] en config.toml");
+            bail!(
+                "{}",
+                t!("el servidor rechazó el token; revisa [servidor] en config.toml")
+            );
         }
         if !status.is_success() {
             let cuerpo = resp.text().await.unwrap_or_default();
-            bail!("el servidor respondió {status}: {cuerpo}");
+            bail!(
+                "{}",
+                t!(
+                    "el servidor respondió %{status}: %{cuerpo}",
+                    status = status,
+                    cuerpo = cuerpo
+                )
+            );
         }
         Ok(resp)
     }
@@ -152,7 +162,7 @@ impl Servidor {
         hash: &str,
     ) -> Result<Option<Comprobacion>> {
         if !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-            anyhow::bail!("infohash no válido");
+            anyhow::bail!("{}", t!("infohash no válido"));
         }
         self.get(
             &format!("/nyaa/comprobar/{id}?forzar=true&cabecera=true&hash={hash}"),

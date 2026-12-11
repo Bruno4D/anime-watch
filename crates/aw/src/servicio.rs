@@ -14,11 +14,11 @@ const UNIDAD: &str = "aw-local.service";
 const AGENTE: &str = "aw.servidor";
 
 /// Qué es el servicio en este sistema, para los mensajes.
-pub fn nombre() -> &'static str {
+pub fn nombre() -> std::borrow::Cow<'static, str> {
     if cfg!(target_os = "macos") {
-        "agente de launchd"
+        t!("agente de launchd")
     } else {
-        "servicio de usuario de systemd"
+        t!("servicio de usuario de systemd")
     }
 }
 
@@ -52,7 +52,7 @@ pub fn disponible() -> bool {
 
 fn ruta() -> Result<PathBuf> {
     let base =
-        directories::BaseDirs::new().context("no se pudo determinar el directorio personal")?;
+        directories::BaseDirs::new().context(t!("no se pudo determinar el directorio personal"))?;
     Ok(if cfg!(target_os = "macos") {
         base.home_dir()
             .join("Library/LaunchAgents")
@@ -71,13 +71,16 @@ pub fn instalado() -> bool {
 }
 
 pub fn instalar() -> Result<()> {
-    let exe = std::env::current_exe().context("no se pudo saber la ruta de aw")?;
+    let exe = std::env::current_exe().context(t!("no se pudo saber la ruta de aw"))?;
     if exe.components().any(|c| c.as_os_str() == "target") {
         println!(
-            "⚠ Estás usando aw desde la carpeta de compilación ({}). El servicio apuntará ahí;\n  \
+            "{}",
+            t!(
+                "⚠ Estás usando aw desde la carpeta de compilación (%{exe}). El servicio apuntará ahí;\n  \
              mejor instálalo con `cargo install --path crates/aw` y vuelve a ejecutar \
              `aw configurar`.",
-            exe.display()
+                exe = exe.display()
+            )
         );
     }
     let ruta = ruta()?;
@@ -98,9 +101,12 @@ pub fn instalar() -> Result<()> {
         systemctl(&["restart", UNIDAD])?;
     }
     println!(
-        "✔ {} activado (arranca al iniciar sesión).\n  Ver qué hace: {}",
-        primera_mayuscula(nombre()),
-        como_ver_registro()
+        "{}",
+        t!(
+            "✔ %{valor} activado (arranca al iniciar sesión).\n  Ver qué hace: %{como_ver_registro}",
+            valor = primera_mayuscula(&nombre()),
+            como_ver_registro = como_ver_registro()
+        )
     );
     Ok(())
 }
@@ -114,14 +120,22 @@ pub fn quitar() -> Result<()> {
     }
     match std::fs::remove_file(&ruta) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            return Err(e).with_context(|| format!("no se pudo borrar {}", ruta.display()));
+            return Err(e).with_context(|| {
+                t!("no se pudo borrar %{ruta}", ruta = ruta.display()).to_string()
+            });
         }
         _ => {}
     }
     if !cfg!(target_os = "macos") {
         systemctl(&["daemon-reload"])?;
     }
-    println!("✔ {} quitado.", primera_mayuscula(nombre()));
+    println!(
+        "{}",
+        t!(
+            "✔ %{nombre} quitado.",
+            nombre = primera_mayuscula(&nombre())
+        )
+    );
     Ok(())
 }
 
@@ -186,9 +200,16 @@ fn systemctl(args: &[&str]) -> Result<()> {
         .arg("--user")
         .args(args)
         .status()
-        .context("no se pudo ejecutar systemctl")?;
+        .context(t!("no se pudo ejecutar systemctl"))?;
     if !estado.success() {
-        bail!("`systemctl --user {}` falló ({estado})", args.join(" "));
+        bail!(
+            "{}",
+            t!(
+                "`systemctl --user %{valor}` falló (%{estado})",
+                valor = args.join(" "),
+                estado = estado
+            )
+        );
     }
     Ok(())
 }
@@ -198,9 +219,16 @@ fn launchctl(args: &[&str]) -> Result<()> {
         .args(args)
         .stderr(Stdio::null())
         .status()
-        .context("no se pudo ejecutar launchctl")?;
+        .context(t!("no se pudo ejecutar launchctl"))?;
     if !estado.success() {
-        bail!("`launchctl {}` falló ({estado})", args.join(" "));
+        bail!(
+            "{}",
+            t!(
+                "`launchctl %{valor}` falló (%{estado})",
+                valor = args.join(" "),
+                estado = estado
+            )
+        );
     }
     Ok(())
 }
