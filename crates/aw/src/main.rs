@@ -8,6 +8,7 @@ mod calendario;
 mod config;
 mod configurar;
 mod entradas;
+mod idioma;
 #[cfg(feature = "local")]
 mod local;
 mod posiciones;
@@ -63,7 +64,11 @@ enum Orden {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    rust_i18n::set_locale("es");
+    // Primero el del sistema, para que hasta un error al leer la configuración salga en él.
+    idioma::aplicar(idioma::Idioma::Auto);
+    if let Ok(c) = Config::cargar() {
+        idioma::aplicar(c.interfaz.idioma);
+    }
     let cli = Cli::parse();
     match cli.orden {
         None => {

@@ -20,3 +20,10 @@ pub fn ahora() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
 }
+
+/// Las pruebas comprueban los textos en español (el idioma por defecto de rust-i18n es «en»).
+#[cfg(test)]
+#[ctor::ctor(unsafe)]
+fn espanol_en_las_pruebas() {
+    rust_i18n::set_locale("es");
+}

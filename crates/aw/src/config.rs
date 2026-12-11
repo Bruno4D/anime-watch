@@ -41,6 +41,22 @@ pub struct Config {
     pub reproductor: ConfigReproductor,
     #[serde(default)]
     pub descargas: ConfigDescargas,
+    #[serde(default, skip_serializing_if = "ConfigInterfaz::por_defecto")]
+    pub interfaz: ConfigInterfaz,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigInterfaz {
+    /// `"auto"` (el del sistema), `"es"` o `"en"`.
+    #[serde(default)]
+    pub idioma: crate::idioma::Idioma,
+}
+
+impl ConfigInterfaz {
+    fn por_defecto(&self) -> bool {
+        self.idioma == crate::idioma::Idioma::Auto
+    }
 }
 
 /// Preferencias para ordenar los resultados de nyaa.

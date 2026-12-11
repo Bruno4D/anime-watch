@@ -31,3 +31,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"], optional =
 default = ["local"]
 # Modo standalone: `[local]` en la configuración ejecuta el servidor dentro de `aw`.
 local = ["dep:aw-servidor", "dep:tracing", "dep:tracing-subscriber"]
+
+[dev-dependencies]
+ctor = "1.0.14"
+regex = "1.13.2"
