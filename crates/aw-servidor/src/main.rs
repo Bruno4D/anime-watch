@@ -26,6 +26,8 @@ enum Orden {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // Los textos de aw-comun (subtítulos, errores) van en español en el servidor.
+    rust_i18n::set_locale("es");
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

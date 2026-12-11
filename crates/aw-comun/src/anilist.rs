@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 const API_URL: &str = "https://graphql.anilist.co";
 
@@ -15,16 +16,27 @@ pub fn url_autorizacion(client_id: &str) -> String {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("error de red: {0}")]
     Red(#[from] reqwest::Error),
-    #[error("token inválido o caducado; ejecuta `aw login`")]
     NoAutorizado,
-    #[error("límite de peticiones de AniList alcanzado; reintenta en {0} s")]
     Limite(u64),
-    #[error("AniList devolvió un error: {0}")]
     Api(String),
-    #[error("respuesta inesperada de AniList: {0}")]
     Formato(#[from] serde_json::Error),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let texto = match self {
+            Error::Red(e) => t!("error de red: %{e}", e = e),
+            Error::NoAutorizado => t!("token inválido o caducado; ejecuta `aw login`"),
+            Error::Limite(s) => t!(
+                "límite de peticiones de AniList alcanzado; reintenta en %{s} s",
+                s = s
+            ),
+            Error::Api(e) => t!("AniList devolvió un error: %{e}", e = e),
+            Error::Formato(e) => t!("respuesta inesperada de AniList: %{e}", e = e),
+        };
+        f.write_str(&texto)
+    }
 }
 
 pub type Resultado<T> = std::result::Result<T, Error>;
@@ -50,14 +62,14 @@ impl Estado {
         Estado::Dropped,
     ];
 
-    pub fn nombre(self) -> &'static str {
+    pub fn nombre(self) -> Cow<'static, str> {
         match self {
-            Estado::Current => "Viendo",
-            Estado::Planning => "Pendiente",
-            Estado::Completed => "Completado",
-            Estado::Paused => "En pausa",
-            Estado::Dropped => "Abandonado",
-            Estado::Repeating => "Reviendo",
+            Estado::Current => t!("Viendo"),
+            Estado::Planning => t!("Pendiente"),
+            Estado::Completed => t!("Completado"),
+            Estado::Paused => t!("En pausa"),
+            Estado::Dropped => t!("Abandonado"),
+            Estado::Repeating => t!("Reviendo"),
         }
     }
 

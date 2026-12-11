@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::nombre::Analisis;
+use std::borrow::Cow;
 
 /// Rutas de la API JSON. Todas las peticiones llevan `Authorization: Bearer <token>`.
 pub const PREFIJO_API: &str = "/api";
@@ -163,11 +164,11 @@ pub enum Alcance {
 impl Alcance {
     pub const TODOS: [Alcance; 3] = [Alcance::Titulo, Alcance::Carpeta, Alcance::Archivo];
 
-    pub fn nombre(self) -> &'static str {
+    pub fn nombre(self) -> Cow<'static, str> {
         match self {
-            Alcance::Titulo => "Todos los archivos con este título",
-            Alcance::Carpeta => "Toda la carpeta",
-            Alcance::Archivo => "Solo este archivo",
+            Alcance::Titulo => t!("Todos los archivos con este título"),
+            Alcance::Carpeta => t!("Toda la carpeta"),
+            Alcance::Archivo => t!("Solo este archivo"),
         }
     }
 }

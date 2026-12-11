@@ -179,6 +179,7 @@ version = "0.1.0"
 dependencies = [
  "regex",
  "reqwest",
+ "rust-i18n",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -197,6 +198,7 @@ dependencies = [
  "notify-debouncer-full",
  "reqwest",
  "rusqlite",
+ "rust-i18n",
  "serde",
  "serde_json",
  "tempfile",

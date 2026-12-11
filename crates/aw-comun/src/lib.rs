@@ -1,5 +1,11 @@
 //! Código compartido entre `aw` (cliente) y `aw-servidor`.
 
+// Textos traducibles: `t!("texto en español")` (ver `locales/`). El idioma lo elige quien usa
+// la biblioteca con `rust_i18n::set_locale`.
+#[macro_use]
+extern crate rust_i18n;
+i18n!("locales", fallback = "es");
+
 pub mod anilist;
 pub mod api;
 pub mod nombre;
