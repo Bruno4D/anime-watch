@@ -287,7 +287,10 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
             Span::raw(torrents::texto_seguimiento(s)),
         ];
         if let Some(e) = &s.estado {
-            spans.push(Span::styled(format!(" · {e}"), Style::new().dark_gray()));
+            spans.push(Span::styled(
+                format!(" · {}", e.texto()),
+                Style::new().dark_gray(),
+            ));
         }
         v.push(Line::from(spans));
     }

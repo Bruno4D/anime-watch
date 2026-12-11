@@ -12,7 +12,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use aw_comun::api::{
-    Archivo, Movimiento, PlanOrganizar, ResultadoOrganizar, carpeta_de, nombre_de,
+    Archivo, Motivo, Movimiento, PlanOrganizar, ResultadoOrganizar, carpeta_de, nombre_de,
 };
 use tracing::{info, warn};
 
@@ -36,7 +36,7 @@ pub fn planificar(
     archivos: &[Archivo],
     base: &str,
     titulos: &HashMap<u64, String>,
-) -> (Vec<Movimiento>, Vec<(String, String)>) {
+) -> (Vec<Movimiento>, Vec<(String, Motivo)>) {
     let mut movs = Vec::new();
     let mut omitidos = Vec::new();
     let titulo = |a: &Archivo| -> Option<String> {
@@ -81,7 +81,7 @@ pub fn planificar(
             match titulo(a) {
                 Some(t) => carpeta_anime(base, &t),
                 None => {
-                    omitidos.push((a.ruta.clone(), "no se sabe el título del anime".into()));
+                    omitidos.push((a.ruta.clone(), Motivo::SinTitulo));
                     continue;
                 }
             }
@@ -91,7 +91,7 @@ pub fn planificar(
             continue;
         }
         if a.descargando.is_some() {
-            omitidos.push((a.ruta.clone(), "se está descargando".into()));
+            omitidos.push((a.ruta.clone(), Motivo::Descargando));
             continue;
         }
         movs.push(Movimiento {
@@ -115,7 +115,7 @@ pub fn planificar(
         if quedan.iter().any(|r| r.to_lowercase() == clave) || !ocupados.insert(clave) {
             omitidos.push((
                 m.desde.clone(),
-                format!("ya hay un «{}» allí", nombre_de(&m.hasta)),
+                Motivo::YaHayOtro(nombre_de(&m.hasta).to_string()),
             ));
             false
         } else {
@@ -282,26 +282,32 @@ fn aplicar(
 
 /// Mueve un vídeo (y sus subtítulos externos) dentro de la biblioteca, sin sobrescribir nada
 /// y sin salir nunca de ella. Borra las carpetas que queden vacías.
-fn mover(raiz: &Path, desde: &str, hasta: &str) -> Result<(), String> {
+fn mover(raiz: &Path, desde: &str, hasta: &str) -> Result<(), Motivo> {
     if !disco::ruta_relativa_valida(desde) || !disco::ruta_relativa_valida(hasta) {
-        return Err("ruta no válida".into());
+        return Err(Motivo::RutaNoValida);
     }
     let origen = raiz.join(desde);
     let destino = raiz.join(hasta);
-    let raiz_real = raiz.canonicalize().map_err(|e| e.to_string())?;
-    let real = origen.canonicalize().map_err(|e| e.to_string())?;
+    let raiz_real = raiz
+        .canonicalize()
+        .map_err(|e| Motivo::Sistema(e.to_string()))?;
+    let real = origen
+        .canonicalize()
+        .map_err(|e| Motivo::Sistema(e.to_string()))?;
     if !real.starts_with(&raiz_real) {
-        return Err("está fuera de la carpeta de la biblioteca".into());
+        return Err(Motivo::FueraDeLaBiblioteca);
     }
     if destino.exists() {
-        return Err("ya existe un archivo con ese nombre en el destino".into());
+        return Err(Motivo::YaExisteEnDestino);
     }
-    let dir_destino = destino.parent().ok_or("ruta no válida")?;
+    let dir_destino = destino.parent().ok_or(Motivo::RutaNoValida)?;
     std::fs::create_dir_all(dir_destino).map_err(|e| describir(&e))?;
     // Que la carpeta de destino, resolviendo enlaces simbólicos, también esté en la biblioteca.
-    let dir_real = dir_destino.canonicalize().map_err(|e| e.to_string())?;
+    let dir_real = dir_destino
+        .canonicalize()
+        .map_err(|e| Motivo::Sistema(e.to_string()))?;
     if !dir_real.starts_with(&raiz_real) {
-        return Err("la carpeta de destino está fuera de la biblioteca".into());
+        return Err(Motivo::DestinoFueraDeLaBiblioteca);
     }
     std::fs::rename(&origen, &destino).map_err(|e| describir(&e))?;
 
@@ -317,15 +323,11 @@ fn mover(raiz: &Path, desde: &str, hasta: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn describir(e: &std::io::Error) -> String {
+fn describir(e: &std::io::Error) -> Motivo {
     match e.kind() {
-        std::io::ErrorKind::PermissionDenied => {
-            "permiso denegado: el usuario del servicio no puede escribir en esa carpeta".into()
-        }
-        std::io::ErrorKind::CrossesDevices => {
-            "el destino está en otro disco: no se puede mover sin copiar".into()
-        }
-        _ => e.to_string(),
+        std::io::ErrorKind::PermissionDenied => Motivo::SinPermisoParaEscribir,
+        std::io::ErrorKind::CrossesDevices => Motivo::OtroDisco,
+        _ => Motivo::Sistema(e.to_string()),
     }
 }
 

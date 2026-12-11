@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use anyhow::{Context, Result};
 use aw_comun::ahora;
 use aw_comun::anilist::InfoMedio;
-use aw_comun::api::{Alcance, Archivo, Origen, Seguimiento};
+use aw_comun::api::{Alcance, Archivo, EstadoRevision, Origen, Seguimiento};
 use aw_comun::nombre::{self, Analisis};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -630,7 +630,8 @@ impl Bd {
             let (json, revisado, estado) = fila?;
             let mut s: Seguimiento = serde_json::from_str(&json)?;
             s.revisado = revisado;
-            s.estado = estado;
+            // Lo que no se entienda (de una versión anterior) se da por no revisado.
+            s.estado = estado.and_then(|e| serde_json::from_str(&e).ok());
             s.descargados = eps
                 .query_map([s.media_id], |f| f.get(0))?
                 .collect::<Result<_, _>>()?;
@@ -664,10 +665,10 @@ impl Bd {
     }
 
     /// Anota el resultado de una revisión (si el seguimiento sigue existiendo).
-    pub fn estado_seguimiento(&self, media_id: u64, estado: &str) -> Result<()> {
+    pub fn estado_seguimiento(&self, media_id: u64, estado: &EstadoRevision) -> Result<()> {
         self.con().execute(
             "UPDATE seguimientos SET revisado = ?2, estado = ?3 WHERE media_id = ?1",
-            params![media_id, ahora(), estado],
+            params![media_id, ahora(), serde_json::to_string(estado)?],
         )?;
         Ok(())
     }
@@ -1011,16 +1012,20 @@ mod tests {
             desde_episodio: 3,
             descargados: vec![99],
             revisado: Some(1),
-            estado: Some("lo pone el servidor".into()),
+            estado: Some(EstadoRevision::Error("lo pone el servidor".into())),
         };
         bd.guardar_seguimiento(&s).unwrap();
         bd.anotar_auto_descarga(9, 4, 123).unwrap();
         bd.anotar_auto_descarga(9, 3, 122).unwrap();
-        bd.estado_seguimiento(9, "al día").unwrap();
+        let al_dia = EstadoRevision::Revisado {
+            descargando: vec![],
+            sin_castellano: vec![],
+        };
+        bd.estado_seguimiento(9, &al_dia).unwrap();
         let v = bd.seguimientos().unwrap();
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].descargados, [3, 4]);
-        assert_eq!(v[0].estado.as_deref(), Some("al día"));
+        assert_eq!(v[0].estado.as_ref(), Some(&al_dia));
         assert_eq!(v[0].grupo, "Erai-raws");
         // Cambiar la configuración reinicia el estado pero no lo descargado.
         bd.guardar_seguimiento(&Seguimiento {
@@ -1036,7 +1041,7 @@ mod tests {
         assert_eq!(v[0].descargados, [3, 4]);
         // Una revisión que acaba después de borrarlo no lo resucita.
         assert!(bd.borrar_seguimiento(9).unwrap());
-        bd.estado_seguimiento(9, "al día").unwrap();
+        bd.estado_seguimiento(9, &al_dia).unwrap();
         assert!(bd.seguimientos().unwrap().is_empty());
         assert!(!bd.borrar_seguimiento(9).unwrap());
     }

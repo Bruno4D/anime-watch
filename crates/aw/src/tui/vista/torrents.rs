@@ -4,7 +4,7 @@ use aw_comun::subs::Subs;
 
 use super::*;
 use crate::servidor::texto_tamaño;
-use aw_comun::api::Seguimiento;
+use aw_comun::api::{Gravedad, Seguimiento};
 
 use crate::tui::app::{ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, etiqueta_subs};
 use std::borrow::Cow;
@@ -133,17 +133,15 @@ fn dibujar_automaticas(f: &mut Frame, app: &App, area: Rect) {
             };
             let estado = match (&s.estado, s.revisado) {
                 (Some(e), Some(t)) => {
-                    t!("%{e} (hace %{valor})", e = e, valor = hace(t)).to_string()
+                    t!("%{e} (hace %{valor})", e = e.texto(), valor = hace(t)).to_string()
                 }
-                (Some(e), None) => e.clone(),
+                (Some(e), None) => e.texto(),
                 _ => t!("pendiente de revisar").into(),
             };
-            let color = if estado.starts_with("error") || estado.contains("no responde") {
-                Color::Red
-            } else if estado.contains("no se descarga") {
-                Color::Yellow
-            } else {
-                Color::Gray
+            let color = match s.estado.as_ref().map(|e| e.gravedad()) {
+                Some(Gravedad::Error) => Color::Red,
+                Some(Gravedad::Aviso) => Color::Yellow,
+                _ => Color::Gray,
             };
             Row::new(vec![
                 Cell::from(format!(" {}", s.titulo_anime)),
@@ -258,7 +256,7 @@ pub(super) fn dibujar_confirmar_seguir(
         ]));
         if let Some(e) = &a.estado {
             lineas.push(Line::from(Span::styled(
-                format!("       {e}"),
+                format!("       {}", e.texto()),
                 Style::new().fg(Color::Gray),
             )));
         }

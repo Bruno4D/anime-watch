@@ -57,7 +57,7 @@ fn describir(p: &Pista) -> String {
         (Some(i), Some(t)) => format!("{i} · {t}"),
         (Some(i), None) => i.clone(),
         (None, Some(t)) => t.clone(),
-        (None, None) => "sin nombre".into(),
+        (None, None) => "—".into(),
     }
 }
 

@@ -795,7 +795,7 @@ mod tests {
                 mov("b/02.mkv", "Sousou no Frieren/02.mkv"),
                 mov("03.mkv", "Dandadan/03.mkv"),
             ],
-            omitidos: vec![("c/04.mkv".into(), "se está descargando".into())],
+            omitidos: vec![("c/04.mkv".into(), aw_comun::api::Motivo::Descargando)],
             torrents: 1,
         })));
         let pantalla = pantalla(&mut app, 110, 34);

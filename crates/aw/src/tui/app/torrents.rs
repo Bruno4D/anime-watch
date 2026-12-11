@@ -1054,7 +1054,10 @@ mod tests {
             desde_episodio: 11,
             descargados: vec![11, 12],
             revisado: Some(aw_comun::ahora() - 120),
-            estado: Some("al día".into()),
+            estado: Some(aw_comun::api::EstadoRevision::Revisado {
+                descargando: vec![],
+                sin_castellano: vec![],
+            }),
         }];
         pulsar(&mut app, KeyCode::Char('s'));
         let pantalla = pantalla(&mut app, 130, 40);

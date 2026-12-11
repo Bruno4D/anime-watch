@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::Path;
 
-use aw_comun::api::ResultadoBorrar;
+use aw_comun::api::{Motivo, ResultadoBorrar};
 
 use crate::disco;
 
@@ -26,19 +26,21 @@ pub fn borrar(raiz: &Path, indexados: &HashSet<String>, rutas: &[String]) -> Res
     r
 }
 
-fn borrar_uno(raiz: &Path, indexados: &HashSet<String>, ruta: &str) -> Result<u64, String> {
+fn borrar_uno(raiz: &Path, indexados: &HashSet<String>, ruta: &str) -> Result<u64, Motivo> {
     if !indexados.contains(ruta) {
-        return Err("no es un vídeo de la biblioteca".into());
+        return Err(Motivo::NoEsDeLaBiblioteca);
     }
     if !disco::ruta_relativa_valida(ruta) {
-        return Err("ruta no válida".into());
+        return Err(Motivo::RutaNoValida);
     }
     let archivo = raiz.join(ruta);
     // Comprobar que, resolviendo enlaces simbólicos, sigue dentro de la biblioteca.
-    let raiz_real = raiz.canonicalize().map_err(|e| e.to_string())?;
+    let raiz_real = raiz
+        .canonicalize()
+        .map_err(|e| Motivo::Sistema(e.to_string()))?;
     let real = archivo.canonicalize().map_err(|e| describir(&e))?;
     if !real.starts_with(&raiz_real) {
-        return Err("está fuera de la carpeta de la biblioteca".into());
+        return Err(Motivo::FueraDeLaBiblioteca);
     }
 
     let bytes = std::fs::metadata(&archivo).map(|m| m.len()).unwrap_or(0);
@@ -51,13 +53,11 @@ fn borrar_uno(raiz: &Path, indexados: &HashSet<String>, ruta: &str) -> Result<u6
     Ok(bytes)
 }
 
-fn describir(e: &std::io::Error) -> String {
+fn describir(e: &std::io::Error) -> Motivo {
     match e.kind() {
-        ErrorKind::PermissionDenied => {
-            "permiso denegado: el usuario del servicio no puede borrar en esa carpeta".into()
-        }
-        ErrorKind::NotFound => "el archivo ya no existe".into(),
-        _ => e.to_string(),
+        ErrorKind::PermissionDenied => Motivo::SinPermisoParaBorrar,
+        ErrorKind::NotFound => Motivo::YaNoExiste,
+        _ => Motivo::Sistema(e.to_string()),
     }
 }
 

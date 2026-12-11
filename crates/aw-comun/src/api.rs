@@ -110,7 +110,7 @@ pub struct Movimiento {
 pub struct PlanOrganizar {
     pub movimientos: Vec<Movimiento>,
     /// Archivos que no se pueden mover y por qué.
-    pub omitidos: Vec<(String, String)>,
+    pub omitidos: Vec<(String, Motivo)>,
     /// Torrents terminados de qBittorrent que se quitarían de la lista (sin borrar archivos).
     pub torrents: usize,
 }
@@ -118,7 +118,7 @@ pub struct PlanOrganizar {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ResultadoOrganizar {
     pub movidos: usize,
-    pub errores: Vec<(String, String)>,
+    pub errores: Vec<(String, Motivo)>,
     pub torrents_quitados: usize,
 }
 
@@ -146,7 +146,137 @@ pub struct Seguimiento {
     pub revisado: Option<i64>,
     /// Lo rellena el servidor: resultado de la última revisión.
     #[serde(default)]
-    pub estado: Option<String>,
+    pub estado: Option<EstadoRevision>,
+}
+
+/// Resultado de revisar un anime seguido. Viaja como datos: el texto lo pone quien lo muestra,
+/// en su idioma.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EstadoRevision {
+    /// qBittorrent no respondió (con el error tal cual).
+    QbitNoResponde(String),
+    /// Falló la revisión (con el error tal cual).
+    Error(String),
+    Revisado {
+        /// Episodios que se han empezado a descargar.
+        descargando: Vec<u32>,
+        /// Episodios que han salido pero no se descargan, con lo que se sabe de sus subtítulos.
+        sin_castellano: Vec<(u32, crate::subs::Subs)>,
+    },
+}
+
+/// Cómo de bien va un seguimiento, para elegir el color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gravedad {
+    Bien,
+    Aviso,
+    Error,
+}
+
+impl EstadoRevision {
+    pub fn gravedad(&self) -> Gravedad {
+        match self {
+            EstadoRevision::QbitNoResponde(_) | EstadoRevision::Error(_) => Gravedad::Error,
+            EstadoRevision::Revisado { sin_castellano, .. } if !sin_castellano.is_empty() => {
+                Gravedad::Aviso
+            }
+            EstadoRevision::Revisado { .. } => Gravedad::Bien,
+        }
+    }
+
+    /// «descargando ep 4 · ep 5 salido pero solo latino: no se descarga», «al día»…
+    pub fn texto(&self) -> String {
+        use crate::subs::Subs;
+        match self {
+            EstadoRevision::QbitNoResponde(e) => t!("qBittorrent no responde: %{e}", e = e).into(),
+            EstadoRevision::Error(e) => t!("error: %{e}", e = e).into(),
+            EstadoRevision::Revisado {
+                descargando,
+                sin_castellano,
+            } => {
+                let mut partes: Vec<String> = Vec::new();
+                if !descargando.is_empty() {
+                    let eps: Vec<String> = descargando.iter().map(u32::to_string).collect();
+                    partes.push(t!("descargando ep %{eps}", eps = eps.join(", ")).into());
+                }
+                for (ep, subs) in sin_castellano {
+                    let motivo = match subs {
+                        Subs::Latino => t!("solo latino"),
+                        Subs::No => t!("sin español"),
+                        Subs::Espanol => t!("español sin confirmar si es castellano"),
+                        _ => t!("castellano sin confirmar"),
+                    };
+                    partes.push(
+                        t!(
+                            "ep %{ep} salido pero %{motivo}: no se descarga",
+                            ep = ep,
+                            motivo = motivo
+                        )
+                        .into(),
+                    );
+                }
+                if partes.is_empty() {
+                    t!("al día").into()
+                } else {
+                    partes.join(" · ")
+                }
+            }
+        }
+    }
+}
+
+/// Por qué no se pudo borrar o mover un archivo. Viaja como datos y lo traduce el cliente.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Motivo {
+    NoEsDeLaBiblioteca,
+    RutaNoValida,
+    FueraDeLaBiblioteca,
+    DestinoFueraDeLaBiblioteca,
+    YaExisteEnDestino,
+    /// Otro archivo acabaría con el mismo nombre (el nombre).
+    YaHayOtro(String),
+    SinTitulo,
+    Descargando,
+    SinPermisoParaBorrar,
+    SinPermisoParaEscribir,
+    YaNoExiste,
+    OtroDisco,
+    /// Error del sistema, tal cual.
+    Sistema(String),
+}
+
+impl Motivo {
+    pub fn texto(&self) -> Cow<'static, str> {
+        match self {
+            Motivo::NoEsDeLaBiblioteca => t!("no es un vídeo de la biblioteca"),
+            Motivo::RutaNoValida => t!("ruta no válida"),
+            Motivo::FueraDeLaBiblioteca => t!("está fuera de la carpeta de la biblioteca"),
+            Motivo::DestinoFueraDeLaBiblioteca => {
+                t!("la carpeta de destino está fuera de la biblioteca")
+            }
+            Motivo::YaExisteEnDestino => t!("ya existe un archivo con ese nombre en el destino"),
+            Motivo::YaHayOtro(n) => t!("ya hay un «%{n}» allí", n = n),
+            Motivo::SinTitulo => t!("no se sabe el título del anime"),
+            Motivo::Descargando => t!("se está descargando"),
+            Motivo::SinPermisoParaBorrar => {
+                t!("permiso denegado: el usuario del servicio no puede borrar en esa carpeta")
+            }
+            Motivo::SinPermisoParaEscribir => {
+                t!("permiso denegado: el usuario del servicio no puede escribir en esa carpeta")
+            }
+            Motivo::YaNoExiste => t!("el archivo ya no existe"),
+            Motivo::OtroDisco => t!("el destino está en otro disco: no se puede mover sin copiar"),
+            Motivo::Sistema(e) => e.clone().into(),
+        }
+    }
+}
+
+impl std::fmt::Display for Motivo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.texto())
+    }
 }
 
 /// A qué archivos se aplica una vinculación.
@@ -225,7 +355,7 @@ pub struct Borrar {
 pub struct ResultadoBorrar {
     pub borrados: Vec<String>,
     /// (ruta, motivo)
-    pub errores: Vec<(String, String)>,
+    pub errores: Vec<(String, Motivo)>,
     pub bytes_liberados: u64,
 }
 
@@ -269,5 +399,24 @@ mod tests {
             codificar_ruta("Kusuriya/薬屋.mkv"),
             "Kusuriya/%E8%96%AC%E5%B1%8B.mkv"
         );
+    }
+
+    #[test]
+    fn texto_de_la_revision() {
+        let r = |descargando: Vec<u32>, sin_castellano| EstadoRevision::Revisado {
+            descargando,
+            sin_castellano,
+        };
+        assert_eq!(r(vec![], vec![]).texto(), "al día");
+        assert_eq!(r(vec![], vec![]).gravedad(), Gravedad::Bien);
+        let v = r(vec![4, 5], vec![(6, crate::subs::Subs::Latino)]);
+        assert_eq!(
+            v.texto(),
+            "descargando ep 4, 5 · ep 6 salido pero solo latino: no se descarga"
+        );
+        assert_eq!(v.gravedad(), Gravedad::Aviso);
+        // Así viaja (y se guarda en la base de datos del servidor).
+        let json = serde_json::to_string(&v).unwrap();
+        assert_eq!(serde_json::from_str::<EstadoRevision>(&json).unwrap(), v);
     }
 }

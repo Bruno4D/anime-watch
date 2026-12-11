@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use aw_comun::api::{Archivo, PeticionDescarga, Seguimiento};
+use aw_comun::api::{Archivo, EstadoRevision, PeticionDescarga, Seguimiento};
 use aw_comun::nombre::{self, normalizar};
 use aw_comun::nyaa::{self, Resultado};
 use aw_comun::subs::Subs;
@@ -55,20 +55,20 @@ async fn pasada(estado: &Estado) -> Result<()> {
         }
         Err(e) => {
             // Sin qBittorrent no se puede descargar ni saber qué está en curso.
-            let texto = format!("qBittorrent no responde: {e}");
+            let e = EstadoRevision::QbitNoResponde(e.to_string());
             for s in &seguimientos {
-                estado.bd.estado_seguimiento(s.media_id, &texto)?;
+                estado.bd.estado_seguimiento(s.media_id, &e)?;
             }
             return Ok(());
         }
     };
     let biblioteca = estado.bd.biblioteca()?;
     for s in &seguimientos {
-        let texto = match revisar(estado, s, &biblioteca, &torrents).await {
-            Ok(t) => t,
-            Err(e) => format!("error: {e:#}"),
+        let e = match revisar(estado, s, &biblioteca, &torrents).await {
+            Ok(e) => e,
+            Err(e) => EstadoRevision::Error(format!("{e:#}")),
         };
-        estado.bd.estado_seguimiento(s.media_id, &texto)?;
+        estado.bd.estado_seguimiento(s.media_id, &e)?;
     }
     Ok(())
 }
@@ -149,13 +149,13 @@ fn es_hevc(titulo: &str) -> bool {
     ["hevc", "x265", "h265"].iter().any(|c| t.contains(c))
 }
 
-/// Revisa un anime y descarga lo que toque. Devuelve el texto de estado.
+/// Revisa un anime y descarga lo que toque. Devuelve cómo ha ido.
 async fn revisar(
     estado: &Estado,
     s: &Seguimiento,
     biblioteca: &[Archivo],
     torrents: &[Torrent],
-) -> Result<String> {
+) -> Result<EstadoRevision> {
     let ya = episodios_que_hay(s, biblioteca, torrents);
     let resultados = estado
         .buscador
@@ -224,29 +224,10 @@ async fn revisar(
         );
         descargados.push(ep);
     }
-    Ok(texto_estado(&descargados, &sin_castellano))
-}
-
-fn texto_estado(descargados: &[u32], sin_castellano: &[(u32, Subs)]) -> String {
-    let mut partes = Vec::new();
-    if !descargados.is_empty() {
-        let eps: Vec<String> = descargados.iter().map(u32::to_string).collect();
-        partes.push(format!("descargando ep {}", eps.join(", ")));
-    }
-    for (ep, subs) in sin_castellano {
-        let motivo = match subs {
-            Subs::Latino => "solo latino",
-            Subs::No => "sin español",
-            Subs::Espanol => "español sin confirmar si es castellano",
-            _ => "castellano sin confirmar",
-        };
-        partes.push(format!("ep {ep} salido pero {motivo}: no se descarga"));
-    }
-    if partes.is_empty() {
-        "al día".into()
-    } else {
-        partes.join(" · ")
-    }
+    Ok(EstadoRevision::Revisado {
+        descargando: descargados,
+        sin_castellano,
+    })
 }
 
 #[cfg(test)]
@@ -429,14 +410,5 @@ mod tests {
             let cmp = buscador.comprobar(&bd, r.id, false).await.unwrap();
             println!("ep {ep}: {} → {:?}", r.titulo, cmp);
         }
-    }
-
-    #[test]
-    fn textos() {
-        assert_eq!(texto_estado(&[], &[]), "al día");
-        assert_eq!(
-            texto_estado(&[4, 5], &[(6, Subs::Latino)]),
-            "descargando ep 4, 5 · ep 6 salido pero solo latino: no se descarga"
-        );
     }
 }
