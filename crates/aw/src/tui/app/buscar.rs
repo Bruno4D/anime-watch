@@ -27,9 +27,11 @@ const FUENTES: [&str; 8] = [
     "VIDEO_GAME",
     "OTHER",
 ];
-/// Tramos de episodios: (mínimo, máximo, aclaración). El texto es el de
+/// Un tramo de episodios: mínimo, máximo y aclaración. El texto es el de
 /// [`texto_tramo_episodios`].
-fn tramos_episodios() -> [(Option<u32>, Option<u32>, Option<Cow<'static, str>>); 4] {
+type Tramo = (Option<u32>, Option<u32>, Option<Cow<'static, str>>);
+
+fn tramos_episodios() -> [Tramo; 4] {
     [
         (None, Some(13), Some(t!("una temporada o menos"))),
         (Some(14), Some(26), Some(t!("unas dos temporadas"))),

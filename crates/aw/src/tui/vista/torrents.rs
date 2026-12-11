@@ -21,11 +21,11 @@ pub(super) fn texto_seguimiento(s: &Seguimiento) -> String {
         t.push_str(r);
     }
     t.push_str(
-        &t!(
+        t!(
             " · desde ep %{desde_episodio}",
             desde_episodio = s.desde_episodio
         )
-        .to_string(),
+        .as_ref(),
     );
     t
 }
@@ -34,10 +34,10 @@ pub(super) fn texto_seguimiento(s: &Seguimiento) -> String {
 fn hace(ts: i64) -> String {
     let s = (aw_comun::ahora() - ts).max(0);
     match s {
-        0..3600 => format!("{} min", (s / 60).max(1)),
+        0..3600 => t!("%{n} min", n = (s / 60).max(1)).to_string(),
         3600..86400 => format!("{} h", s / 3600),
         86400..2_592_000 => format!("{} d", s / 86400),
-        _ => format!("{} mes", s / 2_592_000),
+        _ => t!("%{n} mes", n = s / 2_592_000).to_string(),
     }
 }
 
@@ -64,7 +64,7 @@ pub(super) fn dibujar_torrents(f: &mut Frame, app: &mut App, area: Rect) {
         mensaje_centrado(
             f,
             area,
-            "Configura [servidor] en ~/.config/aw/config.toml para buscar y descargar.",
+            t!("Configura [servidor] en ~/.config/aw/config.toml para buscar y descargar."),
         );
         return;
     }
@@ -124,13 +124,17 @@ fn dibujar_automaticas(f: &mut Frame, app: &App, area: Rect) {
             let descargados = if s.descargados.is_empty() {
                 String::new()
             } else {
-                format!(
-                    "bajados: {}",
-                    crate::servidor::rangos(s.descargados.iter().copied()).replace(", ", ",")
+                t!(
+                    "bajados: %{valor}",
+                    valor =
+                        crate::servidor::rangos(s.descargados.iter().copied()).replace(", ", ",")
                 )
+                .to_string()
             };
             let estado = match (&s.estado, s.revisado) {
-                (Some(e), Some(t)) => format!("{e} (hace {})", hace(t)),
+                (Some(e), Some(t)) => {
+                    t!("%{e} (hace %{valor})", e = e, valor = hace(t)).to_string()
+                }
                 (Some(e), None) => e.clone(),
                 _ => t!("pendiente de revisar").into(),
             };
@@ -223,7 +227,7 @@ pub(super) fn dibujar_editor_grupos(f: &mut Frame, t: &Teclado, ed: &mut EditorG
         );
     }
     if let Some(campo) = &ed.nuevo {
-        let mut spans = vec![Span::styled("Nuevo: ", Style::new().fg(ACENTO))];
+        let mut spans = vec![Span::styled(t!("Nuevo: "), Style::new().fg(ACENTO))];
         spans.extend(campo.spans(Style::new().bold(), Some(Style::new().fg(ACENTO))));
         spans.push(Span::styled(
             t!(
@@ -249,7 +253,7 @@ pub(super) fn dibujar_confirmar_seguir(
     ];
     if let Some(a) = &c.actual {
         lineas.push(Line::from(vec![
-            Span::styled("Ahora: ", Style::new().fg(ACENTO)),
+            Span::styled(t!("Ahora: "), Style::new().fg(ACENTO)),
             Span::raw(texto_seguimiento(a)),
         ]));
         if let Some(e) = &a.estado {
@@ -263,9 +267,9 @@ pub(super) fn dibujar_confirmar_seguir(
     match (&c.nuevo, &c.motivo) {
         (Some(n), _) => {
             let verbo = if c.actual.is_some() {
-                "Cambiar a: "
+                t!("Cambiar a: ")
             } else {
-                "Seguir con: "
+                t!("Seguir con: ")
             };
             lineas.push(Line::from(vec![
                 Span::styled(verbo, Style::new().fg(ACENTO)),
@@ -319,14 +323,20 @@ pub(super) fn dibujar_confirmar_seguir(
     let mut teclas = Vec::new();
     if c.nuevo.is_some() {
         let que = if c.actual.is_some() {
-            "cambiar"
+            t!("cambiar")
         } else {
-            "activar"
+            t!("activar")
         };
         teclas.push(format!("{} {que}", t.texto(C::Seguir, A::Si)));
     }
     if c.actual.is_some() {
-        teclas.push(format!("{} desactivar", t.texto(C::Seguir, A::Desactivar)));
+        teclas.push(
+            t!(
+                "%{valor} desactivar",
+                valor = t.texto(C::Seguir, A::Desactivar)
+            )
+            .to_string(),
+        );
     }
     teclas.push(t!("otra tecla: cancelar").into());
     let alto = lineas.len() as u16 + 7;
@@ -338,7 +348,7 @@ pub(super) fn dibujar_confirmar_seguir(
 fn dibujar_busqueda(f: &mut Frame, app: &App, area: Rect) {
     let t = &app.torrents;
     let [izq, der] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(area);
-    let mut spans = vec![Span::styled(" nyaa: ", Style::new().fg(ACENTO).bold())];
+    let mut spans = vec![Span::styled(t!(" nyaa: "), Style::new().fg(ACENTO).bold())];
     spans.extend(t.consulta.spans(
         Style::new().bold(),
         t.editando.then(|| Style::new().fg(ACENTO)),
@@ -346,14 +356,15 @@ fn dibujar_busqueda(f: &mut Frame, app: &App, area: Rect) {
     let k = &app.teclado;
     if t.editando {
         spans.push(Span::styled(
-            format!(
-                "   {}: buscar · Esc: cancelar",
-                k.texto(C::Escribiendo, A::Confirmar)
-            ),
+            t!(
+                "   %{valor}: buscar · Esc: cancelar",
+                valor = k.texto(C::Escribiendo, A::Confirmar)
+            )
+            .to_string(),
             Style::new().dark_gray(),
         ));
     } else if t.buscando {
-        spans.push(Span::styled("   buscando…", Style::new().dark_gray()));
+        spans.push(Span::styled(t!("   buscando…"), Style::new().dark_gray()));
     } else if t.consulta.is_empty() {
         spans.push(Span::styled(
             t!(
@@ -383,12 +394,12 @@ fn dibujar_busqueda(f: &mut Frame, app: &App, area: Rect) {
             texto.push_str(&format!(" · ep {ep}"));
         }
         if let Some(s) = app.seguimiento(o.media_id) {
-            texto.push_str(&format!(" · auto: {}", s.grupo));
+            texto.push_str(t!(" · auto: %{grupo}", grupo = s.grupo).as_ref());
         }
         f.render_widget(
             Paragraph::new(Line::from(vec![
                 Span::styled(texto, Style::new().fg(ACENTO)),
-                Span::styled("  (Esc: quitar) ", Style::new().dark_gray()),
+                Span::styled(t!("  (Esc: quitar) "), Style::new().dark_gray()),
             ]))
             .alignment(Alignment::Right),
             der,
@@ -472,31 +483,32 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
         Cell::from(" Subs"),
         Cell::from(t!("Título")),
         Cell::from(Line::from(t!("Tamaño")).alignment(Alignment::Right)),
-        Cell::from(Line::from("Seed").alignment(Alignment::Right)),
-        Cell::from(Line::from("Hace").alignment(Alignment::Right)),
+        Cell::from(Line::from(t!("Seed")).alignment(Alignment::Right)),
+        Cell::from(Line::from(t!("Hace")).alignment(Alignment::Right)),
         Cell::from(""),
     ])
     .style(Style::new().fg(ACENTO).bold());
     let leyenda = Line::from(vec![
         Span::raw(" "),
-        Span::styled("✔ CAST", Style::new().fg(Color::Green)),
-        Span::styled(" confirmado  ", Style::new().dark_gray()),
-        Span::styled("CAST?", Style::new().fg(Color::Green)),
+        Span::styled(t!("✔ CAST"), Style::new().fg(Color::Green)),
+        Span::styled(t!(" confirmado  "), Style::new().dark_gray()),
+        Span::styled(t!("CAST?"), Style::new().fg(Color::Green)),
         Span::styled(t!(" por el título  "), Style::new().dark_gray()),
-        Span::styled("MULTI?", Style::new().fg(Color::Yellow)),
-        Span::styled(" probable  ", Style::new().dark_gray()),
+        Span::styled(t!("MULTI?"), Style::new().fg(Color::Yellow)),
+        Span::styled(t!(" probable  "), Style::new().dark_gray()),
         Span::styled("LAT", Style::new().fg(Color::Rgb(250, 165, 60))),
         Span::styled(t!(" solo latino  "), Style::new().dark_gray()),
         Span::styled("✗", Style::new().fg(Color::Red)),
         Span::styled(t!(" sin español "), Style::new().dark_gray()),
     ]);
     let vacio = filas.is_empty();
-    let titulo = format!(
-        " Resultados ({}) · por {} ({}) ",
-        t.resultados.len(),
-        t.orden.nombre(),
-        app.teclado.texto(C::Torrents, A::Orden)
-    );
+    let titulo = t!(
+        " Resultados (%{n}) · por %{nombre} (%{valor}) ",
+        n = t.resultados.len(),
+        nombre = t.orden.nombre(),
+        valor = app.teclado.texto(C::Torrents, A::Orden)
+    )
+    .to_string();
     let tabla = Table::new(
         filas,
         [
@@ -517,7 +529,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
     if vacio {
         let t = &app.torrents;
         let texto = match (&t.error, t.buscando) {
-            (Some(e), _) => format!("Error: {e}"),
+            (Some(e), _) => t!("Error: %{e}", e = e).to_string(),
             (None, true) => t!("Buscando en nyaa…").into(),
             _ if t.consulta.is_empty() => t!("Pulsa / y escribe qué buscar.").into(),
             _ => t!("Sin resultados.").into(),
@@ -546,9 +558,9 @@ fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
     } else {
         let (texto, color) = etiqueta_subs(&c);
         let origen = if c.confirmado {
-            "según la página del torrent"
+            t!("según la página del torrent")
         } else {
-            "estimado por el título (c para comprobar la página)"
+            t!("estimado por el título (c para comprobar la página)")
         };
         Span::styled(format!("{texto}  {origen}"), Style::new().fg(color))
     };
@@ -574,14 +586,14 @@ fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
         )));
     }
     let mut datos = vec![
-        format!("{} semillas", r.seeders),
-        format!("{} descargas", r.descargas),
+        t!("%{seeders} semillas", seeders = r.seeders).to_string(),
+        t!("%{descargas} descargas", descargas = r.descargas).to_string(),
     ];
     if r.trusted {
         datos.push(t!("uploader de confianza").into());
     }
     if r.remake {
-        datos.push("remake".into());
+        datos.push(t!("remake").into());
     }
     datos.push(
         t!(
@@ -645,9 +657,9 @@ fn dibujar_descargas(f: &mut Frame, app: &App, area: Rect) {
             }
             if let Some(eta) = d.eta.filter(|_| d.progreso < 1.0) {
                 info.push(if eta >= 3600 {
-                    format!("{} h {} min", eta / 3600, (eta % 3600) / 60)
+                    t!("%{n} h %{n2} min", n = eta / 3600, n2 = (eta % 3600) / 60).to_string()
                 } else {
-                    format!("{} min", (eta / 60).max(1))
+                    t!("%{n} min", n = (eta / 60).max(1)).to_string()
                 });
             }
             Row::new(vec![
@@ -687,11 +699,11 @@ pub(super) fn dibujar_confirmar_descarga(
             Span::styled(texto_subs, Style::new().fg(color_subs).bold()),
             Span::styled(
                 if c.comprobacion.confirmado {
-                    "  (según la página del torrent)"
+                    t!("  (según la página del torrent)")
                 } else if comprobando {
-                    "  (comprobando la página del torrent…)"
+                    t!("  (comprobando la página del torrent…)")
                 } else {
-                    "  (sin confirmar, solo por el título)"
+                    t!("  (sin confirmar, solo por el título)")
                 },
                 Style::new().fg(Color::Gray),
             ),
@@ -705,19 +717,22 @@ pub(super) fn dibujar_confirmar_descarga(
     }
     lineas.push(Line::from(vec![
         Span::styled(t!("Tamaño: "), Style::new().fg(ACENTO)),
-        Span::raw(format!(
-            "{} · {} semillas",
-            texto_tamaño(r.tamaño),
-            r.seeders
-        )),
+        Span::raw(
+            t!(
+                "%{valor} · %{seeders} semillas",
+                valor = texto_tamaño(r.tamaño),
+                seeders = r.seeders
+            )
+            .to_string(),
+        ),
     ]));
     lineas.push(Line::from(vec![
-        Span::styled("Carpeta: ", Style::new().fg(ACENTO)),
-        Span::raw(format!("biblioteca/{}", c.carpeta)),
+        Span::styled(t!("Carpeta: "), Style::new().fg(ACENTO)),
+        Span::raw(t!("biblioteca/%{carpeta}", carpeta = c.carpeta).to_string()),
     ]));
     if let Some(o) = &c.objetivo {
         lineas.push(Line::from(vec![
-            Span::styled("Anime: ", Style::new().fg(ACENTO)),
+            Span::styled(t!("Anime: "), Style::new().fg(ACENTO)),
             Span::raw(t!("%{titulo} (la carpeta queda vinculada)", titulo = o.titulo).to_string()),
         ]));
     }

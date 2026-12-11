@@ -97,7 +97,7 @@ impl App {
             (None, Some(id)) => {
                 let titulo = match self.fichas.get(&id) {
                     Some(Carga::Lista(f)) => f.titulo.preferido.clone(),
-                    _ => format!("anime {id}"),
+                    _ => t!("anime %{id}", id = id).to_string(),
                 };
                 (id, titulo)
             }
@@ -152,9 +152,11 @@ impl App {
         }
         if self.seguimiento(id).is_some() {
             avisos.push(
-                "⚠ Tiene la descarga automática activa: seguirá bajando episodios nuevos \
+                t!(
+                    "⚠ Tiene la descarga automática activa: seguirá bajando episodios nuevos \
                  (desactívala con s en Torrents)."
-                    .into(),
+                )
+                .into(),
             );
         }
         self.preparar_borrado(QueBorrar::Anime(titulo), rutas, avisos);
@@ -298,12 +300,16 @@ impl App {
                         )
                         .to_string(),
                     ),
-                    Some((ruta, motivo)) => self.avisar_error(format!(
-                        "Borrados {}, fallaron {}: {} ({motivo})",
-                        r.borrados.len(),
-                        r.errores.len(),
-                        nombre_de(ruta)
-                    )),
+                    Some((ruta, motivo)) => self.avisar_error(
+                        t!(
+                            "Borrados %{n}, fallaron %{n2}: %{valor} (%{motivo})",
+                            n = r.borrados.len(),
+                            n2 = r.errores.len(),
+                            valor = nombre_de(ruta),
+                            motivo = motivo
+                        )
+                        .to_string(),
+                    ),
                 }
                 self.refrescar_biblioteca();
             }
@@ -384,9 +390,13 @@ impl App {
 
     pub(super) fn organizado_recibido(&mut self, r: Result<ResultadoOrganizar, String>) {
         match r {
-            Ok(r) if r.errores.is_empty() => {
-                self.avisar(format!("Organizado: {} archivo(s) movido(s)", r.movidos))
-            }
+            Ok(r) if r.errores.is_empty() => self.avisar(
+                t!(
+                    "Organizado: %{movidos} archivo(s) movido(s)",
+                    movidos = r.movidos
+                )
+                .to_string(),
+            ),
             Ok(r) => {
                 let (ruta, motivo) = &r.errores[0];
                 self.avisar_error(

@@ -61,22 +61,22 @@ pub(super) fn resumen_sin_orden(f: &Filtros) -> Vec<String> {
         v.push(format!("de {}", textos::fuente(x).to_lowercase()));
     }
     if let Some(t) = texto_tramo_episodios(f.episodios_min, f.episodios_max) {
-        v.push(format!("{t} eps"));
+        v.push(t!("%{t} eps", t = t).to_string());
     }
     if let Some(n) = f.nota_minima {
-        v.push(format!("nota {}", texto_nota_minima(n)));
+        v.push(t!("nota %{valor}", valor = texto_nota_minima(n)).to_string());
     }
     if !f.generos.is_empty() {
         v.push(texto_generos(&f.generos));
     }
     if !f.generos_excluidos.is_empty() {
-        v.push(format!("sin {}", texto_generos(&f.generos_excluidos)));
+        v.push(t!("sin %{valor}", valor = texto_generos(&f.generos_excluidos)).to_string());
     }
     for e in &f.etiquetas {
         v.push(format!("#{e}"));
     }
     for e in &f.etiquetas_excluidas {
-        v.push(format!("sin #{e}"));
+        v.push(t!("sin #%{e}", e = e).to_string());
     }
     if f.ocultar_en_lista {
         v.push(t!("sin los de tu lista").into());
@@ -86,15 +86,16 @@ pub(super) fn resumen_sin_orden(f: &Filtros) -> Vec<String> {
 
 fn dibujar_resumen(f: &mut Frame, app: &App, area: Rect) {
     let linea = Line::from(vec![
-        Span::styled(" Filtros: ", Style::new().fg(ACENTO).bold()),
+        Span::styled(t!(" Filtros: "), Style::new().fg(ACENTO).bold()),
         Span::raw(resumen(&app.buscar.filtros).join(" · ")),
         Span::styled(
-            format!(
-                "   {}: cambiar · {}: temporada · {}: orden",
-                app.teclado.texto(C::Buscar, A::Filtros),
-                app.teclado.texto(C::Buscar, A::Temporada),
-                app.teclado.texto(C::Buscar, A::Orden)
-            ),
+            t!(
+                "   %{valor}: cambiar · %{valor2}: temporada · %{valor3}: orden",
+                valor = app.teclado.texto(C::Buscar, A::Filtros),
+                valor2 = app.teclado.texto(C::Buscar, A::Temporada),
+                valor3 = app.teclado.texto(C::Buscar, A::Orden)
+            )
+            .to_string(),
             Style::new().dark_gray(),
         ),
     ]);
@@ -103,14 +104,17 @@ fn dibujar_resumen(f: &mut Frame, app: &App, area: Rect) {
 
 fn dibujar_campo(f: &mut Frame, app: &App, area: Rect) {
     let b = &app.buscar;
-    let mut spans = vec![Span::styled(" AniList: ", Style::new().fg(ACENTO).bold())];
+    let mut spans = vec![Span::styled(
+        t!(" AniList: "),
+        Style::new().fg(ACENTO).bold(),
+    )];
     spans.extend(b.consulta.spans(
         Style::new().bold(),
         b.editando.then(|| Style::new().fg(ACENTO)),
     ));
     let t = &app.teclado;
     let pista = if b.buscando {
-        "   buscando…".to_string()
+        t!("   buscando…").to_string()
     } else if b.editando {
         t!(
             "   %{valor}: ver resultados · %{valor2}: moverse · Esc: dejar de escribir",
@@ -184,10 +188,10 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
 
     let cabecera = Row::new(vec![
         Cell::from(t!("   Título")),
-        Cell::from("Tipo"),
-        Cell::from(Line::from("Eps").alignment(Alignment::Right)),
+        Cell::from(t!("Tipo")),
+        Cell::from(Line::from(t!("Eps")).alignment(Alignment::Right)),
         Cell::from(t!("Año")),
-        Cell::from(Line::from("Nota").alignment(Alignment::Right)),
+        Cell::from(Line::from(t!("Nota")).alignment(Alignment::Right)),
         Cell::from(t!("En tu lista")),
         Cell::from(""),
     ])
@@ -234,7 +238,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
         let texto = if let Some(e) = &b.error {
             t!("No se pudo buscar: %{e}", e = e).to_string()
         } else if b.buscando {
-            "Buscando…".into()
+            t!("Buscando…").into()
         } else if b.consulta.trim().is_empty() {
             t!("Pulsa / para buscar un anime por nombre.").into()
         } else {
@@ -251,17 +255,18 @@ fn dibujar_detalle_resultado(f: &mut Frame, app: &App, area: Rect) {
         return;
     };
     let t = &app.teclado;
-    let pista = format!(
-        "   {}: ficha · {}: {} · {}: torrents",
-        t.texto(C::Buscar, A::AbrirFicha),
-        t.texto(C::Anime, A::CambiarEstado),
-        if app.entrada(r.id).is_some() {
+    let pista = t!(
+        "   %{valor}: ficha · %{valor2}: %{valor3} · %{valor4}: torrents",
+        valor = t.texto(C::Buscar, A::AbrirFicha),
+        valor2 = t.texto(C::Anime, A::CambiarEstado),
+        valor3 = if app.entrada(r.id).is_some() {
             "estado"
         } else {
             "añadir a tu lista"
         },
-        t.texto(C::Anime, A::BuscarTorrents)
-    );
+        valor4 = t.texto(C::Anime, A::BuscarTorrents)
+    )
+    .to_string();
     let lineas = vec![
         Line::from(vec![
             Span::styled(r.titulo.preferido.clone(), Style::new().bold()),
@@ -390,8 +395,13 @@ fn con_excluidos(incluidos: String, excluidos: String) -> String {
     match (incluidos.is_empty(), excluidos.is_empty()) {
         (true, true) => t!("cualquiera").into(),
         (false, true) => incluidos,
-        (true, false) => format!("sin {excluidos}"),
-        (false, false) => format!("{incluidos}, sin {excluidos}"),
+        (true, false) => t!("sin %{excluidos}", excluidos = excluidos).to_string(),
+        (false, false) => t!(
+            "%{incluidos}, sin %{excluidos}",
+            incluidos = incluidos,
+            excluidos = excluidos
+        )
+        .to_string(),
     }
 }
 
@@ -428,9 +438,9 @@ fn dibujar_panel(f: &mut Frame, teclado: &Teclado, ed: &mut EditorFiltros) {
     let filas = ed.filas().len() as u16;
     let area = centrado(f.area(), 78, filas + 6);
     let titulo = if ed.en_lista {
-        " Filtrar tu lista "
+        t!(" Filtrar tu lista ")
     } else {
-        " Filtros "
+        t!(" Filtros ")
     };
     let marco = bloque(titulo)
         .title_bottom(Line::from(t!(" se aplican al cerrar (Esc) ")).right_aligned())
@@ -498,9 +508,9 @@ fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtro
     };
     let titulo = match cuenta {
         (0, 0) => format!(" {que} "),
-        (i, 0) => format!(" {que} · {i} con "),
-        (0, e) => format!(" {que} · {e} sin "),
-        (i, e) => format!(" {que} · {i} con, {e} sin "),
+        (i, 0) => t!(" %{que} · %{i} con ", que = que, i = i).to_string(),
+        (0, e) => t!(" %{que} · %{e} sin ", que = que, e = e).to_string(),
+        (i, e) => t!(" %{que} · %{i} con, %{e} sin ", que = que, i = i, e = e).to_string(),
     };
     let elegir = app.teclado.texto(C::Selector, A::Elegir);
     let pie = match (multiple, filtrable) {
@@ -509,7 +519,11 @@ fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtro
             elegir = elegir
         )
         .to_string(),
-        (true, _) => format!(" {elegir}: con ✓ → sin ✗ → nada · Esc: volver "),
+        (true, _) => t!(
+            " %{elegir}: con ✓ → sin ✗ → nada · Esc: volver ",
+            elegir = elegir
+        )
+        .to_string(),
         (false, true) => t!(
             " escribe para filtrar · %{elegir}: elegir · Esc: volver ",
             elegir = elegir
@@ -531,7 +545,11 @@ fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtro
         Layout::vertical([Constraint::Length(campo_alto), Constraint::Min(1)]).areas(interior);
 
     if filtrable {
-        let etiqueta = if nota { "Nota (0–10): " } else { "Filtrar: " };
+        let etiqueta = if nota {
+            t!("Nota (0–10): ")
+        } else {
+            t!("Filtrar: ")
+        };
         let mut spans = vec![Span::styled(etiqueta, Style::new().fg(ACENTO))];
         spans.extend(
             s.filtro
@@ -546,7 +564,7 @@ fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtro
             Some(Carga::Error(e)) => {
                 Some(t!("No se pudo cargar la lista: %{e}", e = e).to_string())
             }
-            _ => Some("Cargando…".to_string()),
+            _ => Some(t!("Cargando…").to_string()),
         };
         if let Some(texto) = aviso {
             f.render_widget(Paragraph::new(texto).dark_gray(), lista);
@@ -555,9 +573,9 @@ fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtro
     }
     if opciones.is_empty() {
         let texto = if nota {
-            "Escribe un número de 0 a 10."
+            t!("Escribe un número de 0 a 10.")
         } else {
-            "Nada coincide."
+            t!("Nada coincide.")
         };
         f.render_widget(Paragraph::new(texto).dark_gray(), lista);
         return;

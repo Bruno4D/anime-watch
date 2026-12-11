@@ -87,9 +87,9 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
     match &mut app.modo {
         Modo::Estado(estado) => {
             let titulo = if en_lista {
-                " Cambiar estado "
+                t!(" Cambiar estado ")
             } else {
-                " Añadir a tu lista "
+                t!(" Añadir a tu lista ")
             };
             let area = centrado(f.area(), 26, Estado::TODOS.len() as u16 + 2);
             let items: Vec<ListItem> = Estado::TODOS
@@ -114,11 +114,11 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
         Modo::Puntuacion(texto) => {
             let area = centrado(f.area(), 30, 3);
             let p = Paragraph::new(Line::from(vec![
-                Span::raw(" Nota (0-10): "),
+                Span::raw(t!(" Nota (0-10): ")),
                 Span::styled(texto.clone(), Style::new().bold()),
                 Span::styled("▏", Style::new().fg(ACENTO)),
             ]))
-            .block(bloque(" Puntuar "));
+            .block(bloque(t!(" Puntuar ")));
             f.render_widget(Clear, area);
             f.render_widget(p, area);
         }
@@ -161,7 +161,7 @@ fn dibujar_episodios(f: &mut Frame, t: &Teclado, m: &mut ElegirEpisodio) {
                     Style::new().fg(COLOR_DISPONIBLE),
                 )
             } else if o.visto {
-                ("visto".to_string(), Style::new().dark_gray())
+                (t!("visto").to_string(), Style::new().dark_gray())
             } else {
                 (t!("sin ver").to_string(), Style::new().fg(COLOR_DESCARGADO))
             };
@@ -181,7 +181,7 @@ fn dibujar_episodios(f: &mut Frame, t: &Teclado, m: &mut ElegirEpisodio) {
         .collect();
     let mut titulo = t!(" %{titulo} · gestionar episodios ", titulo = m.titulo).to_string();
     if !m.marcados.is_empty() {
-        titulo.push_str(&format!("· ◆ {} marcado(s) ", m.marcados.len()));
+        titulo.push_str(t!("· ◆ %{n} marcado(s) ", n = m.marcados.len()).as_ref());
     }
     let lista = List::new(items)
         .block(
@@ -267,11 +267,14 @@ fn bloque_detalle() -> Block<'static> {
 }
 
 /// Mensaje gris centrado en `area` (tabla vacía, cargando…).
-fn mensaje_centrado(f: &mut Frame, area: Rect, texto: &str) {
+fn mensaje_centrado<'a>(f: &mut Frame, area: Rect, texto: impl Into<Cow<'a, str>>) {
+    let texto = texto.into();
     let ancho = (texto.chars().count() as u16).min(area.width.saturating_sub(4));
     let area = centrado(area, ancho, 2);
     f.render_widget(
-        Paragraph::new(texto).dark_gray().wrap(Wrap { trim: true }),
+        Paragraph::new(texto.into_owned())
+            .dark_gray()
+            .wrap(Wrap { trim: true }),
         area,
     );
 }
@@ -347,8 +350,10 @@ fn dibujar_nav(f: &mut Frame, app: &App, area: Rect) {
 
     let servidor = match &app.estado_servidor {
         EstadoServidor::NoConfigurado => Span::styled(t!("sin servidor"), Style::new().dark_gray()),
-        EstadoServidor::Conectando => Span::styled("● servidor", Style::new().fg(Color::Yellow)),
-        EstadoServidor::Conectado => Span::styled("● servidor", Style::new().fg(Color::Green)),
+        EstadoServidor::Conectando => {
+            Span::styled(t!("● servidor"), Style::new().fg(Color::Yellow))
+        }
+        EstadoServidor::Conectado => Span::styled(t!("● servidor"), Style::new().fg(Color::Green)),
         EstadoServidor::SinConexion(_) => {
             Span::styled(t!("● servidor sin conexión"), Style::new().fg(Color::Red))
         }
@@ -369,9 +374,9 @@ fn dibujar_nav(f: &mut Frame, app: &App, area: Rect) {
 
 fn texto_episodios(n: Option<u32>) -> String {
     match n {
-        Some(1) => "1 episodio".into(),
-        Some(n) => format!("{n} episodios"),
-        None => "episodios: ?".into(),
+        Some(1) => t!("1 episodio").into(),
+        Some(n) => t!("%{n} episodios", n = n).to_string(),
+        None => t!("episodios: ?").into(),
     }
 }
 
@@ -387,10 +392,11 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
                 .spans(Style::new(), Some(Style::new().fg(ACENTO))),
         );
         spans.push(Span::styled(
-            format!(
-                "   {}: aceptar · Esc: borrar",
-                app.teclado.texto(C::Escribiendo, A::Confirmar)
-            ),
+            t!(
+                "   %{valor}: aceptar · Esc: borrar",
+                valor = app.teclado.texto(C::Escribiendo, A::Confirmar)
+            )
+            .to_string(),
             Style::new().dark_gray(),
         ));
         Line::from(spans)
@@ -410,7 +416,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(izquierda), izq);
 
     let derecha = if app.saliendo() {
-        Span::styled("guardando… ", Style::new().fg(Color::Yellow))
+        Span::styled(t!("guardando… "), Style::new().fg(Color::Yellow))
     } else if let Some((_, ep)) = app.reproduciendo {
         let texto = if ep == 0 {
             t!("▶ vista previa ").to_string()
@@ -419,7 +425,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
         };
         Span::styled(texto, Style::new().fg(ACENTO))
     } else if app.mi_lista.cargando || app.mi_lista.enviando > 0 {
-        Span::styled("⟳ sincronizando ", Style::new().fg(ACENTO))
+        Span::styled(t!("⟳ sincronizando "), Style::new().fg(ACENTO))
     } else if app.num_pendientes() > 0 {
         Span::styled(
             t!(
@@ -430,7 +436,7 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
             Style::new().fg(Color::Yellow),
         )
     } else {
-        Span::styled("✓ sincronizado ", Style::new().fg(Color::Green))
+        Span::styled(t!("✓ sincronizado "), Style::new().fg(Color::Green))
     };
     f.render_widget(
         Paragraph::new(Line::from(derecha)).alignment(Alignment::Right),

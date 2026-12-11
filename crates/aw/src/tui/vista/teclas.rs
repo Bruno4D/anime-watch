@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::tui::teclado::{Accion as A, Contexto as C, Teclado};
+use std::borrow::Cow;
 
 pub(super) struct Tecla {
     pub teclas: String,
@@ -17,7 +18,7 @@ struct Filas<'a>(&'a Teclado);
 
 impl Filas<'_> {
     /// Una acción con todas sus teclas; en la barra, la principal y `barra`.
-    fn una(&self, c: C, a: A, ayuda: &str, barra: Option<&str>) -> Tecla {
+    fn una(&self, c: C, a: A, ayuda: impl Into<String>, barra: Option<Cow<'static, str>>) -> Tecla {
         Tecla {
             teclas: self.0.todas(c, a),
             ayuda: ayuda.into(),
@@ -26,7 +27,13 @@ impl Filas<'_> {
     }
 
     /// Varias acciones que van juntas («←/→  h/l»).
-    fn juntas(&self, c: C, acciones: &[A], ayuda: &str, barra: Option<&str>) -> Tecla {
+    fn juntas(
+        &self,
+        c: C,
+        acciones: &[A],
+        ayuda: impl Into<String>,
+        barra: Option<Cow<'static, str>>,
+    ) -> Tecla {
         Tecla {
             teclas: self.0.juntas(c, acciones),
             ayuda: ayuda.into(),
@@ -35,7 +42,7 @@ impl Filas<'_> {
     }
 
     /// Lo que no se puede cambiar (Esc).
-    fn fija(&self, teclas: &str, ayuda: &str) -> Tecla {
+    fn fija(&self, teclas: &str, ayuda: impl Into<String>) -> Tecla {
         Tecla {
             teclas: teclas.into(),
             ayuda: ayuda.into(),
@@ -62,70 +69,79 @@ impl Filas<'_> {
             self.juntas(
                 C::Anime,
                 &[A::EpisodioSiguiente, A::EpisodioAnterior],
-                "episodio siguiente / anterior",
-                Some("episodio"),
+                t!("episodio siguiente / anterior"),
+                Some(t!("episodio")),
             ),
             if en_lista {
-                self.una(C::Anime, A::CambiarEstado, "cambiar estado", Some("estado"))
+                self.una(
+                    C::Anime,
+                    A::CambiarEstado,
+                    t!("cambiar estado"),
+                    Some(t!("estado")),
+                )
             } else {
                 self.una(
                     C::Anime,
                     A::CambiarEstado,
-                    "añadir a tu lista / cambiar estado",
-                    Some("añadir"),
+                    t!("añadir a tu lista / cambiar estado"),
+                    Some(t!("añadir")),
                 )
             },
-            self.una(C::Anime, A::Puntuar, "puntuar (0-10)", Some("nota")),
+            self.una(C::Anime, A::Puntuar, t!("puntuar (0-10)"), Some(t!("nota"))),
             self.una(
                 C::Anime,
                 A::Reproducir,
-                "reproducir el siguiente episodio",
-                Some("reproducir"),
+                t!("reproducir el siguiente episodio"),
+                Some(t!("reproducir")),
             ),
             self.una(
                 C::Anime,
                 A::GestionarEpisodios,
-                "gestionar episodios descargados: ver, marcar y borrar",
-                Some("gestionar episodios"),
+                t!("gestionar episodios descargados: ver, marcar y borrar"),
+                Some(t!("gestionar episodios")),
             ),
             self.una(
                 C::Anime,
                 A::BuscarTorrents,
-                "buscar torrents del siguiente episodio",
-                Some("torrents"),
+                t!("buscar torrents del siguiente episodio"),
+                Some(t!("torrents")),
             ),
             self.juntas(
                 C::Anime,
                 &[A::BorrarVistos, A::BorrarAnime],
-                "borrar del servidor los episodios vistos / el anime entero",
+                t!("borrar del servidor los episodios vistos / el anime entero"),
                 None,
             ),
-            self.una(C::Anime, A::AbrirAnilist, "abrir en AniList", None),
+            self.una(C::Anime, A::AbrirAnilist, t!("abrir en AniList"), None),
         ]
     }
 }
 
 /// Nombre de lo que se ve y sus teclas.
-pub(super) fn de_la_seccion(app: &App) -> (&'static str, Vec<Tecla>) {
+pub(super) fn de_la_seccion(app: &App) -> (Cow<'static, str>, Vec<Tecla>) {
     let f = Filas(&app.teclado);
     if app.ficha().is_some() {
         let mut v = vec![
             Tecla {
-                teclas: format!("Esc  {}", app.teclado.todas(C::Ficha, A::Volver)),
+                teclas: t!(
+                    "Esc  %{valor}",
+                    valor = app.teclado.todas(C::Ficha, A::Volver)
+                )
+                .to_string(),
                 ayuda: t!("volver (al relacionado anterior, si lo hay)").into(),
                 barra: Some(t!("Esc volver").into()),
             },
             f.una(
                 C::Ficha,
                 A::Cerrar,
-                "cerrar la ficha del todo",
-                Some("salir"),
+                t!("cerrar la ficha del todo"),
+                Some(t!("salir")),
             ),
             Tecla {
                 teclas: app
                     .teclado
                     .principales(C::Movimiento, &[A::Subir, A::Bajar]),
-                ayuda: "desplazar".into(),
+                ayuda: t!("desplazar").into(),
                 barra: None,
             },
             Tecla {
@@ -139,7 +155,7 @@ pub(super) fn de_la_seccion(app: &App) -> (&'static str, Vec<Tecla>) {
             },
         ];
         v.extend(f.de_un_anime(app.objetivo_en_lista()));
-        return ("Ficha", v);
+        return (t!("Ficha"), v);
     }
     let web = app.qbit_interfaz_web;
     match app.seccion {
@@ -147,190 +163,220 @@ pub(super) fn de_la_seccion(app: &App) -> (&'static str, Vec<Tecla>) {
             let mut pestañas = f.juntas(
                 C::Lista,
                 &[A::Anterior, A::Siguiente],
-                "cambiar de pestaña",
-                Some("pestaña"),
+                t!("cambiar de pestaña"),
+                Some(t!("pestaña")),
             );
             pestañas.teclas.push_str("  1-6");
             let mut v = vec![
                 pestañas,
                 f.moverse(),
-                f.una(C::Lista, A::AbrirFicha, "ver la ficha", Some("ficha")),
+                f.una(
+                    C::Lista,
+                    A::AbrirFicha,
+                    t!("ver la ficha"),
+                    Some(t!("ficha")),
+                ),
             ];
             v.extend(f.de_un_anime(true));
             v.extend([
                 f.una(
                     C::Lista,
                     A::Buscar,
-                    "buscar por título (en todas las pestañas)",
-                    Some("buscar"),
+                    t!("buscar por título (en todas las pestañas)"),
+                    Some(t!("buscar")),
                 ),
                 f.una(
                     C::Lista,
                     A::Filtros,
-                    "filtrar la pestaña (los mismos filtros que en Buscar)",
-                    Some("filtros"),
+                    t!("filtrar la pestaña (los mismos filtros que en Buscar)"),
+                    Some(t!("filtros")),
                 ),
-                f.fija("Esc", "quitar la búsqueda; otra vez, los filtros"),
-                f.una(C::Lista, A::Orden, "elegir el orden", Some("orden")),
-                f.una(C::Anime, A::Recargar, "recargar desde AniList", None),
+                f.fija("Esc", t!("quitar la búsqueda; otra vez, los filtros")),
+                f.una(C::Lista, A::Orden, t!("elegir el orden"), Some(t!("orden"))),
+                f.una(C::Anime, A::Recargar, t!("recargar desde AniList"), None),
             ]);
-            ("Lista", v)
+            (t!("Lista"), v)
         }
         Seccion::Biblioteca => {
             let mut v = vec![
                 f.una(
                     C::Biblioteca,
                     A::CambiarVista,
-                    "sin identificar / todos",
-                    Some("vista"),
+                    t!("sin identificar / todos"),
+                    Some(t!("vista")),
                 ),
                 f.moverse(),
                 f.una(
                     C::Biblioteca,
                     A::Vincular,
-                    "vincular a un anime",
-                    Some("vincular"),
+                    t!("vincular a un anime"),
+                    Some(t!("vincular")),
                 ),
                 f.una(
                     C::Biblioteca,
                     A::Reproducir,
-                    "reproducir el archivo",
-                    Some("reproducir"),
+                    t!("reproducir el archivo"),
+                    Some(t!("reproducir")),
                 ),
                 f.juntas(
                     C::Biblioteca,
                     &[A::Marcar, A::MarcarTodos],
-                    "marcar uno / todos",
-                    Some("marcar"),
+                    t!("marcar uno / todos"),
+                    Some(t!("marcar")),
                 ),
                 f.una(
                     C::Biblioteca,
                     A::Borrar,
-                    "borrar los marcados (o el seleccionado)",
-                    Some("borrar"),
+                    t!("borrar los marcados (o el seleccionado)"),
+                    Some(t!("borrar")),
                 ),
                 f.una(
                     C::Biblioteca,
                     A::BorrarAnime,
-                    "borrar el anime entero",
-                    Some("borrar anime"),
+                    t!("borrar el anime entero"),
+                    Some(t!("borrar anime")),
                 ),
                 f.una(
                     C::Biblioteca,
                     A::OrdenFecha,
-                    "ordenar por fecha (lo último descargado primero) / por nombre",
-                    Some("fecha"),
+                    t!("ordenar por fecha (lo último descargado primero) / por nombre"),
+                    Some(t!("fecha")),
                 ),
             ];
             if web {
                 v.push(f.una(
                     C::Biblioteca,
                     A::Organizar,
-                    "organizar en una carpeta por anime",
-                    Some("organizar"),
+                    t!("organizar en una carpeta por anime"),
+                    Some(t!("organizar")),
                 ));
             }
             v.extend([
-                f.una(C::Biblioteca, A::Buscar, "filtrar", Some("filtrar")),
-                f.fija("Esc", "quitar el filtro"),
-                f.una(C::Biblioteca, A::Recargar, "recargar", None),
+                f.una(C::Biblioteca, A::Buscar, t!("filtrar"), Some(t!("filtrar"))),
+                f.fija("Esc", t!("quitar el filtro")),
+                f.una(C::Biblioteca, A::Recargar, t!("recargar"), None),
             ]);
-            ("Biblioteca", v)
+            (t!("Biblioteca"), v)
         }
         Seccion::Torrents => {
             let mut v = vec![
-                f.una(C::Torrents, A::Buscar, "búsqueda nueva", Some("buscar")),
+                f.una(C::Torrents, A::Buscar, t!("búsqueda nueva"), Some(t!("buscar"))),
                 f.una(
                     C::Torrents,
                     A::EditarBusqueda,
-                    "editar la búsqueda",
-                    Some("editar"),
+                    t!("editar la búsqueda"),
+                    Some(t!("editar")),
                 ),
                 f.moverse(),
-                f.una(C::Torrents, A::Descargar, "descargar", Some("descargar")),
+                f.una(C::Torrents, A::Descargar, t!("descargar"), Some(t!("descargar"))),
                 f.una(
                     C::Torrents,
                     A::AbrirFicha,
-                    "ficha del anime del torrent",
-                    Some("ficha"),
+                    t!("ficha del anime del torrent"),
+                    Some(t!("ficha")),
                 ),
                 f.una(
                     C::Torrents,
                     A::AbrirNyaa,
-                    "abrir la página del torrent en nyaa (navegador)",
-                    Some("nyaa"),
+                    t!("abrir la página del torrent en nyaa (navegador)"),
+                    Some(t!("nyaa")),
                 ),
                 f.una(
                     C::Torrents,
                     A::Comprobar,
-                    "volver a comprobar los subtítulos (y, si hace falta, la cabecera del vídeo)",
-                    Some("comprobar"),
+                    t!("volver a comprobar los subtítulos (y, si hace falta, la cabecera del vídeo)"),
+                    Some(t!("comprobar")),
                 ),
             ];
             if web {
                 v.push(f.una(
                     C::Torrents,
                     A::Seguir,
-                    "descarga automática del anime buscado",
-                    Some("automática"),
+                    t!("descarga automática del anime buscado"),
+                    Some(t!("automática")),
                 ));
             }
             v.extend([
-                f.una(C::Torrents, A::Orden, "elegir el orden", Some("orden")),
+                f.una(
+                    C::Torrents,
+                    A::Orden,
+                    t!("elegir el orden"),
+                    Some(t!("orden")),
+                ),
                 f.una(
                     C::Torrents,
                     A::Grupos,
-                    "tus grupos preferidos",
-                    Some("grupos"),
+                    t!("tus grupos preferidos"),
+                    Some(t!("grupos")),
                 ),
-                f.una(C::Torrents, A::Recargar, "repetir la búsqueda", None),
-                f.fija("Esc", "dejar de buscar para un anime concreto"),
+                f.una(C::Torrents, A::Recargar, t!("repetir la búsqueda"), None),
+                f.fija("Esc", t!("dejar de buscar para un anime concreto")),
             ]);
-            ("Torrents", v)
+            (t!("Torrents"), v)
         }
         Seccion::Buscar => {
             let mut v = vec![
-                f.una(C::Buscar, A::Buscar, "buscar por nombre", Some("buscar")),
-                f.una(C::Buscar, A::Filtros, "filtros", Some("filtros")),
+                f.una(
+                    C::Buscar,
+                    A::Buscar,
+                    t!("buscar por nombre"),
+                    Some(t!("buscar")),
+                ),
+                f.una(C::Buscar, A::Filtros, t!("filtros"), Some(t!("filtros"))),
                 f.juntas(
                     C::Buscar,
                     &[A::Temporada, A::Orden],
-                    "filtros: temporada / orden",
+                    t!("filtros: temporada / orden"),
                     None,
                 ),
                 f.moverse(),
-                f.una(C::Buscar, A::AbrirFicha, "ver la ficha", Some("ficha")),
+                f.una(
+                    C::Buscar,
+                    A::AbrirFicha,
+                    t!("ver la ficha"),
+                    Some(t!("ficha")),
+                ),
             ];
             v.extend(f.de_un_anime(app.objetivo_en_lista()));
-            v.push(f.una(C::Buscar, A::Recargar, "repetir la búsqueda", None));
-            ("Buscar", v)
+            v.push(f.una(C::Buscar, A::Recargar, t!("repetir la búsqueda"), None));
+            (t!("Buscar"), v)
         }
         Seccion::Calendario => (
-            "Calendario",
+            t!("Calendario"),
             vec![
                 f.juntas(
                     C::Calendario,
                     &[A::Anterior, A::Siguiente],
-                    "semana anterior / siguiente",
-                    Some("semana"),
+                    t!("semana anterior / siguiente"),
+                    Some(t!("semana")),
                 ),
-                f.una(C::Calendario, A::Hoy, "volver a esta semana", Some("hoy")),
+                f.una(
+                    C::Calendario,
+                    A::Hoy,
+                    t!("volver a esta semana"),
+                    Some(t!("hoy")),
+                ),
                 f.moverse(),
-                f.una(C::Calendario, A::AbrirFicha, "ver la ficha", Some("ficha")),
+                f.una(
+                    C::Calendario,
+                    A::AbrirFicha,
+                    t!("ver la ficha"),
+                    Some(t!("ficha")),
+                ),
                 f.una(
                     C::Calendario,
                     A::BuscarTorrents,
-                    "buscar torrents de ese episodio",
-                    Some("torrents"),
+                    t!("buscar torrents de ese episodio"),
+                    Some(t!("torrents")),
                 ),
                 f.una(
                     C::Calendario,
                     A::Reproducir,
-                    "reproducir ese episodio (si está en el servidor)",
-                    Some("reproducir"),
+                    t!("reproducir ese episodio (si está en el servidor)"),
+                    Some(t!("reproducir")),
                 ),
-                f.una(C::Calendario, A::AbrirAnilist, "abrir en AniList", None),
-                f.una(C::Calendario, A::Recargar, "recargar", None),
+                f.una(C::Calendario, A::AbrirAnilist, t!("abrir en AniList"), None),
+                f.una(C::Calendario, A::Recargar, t!("recargar"), None),
             ],
         ),
     }
@@ -350,7 +396,11 @@ fn contexto_seccion(s: Seccion) -> C {
 /// Barra de abajo: las teclas que quepan en `ancho`, siempre con la ayuda al final.
 pub(super) fn barra(app: &App, ancho: u16) -> Line<'static> {
     const SEP: &str = " · ";
-    let fin = format!("{} ayuda", app.teclado.texto(C::Global, A::Ayuda));
+    let fin = t!(
+        "%{valor} ayuda",
+        valor = app.teclado.texto(C::Global, A::Ayuda)
+    )
+    .to_string();
     let (_, teclas) = de_la_seccion(app);
     let primera = if app.ficha().is_some() {
         None
@@ -454,7 +504,9 @@ pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App) {
             t.texto(C::Buscar, A::Filtros)
         };
         r.push(vacia());
-        r.push(encabezado(format!(" Filtrar ({filtros})")));
+        r.push(encabezado(
+            t!(" Filtrar (%{filtros})", filtros = filtros).to_string(),
+        ));
         if app.seccion == Seccion::Buscar {
             r.push(fila(
                 String::new(),
@@ -515,7 +567,7 @@ pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App) {
             Renglon::Libre(l) => l,
         })
         .collect();
-    let titulo = format!(" Ayuda · {nombre} ");
+    let titulo = t!(" Ayuda · %{nombre} ", nombre = nombre).to_string();
     let area = centrado(f.area(), columna as u16 + 82, lineas.len() as u16 + 2);
     f.render_widget(Clear, area);
     f.render_widget(
@@ -532,29 +584,29 @@ fn leyenda_lista() -> Vec<Line<'static>> {
     vec![
         Line::from(vec![
             Span::raw(t!(" Títulos: ")),
-            Span::styled("verde", Style::new().fg(COLOR_DESCARGADO)),
+            Span::styled(t!("verde"), Style::new().fg(COLOR_DESCARGADO)),
             Span::raw(t!(" siguiente episodio descargado")),
         ]),
         Line::from(vec![
             Span::raw("          "),
-            Span::styled("amarillo", Style::new().fg(COLOR_DISPONIBLE)),
+            Span::styled(t!("amarillo"), Style::new().fg(COLOR_DISPONIBLE)),
             Span::raw(t!(" episodios emitidos sin ver")),
         ]),
         Line::from(vec![
             Span::raw("          "),
-            Span::styled("magenta", Style::new().fg(COLOR_REVIENDO)),
-            Span::raw(" reviendo"),
+            Span::styled(t!("magenta"), Style::new().fg(COLOR_REVIENDO)),
+            Span::raw(t!(" reviendo")),
         ]),
         Line::from(vec![
             Span::raw(t!(" Emisión: ")),
             indicador(Emision::Emitiendo),
             Span::raw(t!("en emisión  ")),
             indicador(Emision::Finalizado),
-            Span::raw("finalizado  "),
+            Span::raw(t!("finalizado  ")),
             indicador(Emision::PorEstrenar),
             Span::raw(t!("por estrenar  ")),
             indicador(Emision::Cancelado),
-            Span::raw("cancelado"),
+            Span::raw(t!("cancelado")),
         ]),
         Line::from(Span::styled(
             t!(" * cambio pendiente de enviar a AniList"),

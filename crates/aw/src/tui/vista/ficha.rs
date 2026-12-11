@@ -12,7 +12,7 @@ pub(super) fn dibujar_ficha(f: &mut Frame, app: &mut App, area: Rect) {
                 Some(Carga::Error(e)) => t!("No se pudo cargar la ficha: %{e}", e = e).to_string(),
                 _ => t!("Cargando ficha…").to_string(),
             };
-            f.render_widget(bloque(" Ficha "), area);
+            f.render_widget(bloque(t!(" Ficha ")), area);
             mensaje_centrado(f, area, &texto);
             return;
         }
@@ -21,16 +21,7 @@ pub(super) fn dibujar_ficha(f: &mut Frame, app: &mut App, area: Rect) {
     let titulo = format!(" {} ", ficha.titulo.preferido);
     let exterior = bloque(titulo.as_str())
         .title_bottom(
-            Line::from(format!(
-                " Esc: volver · {}: salir · {}: desplazar · {} + {}: relacionados · {}: AniList ",
-                app.teclado.texto(C::Ficha, A::Cerrar),
-                app.teclado
-                    .principales(C::Movimiento, &[A::Subir, A::Bajar]),
-                app.teclado
-                    .principales(C::Ficha, &[A::Anterior, A::Siguiente]),
-                app.teclado.texto(C::Ficha, A::Abrir),
-                app.teclado.texto(C::Anime, A::AbrirAnilist)
-            ))
+            Line::from(t!(" Esc: volver · %{valor}: salir · %{valor2}: desplazar · %{valor3} + %{valor4}: relacionados · %{valor5}: AniList ", valor = app.teclado.texto(C::Ficha, A::Cerrar), valor2 = app.teclado .principales(C::Movimiento, &[A::Subir, A::Bajar]), valor3 = app.teclado .principales(C::Ficha, &[A::Anterior, A::Siguiente]), valor4 = app.teclado.texto(C::Ficha, A::Abrir), valor5 = app.teclado.texto(C::Anime, A::AbrirAnilist)).to_string())
             .right_aligned(),
         )
         .padding(Padding::new(2, 2, 1, 0));
@@ -80,8 +71,8 @@ pub(super) fn dibujar_portada(
     let fuente = picker.font_size();
     let Some(Carga::Lista(portada)) = portadas.get_mut(&id) else {
         let texto = match portadas.get(&id) {
-            Some(Carga::Cargando) => "cargando portada…",
-            _ => "sin portada",
+            Some(Carga::Cargando) => t!("cargando portada…"),
+            _ => t!("sin portada"),
         };
         let alto = (area.width * 3 / 4).min(area.height);
         let hueco = Rect {
@@ -130,7 +121,7 @@ pub(super) fn dibujar_portada(
     destino.height
 }
 
-pub(super) fn dato(clave: &str, valor: String) -> Line<'static> {
+pub(super) fn dato(clave: impl std::fmt::Display, valor: String) -> Line<'static> {
     Line::from(vec![
         Span::styled(format!("{clave}: "), Style::new().fg(ACENTO)),
         Span::raw(valor),
@@ -140,32 +131,35 @@ pub(super) fn dato(clave: &str, valor: String) -> Line<'static> {
 pub(super) fn lineas_datos(ficha: &Ficha) -> Vec<Line<'static>> {
     let mut v = vec![];
     v.push(dato(
-        "Formato",
+        t!("Formato"),
         textos::formato(ficha.format.as_deref().unwrap_or("")).into(),
     ));
     let episodios = match ficha.episodes {
         Some(n) => n.to_string(),
         None => "?".into(),
     };
-    v.push(dato("Episodios", episodios));
+    v.push(dato(t!("Episodios"), episodios));
     if let Some(d) = ficha.duration {
-        v.push(dato("Duración", format!("{d} min")));
+        v.push(dato(t!("Duración"), t!("%{d} min", d = d).to_string()));
     }
     v.push(dato(
-        "Estado",
+        t!("Estado"),
         textos::emision(ficha.status.as_deref().unwrap_or("")).into(),
     ));
     if let (Some(t), Some(a)) = (&ficha.season, ficha.season_year) {
-        v.push(dato("Temporada", format!("{} {a}", textos::temporada(t))));
+        v.push(dato(
+            t!("Temporada"),
+            format!("{} {a}", textos::temporada(t)),
+        ));
     }
     if let Some(i) = textos::fecha(&ficha.inicio) {
-        v.push(dato("Inicio", i));
+        v.push(dato(t!("Inicio"), i));
     }
     if let Some(fi) = textos::fecha(&ficha.fin) {
-        v.push(dato("Fin", fi));
+        v.push(dato(t!("Fin"), fi));
     }
     if let Some(s) = &ficha.source {
-        v.push(dato("Fuente", textos::fuente(s).into()));
+        v.push(dato(t!("Fuente"), textos::fuente(s).into()));
     }
     if !ficha.studios.nodes.is_empty() {
         let estudios: Vec<&str> = ficha
@@ -174,19 +168,28 @@ pub(super) fn lineas_datos(ficha: &Ficha) -> Vec<Line<'static>> {
             .iter()
             .map(|n| n.name.as_str())
             .collect();
-        v.push(dato("Estudio", estudios.join(", ")));
+        v.push(dato(t!("Estudio"), estudios.join(", ")));
     }
     if let Some(n) = ficha.nota_media {
-        v.push(dato("Nota media", format!("{:.1}", f64::from(n) / 10.0)));
+        v.push(dato(
+            t!("Nota media"),
+            format!("{:.1}", f64::from(n) / 10.0),
+        ));
     }
     if let Some(p) = ficha.popularity {
-        v.push(dato("Popularidad", p.to_string()));
+        v.push(dato(t!("Popularidad"), p.to_string()));
     }
     if let Some(n) = crate::entradas::ultimo_emitido(ficha.proximo.as_ref()) {
-        v.push(dato("Emitido", t!("hasta el ep %{n}", n = n).to_string()));
+        v.push(dato(
+            t!("Emitido"),
+            t!("hasta el ep %{n}", n = n).to_string(),
+        ));
     }
     if let Some(p) = &ficha.proximo {
-        v.push(dato("Próximo", format!("ep {}", p.episodio)));
+        v.push(dato(
+            t!("Próximo"),
+            t!("ep %{n}", n = p.episodio).to_string(),
+        ));
     }
     let plataformas = ficha.donde_se_emite();
     if !plataformas.is_empty() {
@@ -232,19 +235,20 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
                 Span::raw(format!(" · {}", entradas::texto_progreso(e))),
             ];
             if e.puntuacion > 0.0 {
-                spans.push(Span::raw(format!(
-                    " · nota {}",
-                    entradas::texto_puntuacion(e)
-                )));
+                spans.push(Span::raw(
+                    t!(" · nota %{valor}", valor = entradas::texto_puntuacion(e)).to_string(),
+                ));
             }
             spans.push(Span::styled(
-                format!(
-                    "   ({} episodio · {} estado · {} nota)",
-                    app.teclado
+                t!(
+                    "   (%{valor} episodio · %{valor2} estado · %{valor3} nota)",
+                    valor = app
+                        .teclado
                         .principales(C::Anime, &[A::EpisodioSiguiente, A::EpisodioAnterior]),
-                    app.teclado.texto(C::Anime, A::CambiarEstado),
-                    app.teclado.texto(C::Anime, A::Puntuar)
-                ),
+                    valor2 = app.teclado.texto(C::Anime, A::CambiarEstado),
+                    valor3 = app.teclado.texto(C::Anime, A::Puntuar)
+                )
+                .to_string(),
                 Style::new().dark_gray(),
             ));
             Line::from(spans)
@@ -270,7 +274,7 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
     if let Some(d) = app.texto_descargados(ficha.id) {
         v.push(Line::from(vec![
             Span::styled(t!("En el servidor: "), Style::new().fg(ACENTO)),
-            Span::raw(format!("episodios {d}")),
+            Span::raw(t!("episodios %{d}", d = d).to_string()),
             Span::styled(
                 t!("   (p reproducir el siguiente)"),
                 Style::new().dark_gray(),
@@ -304,7 +308,7 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
     }
 
     v.push(Line::default());
-    v.push(encabezado("Sinopsis"));
+    v.push(encabezado(t!("Sinopsis")));
     match ficha.description.as_deref() {
         Some(d) if !d.trim().is_empty() => {
             for linea in textos::limpiar_descripcion(d).lines() {
@@ -344,7 +348,7 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
         .collect();
     if !etiquetas.is_empty() {
         v.push(Line::default());
-        v.push(encabezado("Etiquetas"));
+        v.push(encabezado(t!("Etiquetas")));
         v.push(Line::from(Span::styled(
             etiquetas.join(" · "),
             Style::new().dark_gray(),
@@ -355,7 +359,7 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
     if !relaciones.is_empty() {
         let sel = app.ficha().map(|f| f.relacion).unwrap_or(0);
         v.push(Line::default());
-        v.push(encabezado("Relacionados"));
+        v.push(encabezado(t!("Relacionados")));
         for (i, r) in relaciones.iter().enumerate() {
             let elegida = i == sel;
             let estilo = if elegida {

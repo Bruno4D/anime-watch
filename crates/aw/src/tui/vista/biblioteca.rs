@@ -7,7 +7,7 @@ use crate::tui::app::{PasoVinculo, PestañaBiblioteca, etiqueta_subs};
 
 pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
     if !app.tiene_servidor() {
-        f.render_widget(bloque(" Biblioteca "), area);
+        f.render_widget(bloque(t!(" Biblioteca ")), area);
         let lineas = vec![
             Line::from(Span::styled(
                 t!("No hay servidor configurado"),
@@ -59,12 +59,13 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
             .map(|a| a.tamaño)
             .sum();
         Some(Span::styled(
-            format!(
-                "◆ {} marcado(s), {} · {} borrar ",
-                app.biblioteca.marcados.len(),
-                crate::servidor::texto_tamaño(bytes),
-                app.teclado.texto(C::Biblioteca, A::Borrar)
-            ),
+            t!(
+                "◆ %{n} marcado(s), %{valor} · %{valor2} borrar ",
+                n = app.biblioteca.marcados.len(),
+                valor = crate::servidor::texto_tamaño(bytes),
+                valor2 = app.teclado.texto(C::Biblioteca, A::Borrar)
+            )
+            .to_string(),
             Style::new().fg(Color::Red),
         ))
     } else if app.emparejando > 0 {
@@ -108,7 +109,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
                 ("✓ ", Color::Green)
             };
             let anime = match (&a.titulo_anime, a.ignorado) {
-                (_, true) => Span::styled("ignorado", tenue),
+                (_, true) => Span::styled(t!("ignorado"), tenue),
                 (Some(t), _) => {
                     let titulo = app
                         .entrada(a.media_id.unwrap_or(0))
@@ -179,15 +180,15 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
         .collect();
 
     let cabecera = Row::new(vec![
-        Cell::from("   Archivo"),
+        Cell::from(t!("   Archivo")),
         Cell::from("Subs"),
-        Cell::from("Anime"),
+        Cell::from(t!("Anime")),
         Cell::from(Line::from("Ep").alignment(Alignment::Right)),
         Cell::from(""),
         Cell::from(if app.biblioteca.recientes {
-            "Añadido ▼"
+            t!("Añadido ▼")
         } else {
-            "Añadido"
+            t!("Añadido")
         }),
         Cell::from(""),
     ])
@@ -196,19 +197,18 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
     let leyenda = Line::from(vec![
         Span::raw(" "),
         Span::styled("✓", Style::new().fg(Color::Green)),
-        Span::styled(" vinculado  ", Style::new().dark_gray()),
+        Span::styled(t!(" vinculado  "), Style::new().dark_gray()),
         Span::styled("?", Style::new().fg(Color::Yellow)),
         Span::styled(t!(" sin identificar  "), Style::new().dark_gray()),
         Span::styled("·", Style::new().dark_gray()),
-        Span::styled(" ignorado ", Style::new().dark_gray()),
+        Span::styled(t!(" ignorado "), Style::new().dark_gray()),
     ]);
     let mut titulo_tabla = format!(" {} ", app.biblioteca.pestaña.nombre());
     if app.biblioteca.recientes {
         titulo_tabla.push_str(&t!("· más recientes primero "));
     }
     if !app.biblioteca.filtro.is_empty() {
-        titulo_tabla
-            .push_str(&t!("· filtro «%{filtro}» ", filtro = app.biblioteca.filtro).to_string());
+        titulo_tabla.push_str(t!("· filtro «%{filtro}» ", filtro = app.biblioteca.filtro).as_ref());
     }
     let tabla_w = Table::new(
         filas,
@@ -252,12 +252,12 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
                 vec![t!("título detectado «%{busqueda}»", busqueda = an.busqueda()).to_string()];
             if let Some(e) = an.episodio {
                 datos.push(match an.episodio_fin {
-                    Some(fin) => format!("episodios {e}-{fin}"),
-                    None => format!("episodio {e}"),
+                    Some(fin) => t!("episodios %{e}-%{fin}", e = e, fin = fin).to_string(),
+                    None => t!("episodio %{e}", e = e).to_string(),
                 });
             }
             if let Some(g) = &an.grupo {
-                datos.push(format!("grupo {g}"));
+                datos.push(t!("grupo %{g}", g = g).to_string());
             }
             if let Some(r) = &an.resolucion {
                 datos.push(r.clone());
@@ -309,8 +309,8 @@ pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App) {
     let area = centrado(pantalla, ancho, alto);
     f.render_widget(Clear, area);
     let titulo = match v.paso {
-        PasoVinculo::Buscar => " Vincular archivo · 1/2: elegir anime ",
-        PasoVinculo::Alcance => " Vincular archivo · 2/2: confirmar ",
+        PasoVinculo::Buscar => t!(" Vincular archivo · 1/2: elegir anime "),
+        PasoVinculo::Alcance => t!(" Vincular archivo · 2/2: confirmar "),
     };
     let t = &app.teclado;
     let confirmar = t.texto(C::Escribiendo, A::Confirmar);
@@ -332,7 +332,7 @@ pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App) {
         Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).areas(interior);
     f.render_widget(
         Paragraph::new(Line::from(vec![
-            Span::styled("Archivo: ", Style::new().fg(ACENTO)),
+            Span::styled(t!("Archivo: "), Style::new().fg(ACENTO)),
             Span::styled(v.archivo.ruta.clone(), Style::new().fg(Color::Gray)),
         ]))
         .wrap(Wrap { trim: true }),
@@ -353,13 +353,13 @@ pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App) {
         PasoVinculo::Buscar => {
             let [entrada, lista] =
                 Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).areas(cuerpo);
-            let mut spans = vec![Span::styled("Buscar: ", Style::new().fg(ACENTO))];
+            let mut spans = vec![Span::styled(t!("Buscar: "), Style::new().fg(ACENTO))];
             spans.extend(
                 v.consulta
                     .spans(Style::new().bold(), Some(Style::new().fg(ACENTO))),
             );
             if v.buscando {
-                spans.push(Span::styled("   buscando…", Style::new().dark_gray()));
+                spans.push(Span::styled(t!("   buscando…"), Style::new().dark_gray()));
             } else if let Some(e) = &v.error {
                 spans.push(Span::styled(format!("   {e}"), Style::new().fg(Color::Red)));
             }
@@ -402,11 +402,11 @@ pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App) {
             let Some(c) = v.elegido() else { return };
             let mut lineas = vec![match c.media_id {
                 Some(_) => Line::from(vec![
-                    Span::styled("Anime: ", Style::new().fg(ACENTO)),
+                    Span::styled(t!("Anime: "), Style::new().fg(ACENTO)),
                     Span::styled(c.titulo.clone(), Style::new().bold()),
                 ]),
                 None => Line::from(vec![
-                    Span::styled("Ignorar: ", Style::new().fg(ACENTO)),
+                    Span::styled(t!("Ignorar: "), Style::new().fg(ACENTO)),
                     Span::raw(t!(
                         "no contarán como episodios ni aparecerán en «Sin identificar»"
                     )),
@@ -434,7 +434,7 @@ pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App) {
             }
             lineas.push(Line::default());
             lineas.push(Line::from(Span::styled(
-                "Aplicar a:",
+                t!("Aplicar a:"),
                 Style::new().fg(ACENTO),
             )));
             let alto = lineas.len() as u16;
@@ -443,9 +443,9 @@ pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App) {
             f.render_widget(Paragraph::new(lineas), texto);
 
             let descripcion = |a: Alcance| match a {
-                Alcance::Titulo => "también los episodios que se descarguen en el futuro",
-                Alcance::Carpeta => "todo lo que haya en la misma carpeta",
-                Alcance::Archivo => "solo este",
+                Alcance::Titulo => t!("también los episodios que se descarguen en el futuro"),
+                Alcance::Carpeta => t!("todo lo que haya en la misma carpeta"),
+                Alcance::Archivo => t!("solo este"),
             };
             let items: Vec<ListItem> = Alcance::TODOS
                 .iter()
@@ -491,7 +491,7 @@ fn dibujar_vista_previa(
     };
     let Some(id) = media_id else {
         let texto = vec![
-            Line::from(Span::styled("Ignorar", Style::new().bold())),
+            Line::from(Span::styled(t!("Ignorar"), Style::new().bold())),
             Line::default(),
             Line::from(Span::styled(
                 t!(
@@ -510,7 +510,7 @@ fn dibujar_vista_previa(
         otro => {
             let estado = match otro {
                 Some(Carga::Error(e)) => t!("No se pudo cargar: %{e}", e = e).to_string(),
-                _ => "cargando…".into(),
+                _ => t!("cargando…").into(),
             };
             let texto = vec![
                 Line::from(Span::styled(titulo, Style::new().bold())),
@@ -574,7 +574,7 @@ fn dibujar_vista_previa(
         datos.push(año.to_string());
     }
     if let Some(n) = ficha.episodes {
-        datos.push(format!("{n} eps"));
+        datos.push(t!("%{n} eps", n = n).to_string());
     }
     datos.push(textos::emision(ficha.status.as_deref().unwrap_or("")).to_string());
     lineas.push(Line::from(datos.join(" · ")));

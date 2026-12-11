@@ -37,7 +37,7 @@ pub(super) fn dibujar_calendario(f: &mut Frame, app: &mut App, area: Rect) {
 
             let entrada = app.entrada(p.media_id);
             let titulo = entrada.map_or_else(
-                || format!("anime {}", p.media_id),
+                || t!("anime %{media_id}", media_id = p.media_id).to_string(),
                 |e| e.media.titulo.preferido.clone(),
             );
             let (color, situacion) = match app.situacion_episodio(p) {
@@ -49,12 +49,12 @@ pub(super) fn dibujar_calendario(f: &mut Frame, app: &mut App, area: Rect) {
                     Style::new().fg(COLOR_DISPONIBLE),
                     Span::styled(t!("sin descargar"), Style::new().fg(COLOR_DISPONIBLE)),
                 ),
-                SituacionEpisodio::Visto => (tenue, Span::styled("visto", tenue)),
+                SituacionEpisodio::Visto => (tenue, Span::styled(t!("visto"), tenue)),
                 SituacionEpisodio::PorEmitir => (Style::new(), Span::raw("")),
             };
             let mut anime = vec![apertura, Span::styled(titulo, color)];
             if entrada.is_some_and(|e| e.estado == Estado::Planning) {
-                anime.push(Span::styled("  pendiente", tenue));
+                anime.push(Span::styled(t!("  pendiente"), tenue));
             }
             let hora_estilo = if p.emision <= ahora {
                 tenue
@@ -74,8 +74,8 @@ pub(super) fn dibujar_calendario(f: &mut Frame, app: &mut App, area: Rect) {
 
     let cabecera = Row::new(vec![
         Cell::from(t!("Día")),
-        Cell::from("Hora"),
-        Cell::from(" Anime"),
+        Cell::from(t!("Hora")),
+        Cell::from(t!(" Anime")),
         Cell::from(Line::from("Ep").alignment(Alignment::Right)),
         Cell::from(""),
         Cell::from(""),
@@ -86,9 +86,14 @@ pub(super) fn dibujar_calendario(f: &mut Frame, app: &mut App, area: Rect) {
         0 => t!("esta semana").to_string(),
         1 => t!("la semana que viene").to_string(),
         -1 => t!("la semana pasada").to_string(),
-        _ => "semana".to_string(),
+        _ => t!("semana").to_string(),
     };
-    let titulo = format!(" Calendario · {semana}, {} ", c.reloj.texto_semana(rango));
+    let titulo = t!(
+        " Calendario · %{semana}, %{valor} ",
+        semana = semana,
+        valor = c.reloj.texto_semana(rango)
+    )
+    .to_string();
     let leyenda = Line::from(vec![
         Span::raw(" "),
         Span::styled("■", Style::new().fg(COLOR_DESCARGADO)),
@@ -97,11 +102,14 @@ pub(super) fn dibujar_calendario(f: &mut Frame, app: &mut App, area: Rect) {
         Span::styled(t!(" emitido sin descargar "), Style::new().dark_gray()),
     ]);
     let t = &app.teclado;
-    let pista = Line::from(format!(
-        " {} semana · {} hoy ",
-        t.principales(C::Calendario, &[A::Anterior, A::Siguiente]),
-        t.texto(C::Calendario, A::Hoy)
-    ))
+    let pista = Line::from(
+        t!(
+            " %{valor} semana · %{valor2} hoy ",
+            valor = t.principales(C::Calendario, &[A::Anterior, A::Siguiente]),
+            valor2 = t.texto(C::Calendario, A::Hoy)
+        )
+        .to_string(),
+    )
     .right_aligned();
 
     let mensaje = match &c.datos {

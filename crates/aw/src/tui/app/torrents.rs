@@ -329,8 +329,8 @@ impl App {
         if pedida {
             self.torrents.comprobaciones.insert(id, Carga::Cargando);
             self.avisar(
-                "Comprobando… si la página no confirma castellano, el servidor baja el principio \
-                 del vídeo para leer sus pistas (puede tardar unos minutos)"
+                t!("Comprobando… si la página no confirma castellano, el servidor baja el principio \
+                 del vídeo para leer sus pistas (puede tardar unos minutos)")
                     .into(),
             );
         }
@@ -742,7 +742,7 @@ impl App {
             media_id: c.objetivo.as_ref().map(|o| o.media_id),
             titulo_anime: c.objetivo.as_ref().map(|o| o.titulo.clone()),
         };
-        self.avisar("Enviando a qBittorrent…".into());
+        self.avisar(t!("Enviando a qBittorrent…").into());
         self.al_servidor(
             move |s| async move { s.descargar(&peticion).await },
             Mensaje::Descargado,

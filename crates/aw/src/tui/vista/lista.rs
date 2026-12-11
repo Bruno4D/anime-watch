@@ -96,11 +96,11 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
 
     let cabecera = Row::new(vec![
         Cell::from(t!("   Título")),
-        Cell::from(Line::from("Progreso").alignment(Alignment::Right)),
-        Cell::from(Line::from("Emitido").alignment(Alignment::Right)),
-        Cell::from("Servidor"),
-        Cell::from(Line::from("Nota").alignment(Alignment::Right)),
-        Cell::from("Tipo"),
+        Cell::from(Line::from(t!("Progreso")).alignment(Alignment::Right)),
+        Cell::from(Line::from(t!("Emitido")).alignment(Alignment::Right)),
+        Cell::from(t!("Servidor")),
+        Cell::from(Line::from(t!("Nota")).alignment(Alignment::Right)),
+        Cell::from(t!("Tipo")),
         Cell::from(t!("Próximo")),
         Cell::from(""),
     ])
@@ -112,30 +112,31 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
         format!(" {} ", grupo.nombre())
     };
     if !app.lista.filtro.is_empty() {
-        titulo.push_str(&t!("· búsqueda «%{filtro}» ", filtro = app.lista.filtro).to_string());
+        titulo.push_str(t!("· búsqueda «%{filtro}» ", filtro = app.lista.filtro).as_ref());
     }
     if app.con_filtros() {
         let r = super::buscar::resumen_sin_orden(&app.lista.filtros).join(" · ");
-        titulo.push_str(&format!("· filtros: {r} "));
+        titulo.push_str(t!("· filtros: %{r} ", r = r).as_ref());
     }
     let leyenda = Line::from(vec![
         Span::raw(" "),
         Span::styled("■", Style::new().fg(COLOR_DESCARGADO)),
-        Span::styled(" descargado  ", Style::new().dark_gray()),
+        Span::styled(t!(" descargado  "), Style::new().dark_gray()),
         Span::styled("■", Style::new().fg(COLOR_DISPONIBLE)),
-        Span::styled(" disponible  ", Style::new().dark_gray()),
+        Span::styled(t!(" disponible  "), Style::new().dark_gray()),
         Span::styled("■", Style::new().fg(COLOR_REVIENDO)),
-        Span::styled(" reviendo   ", Style::new().dark_gray()),
+        Span::styled(t!(" reviendo   "), Style::new().dark_gray()),
         indicador(Emision::Emitiendo),
         Span::styled(t!("en emisión  "), Style::new().dark_gray()),
         indicador(Emision::Finalizado),
-        Span::styled("finalizado  ", Style::new().dark_gray()),
+        Span::styled(t!("finalizado  "), Style::new().dark_gray()),
         indicador(Emision::PorEstrenar),
         Span::styled(t!("por estrenar  "), Style::new().dark_gray()),
         indicador(Emision::Cancelado),
-        Span::styled("cancelado ", Style::new().dark_gray()),
+        Span::styled(t!("cancelado "), Style::new().dark_gray()),
     ]);
-    let orden = Line::from(format!(" orden: {} ", app.lista.orden.nombre())).right_aligned();
+    let orden = Line::from(t!(" orden: %{nombre} ", nombre = app.lista.orden.nombre()).to_string())
+        .right_aligned();
 
     let vacio = filas.is_empty();
     let tabla = Table::new(
@@ -164,11 +165,11 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
 
     if vacio {
         let texto = if app.mi_lista.cargando && app.mi_lista.entradas.is_empty() {
-            "Cargando lista de AniList…"
+            t!("Cargando lista de AniList…")
         } else if !app.lista.filtro.is_empty() || app.con_filtros() {
-            "Nada coincide con la búsqueda o los filtros."
+            t!("Nada coincide con la búsqueda o los filtros.")
         } else {
-            "No hay nada aquí."
+            t!("No hay nada aquí.")
         };
         mensaje_centrado(f, area, texto);
     }
@@ -197,7 +198,7 @@ pub(super) fn texto_servidor<'a>(app: &App, e: &Entrada) -> Span<'a> {
     };
     let mut texto = crate::servidor::rangos(eps.keys().copied()).replace(", ", ",");
     if texto.chars().count() > ANCHO_SERVIDOR as usize {
-        texto = format!("{} eps", eps.len());
+        texto = t!("%{n} eps", n = eps.len()).to_string();
     }
     let color = if app.siguiente_descargado(e) {
         COLOR_DESCARGADO

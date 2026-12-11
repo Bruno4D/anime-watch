@@ -230,7 +230,7 @@ impl App {
         let Some(c) = self.mi_lista.marcar_visto(media_id, episodio) else {
             return;
         };
-        let estado = c.estado.map_or("".into(), |e| e.nombre());
+        let estado = c.estado.map_or("", |e| e.nombre());
         self.avisar(
             t!(
                 "«%{titulo}»: episodio %{ep} visto (%{estado})",
