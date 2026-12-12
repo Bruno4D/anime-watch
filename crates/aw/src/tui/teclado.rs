@@ -431,6 +431,10 @@ pub struct Combo {
 impl Combo {
     /// Cómo se enseña: «Intro», «Ctrl+W», «G», «↑», «espacio».
     pub fn texto(&self) -> String {
+        // Nombres de teclas según el idioma de la interfaz (fuera de las traducciones porque
+        // «Inicio» y «Fin» ya son otras claves con otro sentido).
+        let en = &*rust_i18n::locale() == "en";
+        let n = |es: &'static str, ing: &'static str| if en { ing } else { es };
         let mut t = String::new();
         if self.mods.contains(KeyModifiers::CONTROL) {
             t.push_str("Ctrl+");
@@ -439,30 +443,30 @@ impl Combo {
             t.push_str("Alt+");
         }
         if self.mods.contains(KeyModifiers::SHIFT) {
-            t.push_str("Mayús+");
+            t.push_str(n("Mayús+", "Shift+"));
         }
         let ctrl_o_alt = self
             .mods
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match self.code {
-            KeyCode::Char(' ') => t.push_str("espacio"),
+            KeyCode::Char(' ') => t.push_str(n("espacio", "space")),
             // Ctrl+W, como se suele escribir.
             KeyCode::Char(c) if ctrl_o_alt => t.extend(c.to_uppercase()),
             KeyCode::Char(c) => t.push(c),
-            KeyCode::Enter => t.push_str("Intro"),
+            KeyCode::Enter => t.push_str(n("Intro", "Enter")),
             KeyCode::Tab => t.push_str("Tab"),
-            KeyCode::BackTab => t.push_str("Mayús+Tab"),
-            KeyCode::Backspace => t.push_str("Retroceso"),
-            KeyCode::Delete => t.push_str("Supr"),
+            KeyCode::BackTab => t.push_str(n("Mayús+Tab", "Shift+Tab")),
+            KeyCode::Backspace => t.push_str(n("Retroceso", "Backspace")),
+            KeyCode::Delete => t.push_str(n("Supr", "Del")),
             KeyCode::Insert => t.push_str("Insert"),
             KeyCode::Up => t.push('↑'),
             KeyCode::Down => t.push('↓'),
             KeyCode::Left => t.push('←'),
             KeyCode::Right => t.push('→'),
-            KeyCode::Home => t.push_str("Inicio"),
-            KeyCode::End => t.push_str("Fin"),
-            KeyCode::PageUp => t.push_str("RePág"),
-            KeyCode::PageDown => t.push_str("AvPág"),
+            KeyCode::Home => t.push_str(n("Inicio", "Home")),
+            KeyCode::End => t.push_str(n("Fin", "End")),
+            KeyCode::PageUp => t.push_str(n("RePág", "PgUp")),
+            KeyCode::PageDown => t.push_str(n("AvPág", "PgDn")),
             KeyCode::F(n) => t.push_str(&format!("F{n}")),
             KeyCode::Esc => t.push_str("Esc"),
             otra => t.push_str(&format!("{otra:?}")),

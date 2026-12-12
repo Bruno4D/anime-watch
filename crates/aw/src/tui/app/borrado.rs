@@ -154,7 +154,8 @@ impl App {
             avisos.push(
                 t!(
                     "⚠ Tiene la descarga automática activa: seguirá bajando episodios nuevos \
-                 (desactívala con s en Torrents)."
+                 (desactívala con %{tecla} en Torrents).",
+                    tecla = self.teclado.texto(Contexto::Torrents, Accion::Seguir)
                 )
                 .into(),
             );

@@ -558,7 +558,13 @@ fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
         let origen = if c.confirmado {
             t!("según la página del torrent")
         } else {
-            t!("estimado por el título (c para comprobar la página)")
+            t!(
+                "estimado por el título (%{tecla} para comprobar la página)",
+                tecla = app.teclado.texto(
+                    crate::tui::teclado::Contexto::Torrents,
+                    crate::tui::teclado::Accion::Comprobar
+                )
+            )
         };
         Span::styled(format!("{texto}  {origen}"), Style::new().fg(color))
     };

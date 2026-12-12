@@ -276,7 +276,13 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
             Span::styled(t!("En el servidor: "), Style::new().fg(ACENTO)),
             Span::raw(t!("episodios %{d}", d = d).to_string()),
             Span::styled(
-                t!("   (p reproducir el siguiente)"),
+                t!(
+                    "   (%{tecla} reproducir el siguiente)",
+                    tecla = app.teclado.texto(
+                        crate::tui::teclado::Contexto::Anime,
+                        crate::tui::teclado::Accion::Reproducir
+                    )
+                ),
                 Style::new().dark_gray(),
             ),
         ]));
