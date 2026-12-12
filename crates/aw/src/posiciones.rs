@@ -13,10 +13,6 @@ use crate::config;
 
 /// Por debajo de esto no merece la pena seguir: se empieza de cero.
 const MINIMO: f64 = 30.0;
-/// Al seguir, se retrocede un poco para recordar dónde estabas.
-const RETROCESO: f64 = 5.0;
-/// Lo que lleva más de esto sin tocarse se olvida.
-const CADUCIDAD: u64 = 180 * 24 * 3600;
 
 #[derive(Serialize, Deserialize, Clone, Copy)]
 struct Guardada {
@@ -25,12 +21,23 @@ struct Guardada {
     fecha: u64,
 }
 
-#[derive(Default)]
 pub struct Posiciones {
     /// «media_id:episodio» → posición.
     mapa: HashMap<String, Guardada>,
     /// Si es false (pruebas), no se toca el disco.
     en_disco: bool,
+    /// Segundos que se retrocede al seguir, para recordar dónde estabas.
+    pub retroceso: f64,
+}
+
+impl Default for Posiciones {
+    fn default() -> Self {
+        Self {
+            mapa: HashMap::new(),
+            en_disco: false,
+            retroceso: 5.0,
+        }
+    }
 }
 
 fn clave(media_id: u64, episodio: u32) -> String {
@@ -44,21 +51,22 @@ fn ahora() -> u64 {
 }
 
 impl Posiciones {
-    /// Las guardadas en disco (sin las caducadas).
-    pub fn cargar() -> Self {
-        let limite = ahora().saturating_sub(CADUCIDAD);
+    /// Las guardadas en disco, sin las que llevan más de `olvidar_dias` sin tocarse.
+    pub fn cargar(retroceso: f64, olvidar_dias: u64) -> Self {
+        let limite = ahora().saturating_sub(olvidar_dias * 24 * 3600);
         let mut mapa: HashMap<String, Guardada> = config::cargar_posiciones().unwrap_or_default();
         mapa.retain(|_, g| g.fecha >= limite);
         Self {
             mapa,
             en_disco: true,
+            retroceso,
         }
     }
 
     /// Segundo por el que seguir (ya con el retroceso), si había algo guardado.
     pub fn inicio(&self, media_id: u64, episodio: u32) -> Option<f64> {
         let g = self.mapa.get(&clave(media_id, episodio))?;
-        Some((g.segundos - RETROCESO).max(0.0))
+        Some((g.segundos - self.retroceso).max(0.0))
     }
 
     /// Apunta por dónde va. Muy al principio no se guarda nada (y se olvida lo de antes).

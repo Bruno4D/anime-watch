@@ -29,6 +29,7 @@ pub enum Contexto {
     Torrents,
     Buscar,
     Calendario,
+    Opciones,
     /// Ventana de episodios descargados (`v`).
     Episodios,
     /// Editor de grupos preferidos.
@@ -65,6 +66,7 @@ impl Contexto {
             Contexto::Torrents => "torrents",
             Contexto::Buscar => "buscar",
             Contexto::Calendario => "calendario",
+            Contexto::Opciones => "opciones",
             Contexto::Episodios => "episodios",
             Contexto::Grupos => "grupos",
             Contexto::Filtros => "filtros",
@@ -88,6 +90,7 @@ pub enum Accion {
     IrTorrents,
     IrBuscar,
     IrCalendario,
+    IrOpciones,
     Ayuda,
     Deshacer,
     Salir,
@@ -209,6 +212,7 @@ pub const DEFS: &[Def] = &[
     d(C::Global, A::IrTorrents, "ir_torrents", &["f3"]),
     d(C::Global, A::IrBuscar, "ir_buscar", &["f4"]),
     d(C::Global, A::IrCalendario, "ir_calendario", &["f5"]),
+    d(C::Global, A::IrOpciones, "ir_opciones", &["f6"]),
     d(C::Global, A::Ayuda, "ayuda", &["?"]),
     d(C::Global, A::Deshacer, "deshacer", &["u"]),
     // Movimiento
@@ -363,6 +367,11 @@ pub const DEFS: &[Def] = &[
     d(C::Calendario, A::Reproducir, "reproducir", &["p"]),
     d(C::Calendario, A::AbrirAnilist, "abrir_anilist", &["a"]),
     d(C::Calendario, A::Recargar, "recargar", &["r"]),
+    d(C::Opciones, A::Salir, "salir", &["q"]),
+    d(C::Opciones, A::Anterior, "anterior", &["left", "h"]),
+    d(C::Opciones, A::Siguiente, "siguiente", &["right", "l"]),
+    d(C::Opciones, A::Elegir, "elegir", &["enter"]),
+    d(C::Opciones, A::Quitar, "por_defecto", &["d"]),
     // Episodios descargados
     d(C::Episodios, A::Cancelar, "cerrar", &["q"]),
     d(C::Episodios, A::Reproducir, "reproducir", &["enter", "p"]),

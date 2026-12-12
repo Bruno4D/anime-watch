@@ -177,7 +177,10 @@ impl App {
             titulo: format!("{titulo} — {ep}"),
             inicio,
         };
-        let (rep, umbral) = (self.reproductor.clone(), self.umbral_visto);
+        let (rep, umbral) = (
+            self.reproductor.clone(),
+            self.config_reproductor.umbral_visto,
+        );
         let tx = self.tx.clone();
         tokio::spawn(async move {
             reproductor::reproducir(&*rep, umbral, peticion, |evento| {

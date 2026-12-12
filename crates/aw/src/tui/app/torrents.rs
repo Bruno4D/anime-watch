@@ -19,9 +19,6 @@ pub fn sin_interfaz_web() -> String {
     t!("Necesita la interfaz web de qBittorrent: actívala con `aw configurar`").into()
 }
 
-/// Cada cuánto se refrescan las descargas mientras se ve la sección.
-const INTERVALO_DESCARGAS: Duration = Duration::from_secs(3);
-
 /// Anime para el que se buscan torrents (al llegar desde la Lista o la ficha).
 #[derive(Clone)]
 pub struct Objetivo {
@@ -157,7 +154,7 @@ impl VistaTorrents {
     /// (castellano primero), grupo y resolución preferidos, y semillas. Las comprobaciones
     /// que llegan después solo cambian la etiqueta, no la posición.
     /// Con `mantener`, sigue seleccionado el mismo torrent; si no, el primero.
-    fn ordenar(&mut self, prefs: &ConfigDescargas, mantener: bool) {
+    pub(super) fn ordenar(&mut self, prefs: &ConfigDescargas, mantener: bool) {
         let sel = self.seleccionado().map(|r| r.id).filter(|_| mantener);
         let grupo = |r: &Resultado| {
             let g = r.analisis.grupo.as_deref().unwrap_or("").to_lowercase();
@@ -386,7 +383,10 @@ impl App {
             return;
         }
         if self.al_servidor(|s| async move { s.descargas().await }, Mensaje::Descargas) {
-            self.torrents.proximas_descargas = Some(Instant::now() + INTERVALO_DESCARGAS);
+            self.torrents.proximas_descargas = Some(
+                Instant::now()
+                    + Duration::from_secs(self.config_interfaz.intervalo_descargas.max(1)),
+            );
         }
     }
 
@@ -692,7 +692,18 @@ impl App {
         self.modo = Modo::Grupos(ed);
     }
 
-    fn guardar_grupos(&mut self, grupos: Vec<String>) {
+    /// Abre el editor de grupos preferidos (desde Torrents o desde Opciones).
+    pub(super) fn abrir_grupos(&mut self) {
+        let grupos = self.config_descargas.grupos_preferidos.clone();
+        let sel = (!grupos.is_empty()).then_some(0);
+        self.modo = Modo::Grupos(Box::new(EditorGrupos {
+            grupos,
+            lista: ListState::default().with_selected(sel),
+            nuevo: None,
+        }));
+    }
+
+    pub(super) fn guardar_grupos(&mut self, grupos: Vec<String>) {
         if grupos == self.config_descargas.grupos_preferidos {
             return;
         }
@@ -816,15 +827,7 @@ impl App {
             }
             Accion::Recargar => self.buscar_torrents(),
             Accion::Seguir => self.preparar_seguir(),
-            Accion::Grupos => {
-                let grupos = self.config_descargas.grupos_preferidos.clone();
-                let sel = (!grupos.is_empty()).then_some(0);
-                self.modo = Modo::Grupos(Box::new(EditorGrupos {
-                    grupos,
-                    lista: ListState::default().with_selected(sel),
-                    nuevo: None,
-                }));
-            }
+            Accion::Grupos => self.abrir_grupos(),
             Accion::Orden => {
                 let pos = OrdenTorrents::TODOS
                     .iter()

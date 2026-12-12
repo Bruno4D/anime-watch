@@ -15,6 +15,7 @@ use ratatui::layout::Size;
 use ratatui::widgets::{ListState, TableState};
 use ratatui_image::picker::Picker;
 use ratatui_image::protocol::Protocol;
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::{self, Config, Sesion};
@@ -32,6 +33,7 @@ mod buscar;
 mod calendario;
 mod ficha;
 mod lista;
+mod opciones;
 #[cfg(test)]
 pub(crate) mod pruebas;
 mod reproduccion;
@@ -46,6 +48,7 @@ pub use buscar::{
 pub use calendario::{SituacionEpisodio, VistaCalendario};
 pub use ficha::VistaFicha;
 pub use lista::{Grupo, Orden, VistaLista};
+pub use opciones::{Conexion, Opcion, VistaOpciones};
 pub use reproduccion::ElegirEpisodio;
 pub use torrents::{
     ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, OrdenTorrents, VistaTorrents, etiqueta_subs,
@@ -102,22 +105,25 @@ pub enum EstadoServidor {
 }
 
 /// Secciones de la barra de navegación superior.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Seccion {
     Lista,
     Biblioteca,
     Torrents,
     Buscar,
     Calendario,
+    Opciones,
 }
 
 impl Seccion {
-    pub const TODAS: [Seccion; 5] = [
+    pub const TODAS: [Seccion; 6] = [
         Seccion::Lista,
         Seccion::Biblioteca,
         Seccion::Torrents,
         Seccion::Buscar,
         Seccion::Calendario,
+        Seccion::Opciones,
     ];
 
     pub fn nombre(self) -> Cow<'static, str> {
@@ -127,6 +133,7 @@ impl Seccion {
             Seccion::Torrents => t!("Torrents"),
             Seccion::Buscar => t!("Buscar"),
             Seccion::Calendario => t!("Calendario"),
+            Seccion::Opciones => t!("Opciones"),
         }
     }
 }
@@ -184,6 +191,11 @@ pub struct App {
     pub buscar: VistaBuscar,
     pub calendario: VistaCalendario,
     config_descargas: config::ConfigDescargas,
+    pub config_interfaz: config::ConfigInterfaz,
+    pub config_reproductor: config::ConfigReproductor,
+    /// Dónde está la biblioteca, para mostrarlo en Opciones.
+    pub conexion: Conexion,
+    pub opciones: VistaOpciones,
     pub modo: Modo,
 
     pub fichas: HashMap<u64, Carga<Ficha>>,
@@ -215,7 +227,6 @@ pub struct App {
     // Reproducción
     reproductor: std::sync::Arc<dyn reproductor::Reproductor>,
     /// Fracción a partir de la cual un episodio cuenta como visto.
-    umbral_visto: f64,
     pub reproduciendo: Option<(u64, u32)>,
     /// Por dónde ibas en los episodios a medias.
     posiciones: Posiciones,
@@ -244,7 +255,11 @@ impl App {
             tx,
             seccion: Seccion::Lista,
             mi_lista: MiLista::default(),
-            lista: VistaLista::default(),
+            lista: VistaLista {
+                grupo: config.interfaz.lista,
+                orden: config.interfaz.orden,
+                ..Default::default()
+            },
             biblioteca: VistaBiblioteca::default(),
             torrents: VistaTorrents::default(),
             buscar: VistaBuscar::default(),
@@ -272,7 +287,14 @@ impl App {
             proxima_biblioteca: Instant::now(),
             busquedas: 0,
             reproductor: reproductor::desde_config(&config.reproductor),
-            umbral_visto: config.reproductor.umbral_visto,
+            conexion: match (&config.local, &config.servidor) {
+                (Some(l), _) => Conexion::Local(l.biblioteca.clone()),
+                (None, Some(s)) => Conexion::Servidor(s.url.clone()),
+                (None, None) => Conexion::Ninguna,
+            },
+            opciones: VistaOpciones::default(),
+            config_interfaz: config.interfaz.clone(),
+            config_reproductor: config.reproductor.clone(),
             reproduciendo: None,
             posiciones: Posiciones::default(),
             aviso: None,
@@ -285,8 +307,12 @@ impl App {
     /// los cambios que quedaron sin enviar, que se envían enseguida.
     pub fn con_datos_guardados(mut self) -> Self {
         self.mi_lista = MiLista::guardada();
-        self.posiciones = Posiciones::cargar();
+        self.posiciones = Posiciones::cargar(
+            self.config_reproductor.retroceso,
+            self.config_reproductor.olvidar_dias,
+        );
         self.ajustar_seleccion();
+        self.ir_a(self.config_interfaz.seccion);
         self
     }
 
@@ -776,6 +802,9 @@ impl App {
         if self.seccion == Seccion::Buscar && self.buscar.editando && self.ficha().is_none() {
             return self.tecla_buscar(t);
         }
+        if self.seccion == Seccion::Opciones && self.opciones.editando.is_some() {
+            return self.tecla_opciones(t);
+        }
         // Teclas globales
         match self.teclado.accion(Contexto::Global, &t) {
             Some(Accion::SeccionSiguiente) => return self.cambiar_seccion(1),
@@ -785,6 +814,7 @@ impl App {
             Some(Accion::IrTorrents) => return self.ir_a(Seccion::Torrents),
             Some(Accion::IrBuscar) => return self.ir_a(Seccion::Buscar),
             Some(Accion::IrCalendario) => return self.ir_a(Seccion::Calendario),
+            Some(Accion::IrOpciones) => return self.ir_a(Seccion::Opciones),
             Some(Accion::Ayuda) => return self.modo = Modo::Ayuda,
             Some(Accion::Deshacer) => return self.deshacer(),
             _ => {}
@@ -800,6 +830,7 @@ impl App {
             Seccion::Torrents => self.tecla_torrents(t),
             Seccion::Buscar => self.tecla_buscar(t),
             Seccion::Calendario => self.tecla_calendario(t),
+            Seccion::Opciones => self.tecla_opciones(t),
         }
     }
 

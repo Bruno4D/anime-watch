@@ -9,8 +9,6 @@ use std::borrow::Cow;
 const ESPERA_BUSQUEDA: Duration = Duration::from_millis(500);
 /// Retraso antes de cargar la vista previa del candidato seleccionado.
 const ESPERA_FICHA: Duration = Duration::from_millis(250);
-/// Cada cuánto se recarga la biblioteca.
-const INTERVALO_BIBLIOTECA: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum PestañaBiblioteca {
@@ -170,7 +168,8 @@ impl App {
             return;
         }
         self.cargando_biblioteca = true;
-        self.proxima_biblioteca = Instant::now() + INTERVALO_BIBLIOTECA;
+        self.proxima_biblioteca =
+            Instant::now() + Duration::from_secs(self.config_interfaz.intervalo_biblioteca.max(5));
         self.al_servidor(|s| async move { s.biblioteca().await }, Mensaje::Biblioteca);
     }
 

@@ -29,6 +29,7 @@ mod buscar;
 mod calendario;
 mod ficha;
 mod lista;
+mod opciones;
 mod teclas;
 mod torrents;
 use crate::entradas::{self, Emision};
@@ -78,6 +79,7 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
         Seccion::Torrents => torrents::dibujar_torrents(f, app, cuerpo),
         Seccion::Buscar => buscar::dibujar_buscar(f, app, cuerpo),
         Seccion::Calendario => calendario::dibujar_calendario(f, app, cuerpo),
+        Seccion::Opciones => opciones::dibujar_opciones(f, app, cuerpo),
     }
     dibujar_barra(f, app, barra);
 
@@ -330,8 +332,6 @@ fn centrado(area: Rect, ancho: u16, alto: u16) -> Rect {
 fn dibujar_nav(f: &mut Frame, app: &App, area: Rect) {
     let [fila, linea] =
         Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
-    let [izq, der] = Layout::horizontal([Constraint::Min(0), Constraint::Length(44)]).areas(fila);
-
     let mut spans = vec![Span::styled(
         " aw ",
         Style::new().fg(Color::Black).bg(ACENTO).bold(),
@@ -346,7 +346,6 @@ fn dibujar_nav(f: &mut Frame, app: &App, area: Rect) {
         spans.push(Span::styled(format!(" {} ", s.nombre()), estilo));
         spans.push(Span::raw(" "));
     }
-    f.render_widget(Paragraph::new(Line::from(spans)), izq);
 
     let servidor = match &app.estado_servidor {
         EstadoServidor::NoConfigurado => Span::styled(t!("sin servidor"), Style::new().dark_gray()),
@@ -358,15 +357,22 @@ fn dibujar_nav(f: &mut Frame, app: &App, area: Rect) {
             Span::styled(t!("● servidor sin conexión"), Style::new().fg(Color::Red))
         }
     };
-    let usuario = Paragraph::new(Line::from(vec![
+    let derecha = Line::from(vec![
         servidor,
         Span::styled(
             format!("   {} ", app.sesion.usuario),
             Style::new().dark_gray(),
         ),
-    ]))
-    .alignment(Alignment::Right);
-    f.render_widget(usuario, der);
+    ]);
+    // Lo de la derecha ocupa lo que necesita; las secciones, el resto.
+    let [izq, der] = Layout::horizontal([
+        Constraint::Min(0),
+        Constraint::Length(derecha.width() as u16),
+    ])
+    .areas(fila);
+    f.render_widget(Paragraph::new(derecha).alignment(Alignment::Right), der);
+
+    f.render_widget(Paragraph::new(Line::from(spans)), izq);
 
     let separador = "─".repeat(linea.width as usize);
     f.render_widget(Paragraph::new(separador).dark_gray(), linea);

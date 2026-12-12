@@ -379,6 +379,30 @@ pub(super) fn de_la_seccion(app: &App) -> (Cow<'static, str>, Vec<Tecla>) {
                 f.una(C::Calendario, A::Recargar, t!("recargar"), None),
             ],
         ),
+        Seccion::Opciones => (
+            t!("Opciones"),
+            vec![
+                f.moverse(),
+                f.juntas(
+                    C::Opciones,
+                    &[A::Anterior, A::Siguiente],
+                    t!("cambiar el valor (se guarda al momento)"),
+                    Some(t!("cambiar")),
+                ),
+                f.una(
+                    C::Opciones,
+                    A::Elegir,
+                    t!("editar el texto / abrir los grupos / valor siguiente"),
+                    Some(t!("editar")),
+                ),
+                f.una(
+                    C::Opciones,
+                    A::Quitar,
+                    t!("volver al valor por defecto"),
+                    Some(t!("por defecto")),
+                ),
+            ],
+        ),
     }
 }
 
@@ -390,6 +414,7 @@ fn contexto_seccion(s: Seccion) -> C {
         Seccion::Torrents => C::Torrents,
         Seccion::Buscar => C::Buscar,
         Seccion::Calendario => C::Calendario,
+        Seccion::Opciones => C::Opciones,
     }
 }
 
@@ -464,6 +489,7 @@ pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App) {
                 A::IrTorrents,
                 A::IrBuscar,
                 A::IrCalendario,
+                A::IrOpciones,
             ],
         ),
         t!("ir a cada sección").into(),

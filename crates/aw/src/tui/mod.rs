@@ -7,6 +7,7 @@ mod vista;
 
 #[cfg(test)]
 pub(crate) use app::pruebas;
+pub(crate) use app::{Grupo, Orden, Seccion};
 
 use std::time::Duration;
 

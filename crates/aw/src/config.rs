@@ -45,17 +45,40 @@ pub struct Config {
     pub interfaz: ConfigInterfaz,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// Lo que se cambia en la pestaña Opciones (además de `[reproductor]` y `[descargas]`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
 pub struct ConfigInterfaz {
     /// `"auto"` (el del sistema), `"es"` o `"en"`.
-    #[serde(default)]
     pub idioma: crate::idioma::Idioma,
+    /// Sección con la que arranca aw.
+    pub seccion: crate::tui::Seccion,
+    /// Pestaña de la Lista al arrancar.
+    pub lista: crate::tui::Grupo,
+    /// Orden de la Lista al arrancar.
+    pub orden: crate::tui::Orden,
+    /// Cada cuántos segundos se vuelve a pedir la biblioteca al servidor.
+    pub intervalo_biblioteca: u64,
+    /// Cada cuántos segundos se actualizan las descargas de qBittorrent (en Torrents).
+    pub intervalo_descargas: u64,
+}
+
+impl Default for ConfigInterfaz {
+    fn default() -> Self {
+        Self {
+            idioma: Default::default(),
+            seccion: crate::tui::Seccion::Lista,
+            lista: Default::default(),
+            orden: Default::default(),
+            intervalo_biblioteca: 60,
+            intervalo_descargas: 3,
+        }
+    }
 }
 
 impl ConfigInterfaz {
     fn por_defecto(&self) -> bool {
-        self.idioma == crate::idioma::Idioma::Auto
+        *self == Self::default()
     }
 }
 
@@ -135,6 +158,20 @@ pub struct ConfigReproductor {
     /// Fracción vista a partir de la cual el episodio cuenta como visto (0.85 = 85 %).
     #[serde(default = "por_defecto_umbral")]
     pub umbral_visto: f64,
+    /// Segundos que se retrocede al seguir un episodio a medias.
+    #[serde(default = "por_defecto_retroceso")]
+    pub retroceso: f64,
+    /// Días tras los que se olvida por dónde ibas en un episodio a medias.
+    #[serde(default = "por_defecto_olvidar")]
+    pub olvidar_dias: u64,
+}
+
+fn por_defecto_retroceso() -> f64 {
+    5.0
+}
+
+fn por_defecto_olvidar() -> u64 {
+    180
 }
 
 impl Default for ConfigReproductor {
@@ -143,6 +180,8 @@ impl Default for ConfigReproductor {
             mpv: por_defecto_mpv(),
             argumentos: Vec::new(),
             umbral_visto: por_defecto_umbral(),
+            retroceso: por_defecto_retroceso(),
+            olvidar_dias: por_defecto_olvidar(),
         }
     }
 }
@@ -184,6 +223,39 @@ impl Config {
 /// resto (comentarios y orden incluidos).
 pub fn guardar_grupos_preferidos(grupos: &[String]) -> Result<()> {
     editar(|texto| con_grupos_preferidos(texto, grupos))
+}
+
+/// Pone (o, con `None`, quita para volver al valor por defecto) `clave` en `[tabla]` del
+/// archivo de configuración, sin tocar el resto.
+pub fn guardar_opcion(tabla: &str, clave: &str, valor: Option<toml_edit::Value>) -> Result<()> {
+    editar(|texto| con_opcion(texto, tabla, clave, valor))
+}
+
+fn con_opcion(
+    texto: &str,
+    tabla: &str,
+    clave: &str,
+    valor: Option<toml_edit::Value>,
+) -> Result<String> {
+    let mut doc: toml_edit::DocumentMut = texto.parse()?;
+    match valor {
+        Some(v) => {
+            doc.entry(tabla)
+                .or_insert_with(toml_edit::table)
+                .as_table_like_mut()
+                .with_context(|| t!("«%{nombre}» no es una tabla", nombre = tabla).to_string())?
+                .insert(clave, toml_edit::Item::Value(v));
+        }
+        None => {
+            if let Some(t) = doc.get_mut(tabla).and_then(|t| t.as_table_like_mut()) {
+                t.remove(clave);
+                if t.is_empty() {
+                    doc.remove(tabla);
+                }
+            }
+        }
+    }
+    Ok(doc.to_string())
 }
 
 /// Cambia el archivo de configuración con `cambio` (texto actual → texto nuevo), conservando
@@ -405,5 +477,26 @@ mod tests {
         let c: Config = toml::from_str(&nuevo).unwrap();
         assert_eq!(c.descargas.grupos_preferidos, ["SubsPlease"]);
         assert_eq!(c.descargas.resolucion.as_deref(), Some("1080p"));
+    }
+
+    #[test]
+    fn guardar_y_quitar_una_opcion() {
+        let texto = "# mi configuración\n[servidor]\nurl = \"http://x\"\ntoken = \"t\"\n";
+        let con = con_opcion(texto, "interfaz", "seccion", Some("torrents".into())).unwrap();
+        assert!(con.starts_with("# mi configuración\n[servidor]"), "{con}");
+        let c: Config = toml::from_str(&con).unwrap();
+        assert_eq!(c.interfaz.seccion, crate::tui::Seccion::Torrents);
+        assert_eq!(c.interfaz.intervalo_biblioteca, 60);
+        // Volver al valor por defecto quita la clave y, si queda vacía, la tabla.
+        let sin = con_opcion(&con, "interfaz", "seccion", None).unwrap();
+        assert_eq!(sin, texto);
+        let c: Config = toml::from_str(
+            "[interfaz]\nidioma = \"en\"\nlista = \"en_pausa\"\norden = \"proximo\"\n\
+             [reproductor]\nretroceso = 10.0\nolvidar_dias = 30\n",
+        )
+        .unwrap();
+        assert_eq!(c.interfaz.lista, crate::tui::Grupo::EnPausa);
+        assert_eq!(c.interfaz.orden, crate::tui::Orden::Proximo);
+        assert_eq!(c.reproductor.olvidar_dias, 30);
     }
 }

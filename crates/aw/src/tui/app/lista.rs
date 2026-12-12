@@ -6,7 +6,8 @@ use super::*;
 use std::borrow::Cow;
 
 /// Pestañas dentro de «Lista». «Viendo» incluye lo que se está reviendo; «Todos», todo.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Grupo {
     #[default]
     Viendo,
@@ -59,7 +60,8 @@ impl Grupo {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Orden {
     #[default]
     Titulo,
