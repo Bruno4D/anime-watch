@@ -89,8 +89,8 @@ impl ConfigInterfaz {
     }
 }
 
-/// Preferencias para ordenar los resultados de nyaa.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// Preferencias de las descargas.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigDescargas {
     /// Grupos preferidos, de más a menos (p. ej. `["Erai-raws", "SubsPlease"]`).
@@ -101,6 +101,24 @@ pub struct ConfigDescargas {
     /// Subtítulos exigidos: `"castellano"` (por defecto), `"espanol"` o `"ninguna"`.
     #[serde(default)]
     pub subs: aw_comun::subs::Exigencia,
+    /// Avisar si en el disco de la biblioteca quedan menos de estos GB libres (0: nunca).
+    #[serde(default = "por_defecto_aviso_espacio")]
+    pub aviso_espacio_gb: u64,
+}
+
+fn por_defecto_aviso_espacio() -> u64 {
+    20
+}
+
+impl Default for ConfigDescargas {
+    fn default() -> Self {
+        Self {
+            grupos_preferidos: Vec::new(),
+            resolucion: None,
+            subs: Default::default(),
+            aviso_espacio_gb: por_defecto_aviso_espacio(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

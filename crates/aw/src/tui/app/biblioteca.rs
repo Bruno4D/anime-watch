@@ -184,8 +184,10 @@ impl App {
                 self.ffprobe = b.ffprobe;
                 self.seguimientos = b.seguimientos;
                 self.qbit_interfaz_web = b.qbit_interfaz_web;
+                self.espacio = b.espacio;
                 self.estado_servidor = EstadoServidor::Conectado;
                 self.avisar_sin_castellano();
+                self.revisar_espacio();
                 // Mientras el servidor busca en AniList, recargar más a menudo.
                 if b.emparejando > 0 {
                     self.proxima_biblioteca = Instant::now() + Duration::from_secs(5);
@@ -204,6 +206,35 @@ impl App {
                 self.estado_servidor = EstadoServidor::SinConexion(e);
                 self.proxima_biblioteca = Instant::now() + Duration::from_secs(30);
             }
+        }
+    }
+
+    /// ¿Queda menos espacio libre que el umbral de las opciones?
+    pub fn espacio_bajo(&self) -> bool {
+        let umbral = self.config_descargas.aviso_espacio_gb;
+        self.espacio
+            .is_some_and(|e| umbral > 0 && e.libre < umbral.saturating_mul(1 << 30))
+    }
+
+    /// Avisa (una vez) si el disco del servidor se está quedando sin espacio.
+    pub(super) fn revisar_espacio(&mut self) {
+        if !self.espacio_bajo() {
+            self.espacio_avisado = false;
+            return;
+        }
+        if self.espacio_avisado {
+            return;
+        }
+        self.espacio_avisado = true;
+        if let Some(e) = self.espacio {
+            self.avisar_error(
+                t!(
+                    "Queda poco espacio en el disco del servidor: %{libre} libres de %{total}",
+                    libre = servidor::texto_tamaño(e.libre),
+                    total = servidor::texto_tamaño(e.total)
+                )
+                .into(),
+            );
         }
     }
 
@@ -753,6 +784,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn avisa_una_vez_si_queda_poco_espacio() {
+        use aw_comun::api::Espacio;
+        let gb = 1u64 << 30;
+        let mut app = app_con_servidor();
+        let con = |libre: u64| Biblioteca {
+            archivos: vec![archivo_de("Serie/04.mkv", 7, 4)],
+            emparejando: 0,
+            ffprobe: Some(true),
+            seguimientos: vec![],
+            qbit_interfaz_web: true,
+            espacio: Some(Espacio {
+                libre,
+                total: 1000 * gb,
+            }),
+        };
+        app.recibir(Mensaje::Biblioteca(Ok(con(100 * gb))));
+        assert!(app.aviso.is_none());
+        assert!(!app.espacio_bajo());
+        app.recibir(Mensaje::Biblioteca(Ok(con(5 * gb))));
+        let aviso = app.aviso.take().expect("sin aviso");
+        assert!(
+            aviso.error && aviso.texto.contains("5.0 GB"),
+            "{}",
+            aviso.texto
+        );
+        // No se repite en cada recarga…
+        app.recibir(Mensaje::Biblioteca(Ok(con(4 * gb))));
+        assert!(app.aviso.is_none());
+        // …y se ve en la Biblioteca.
+        app.seccion = Seccion::Biblioteca;
+        let p = pantalla(&mut app, 120, 20);
+        assert!(p.contains("4.0 GB libres de 1000.0 GB"), "{p}");
+        // Si se libera espacio y vuelve a bajar, se avisa otra vez.
+        app.recibir(Mensaje::Biblioteca(Ok(con(50 * gb))));
+        app.recibir(Mensaje::Biblioteca(Ok(con(3 * gb))));
+        assert!(app.aviso.is_some());
+    }
+
+    #[test]
     fn avisa_si_llega_un_episodio_sin_castellano() {
         use aw_comun::subs::{Comprobacion, Subs};
         let mut app = app_con_servidor();
@@ -770,6 +840,7 @@ mod tests {
             ffprobe: Some(true),
             seguimientos: vec![],
             qbit_interfaz_web: true,
+            espacio: None,
         };
         // Primera carga: aún sin analizar.
         app.recibir(Mensaje::Biblioteca(Ok(biblioteca(None))));

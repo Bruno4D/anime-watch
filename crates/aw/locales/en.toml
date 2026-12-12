@@ -981,3 +981,10 @@ _version = 1
 "volver a Opciones" = "back to Options"
 "volver a las de fábrica" = "back to factory keys"
 " (y %{n} más)" = " (and %{n} more)"
+
+# espacio libre
+"Queda poco espacio en el disco del servidor: %{libre} libres de %{total}" = "The server's disk is running low on space: %{libre} free of %{total}"
+" %{libre} libres de %{total} " = " %{libre} free of %{total} "
+"Avisar si quedan libres menos de" = "Warn when free space is below"
+"Espacio libre en el disco de la biblioteca (se ve arriba a la derecha en la Biblioteca). Con descargas automáticas se puede llenar sin que te enteres." = "Free space on the library's disk (shown at the top right of the Library). With automatic downloads it can fill up without you noticing."
+"nunca avisar" = "never warn"

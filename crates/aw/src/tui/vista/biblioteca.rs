@@ -224,7 +224,31 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
     )
     .header(cabecera)
     .column_spacing(2)
-    .block(bloque(titulo_tabla.as_str()).title_bottom(leyenda))
+    .block({
+        let b = bloque(titulo_tabla.as_str()).title_bottom(leyenda);
+        match app.espacio {
+            Some(e) => {
+                let color = if app.espacio_bajo() {
+                    Color::Red
+                } else {
+                    Color::Gray
+                };
+                b.title_top(
+                    Line::from(Span::styled(
+                        t!(
+                            " %{libre} libres de %{total} ",
+                            libre = crate::servidor::texto_tamaño(e.libre),
+                            total = crate::servidor::texto_tamaño(e.total)
+                        )
+                        .to_string(),
+                        Style::new().fg(color),
+                    ))
+                    .right_aligned(),
+                )
+            }
+            None => b,
+        }
+    })
     .row_highlight_style(estilo_seleccion());
     f.render_stateful_widget(tabla_w, tabla, &mut app.biblioteca.tabla);
 

@@ -218,6 +218,10 @@ pub struct App {
     /// ¿Ve el servidor los torrents de qBittorrent? Sin interfaz web no hay descargas
     /// automáticas, lista de descargas ni organizar.
     pub qbit_interfaz_web: bool,
+    /// Espacio del disco de la biblioteca, según el servidor.
+    pub espacio: Option<aw_comun::api::Espacio>,
+    /// Ya se avisó de que queda poco (no repetir hasta que vuelva a haber).
+    espacio_avisado: bool,
     /// Archivos cuyos subtítulos ya se conocían (para avisar solo de lo nuevo).
     subs_vistos: Option<HashSet<String>>,
     cargando_biblioteca: bool,
@@ -283,6 +287,8 @@ impl App {
             ffprobe: None,
             seguimientos: Vec::new(),
             qbit_interfaz_web: true,
+            espacio: None,
+            espacio_avisado: false,
             subs_vistos: None,
             cargando_biblioteca: false,
             proxima_biblioteca: Instant::now(),

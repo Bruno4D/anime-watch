@@ -41,4 +41,7 @@ async fn sirve_la_biblioteca_en_un_puerto_local() {
         .unwrap();
     assert_eq!(b.archivos.len(), 1);
     assert_eq!(b.archivos[0].ruta, "Serie/[Grupo] Serie - 01 [1080p].mkv");
+    // El espacio del disco de la biblioteca.
+    let e = b.espacio.expect("sin espacio");
+    assert!(e.total > 0 && e.libre <= e.total, "{e:?}");
 }

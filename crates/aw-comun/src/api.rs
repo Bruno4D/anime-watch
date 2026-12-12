@@ -85,6 +85,17 @@ pub struct Biblioteca {
     /// añadir: no hay descargas automáticas, lista de descargas ni organizar.
     #[serde(default = "si")]
     pub qbit_interfaz_web: bool,
+    /// Espacio del disco de la biblioteca (None si no se pudo saber).
+    #[serde(default)]
+    pub espacio: Option<Espacio>,
+}
+
+/// Espacio de un disco, en bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Espacio {
+    /// Lo que se puede usar (sin lo reservado para root).
+    pub libre: u64,
+    pub total: u64,
 }
 
 fn si() -> bool {

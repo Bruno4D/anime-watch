@@ -10,6 +10,7 @@ anyhow = "1.0.105"
 aw-comun = { version = "0.1.0", path = "../aw-comun" }
 axum = "0.8.9"
 clap = { version = "4.6.10", features = ["derive"] }
+fs4 = "1.1.1"
 notify = "9.0.0"
 notify-debouncer-full = "0.8.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls", "http2", "form", "multipart", "query", "gzip"] }

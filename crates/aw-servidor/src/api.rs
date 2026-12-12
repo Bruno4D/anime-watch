@@ -110,12 +110,21 @@ async fn biblioteca(State(estado): State<Arc<Estado>>) -> Result<Json<Biblioteca
         crate::pistas::FFPROBE_NO => Some(false),
         _ => None,
     };
+    let raiz = estado.config.biblioteca.clone();
+    let espacio = tokio::task::spawn_blocking(move || fs4::statvfs(raiz))
+        .await?
+        .ok()
+        .map(|s| aw_comun::api::Espacio {
+            libre: s.available_space(),
+            total: s.total_space(),
+        });
     Ok(Json(Biblioteca {
         archivos,
         emparejando: estado.emparejando.load(Ordering::Relaxed),
         ffprobe,
         seguimientos: estado.bd.seguimientos()?,
         qbit_interfaz_web: estado.qbit.interfaz_web(),
+        espacio,
     }))
 }
 

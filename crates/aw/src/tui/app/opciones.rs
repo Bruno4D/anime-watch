@@ -28,6 +28,7 @@ pub enum Opcion {
     Subs,
     Resolucion,
     Grupos,
+    AvisoEspacio,
     Teclas,
 }
 
@@ -52,7 +53,7 @@ impl Apartado {
 }
 
 impl Opcion {
-    pub const TODAS: [Opcion; 15] = [
+    pub const TODAS: [Opcion; 16] = [
         Opcion::Idioma,
         Opcion::Titulos,
         Opcion::Seccion,
@@ -67,6 +68,7 @@ impl Opcion {
         Opcion::Subs,
         Opcion::Resolucion,
         Opcion::Grupos,
+        Opcion::AvisoEspacio,
         Opcion::Teclas,
     ];
 
@@ -82,7 +84,9 @@ impl Opcion {
             Opcion::Umbral | Opcion::Retroceso | Opcion::Olvidar | Opcion::Mpv => {
                 Apartado::Reproduccion
             }
-            Opcion::Subs | Opcion::Resolucion | Opcion::Grupos => Apartado::Descargas,
+            Opcion::Subs | Opcion::Resolucion | Opcion::Grupos | Opcion::AvisoEspacio => {
+                Apartado::Descargas
+            }
             Opcion::Teclas => Apartado::Teclado,
         }
     }
@@ -103,6 +107,7 @@ impl Opcion {
             Opcion::Subs => t!("Subtítulos exigidos"),
             Opcion::Resolucion => t!("Resolución preferida"),
             Opcion::Grupos => t!("Grupos preferidos"),
+            Opcion::AvisoEspacio => t!("Avisar si quedan libres menos de"),
             Opcion::Teclas => t!("Teclas"),
         }
     }
@@ -143,6 +148,10 @@ impl Opcion {
             ),
             Opcion::Resolucion => t!("Los torrents de esta resolución salen antes en Torrents."),
             Opcion::Grupos => t!("Sus torrents salen antes en Torrents, en este orden."),
+            Opcion::AvisoEspacio => t!(
+                "Espacio libre en el disco de la biblioteca (se ve arriba a la derecha en la \
+                 Biblioteca). Con descargas automáticas se puede llenar sin que te enteres."
+            ),
             Opcion::Teclas => t!(
                 "Cambia cualquier tecla salvo Esc (siempre cancela o vuelve), Ctrl+C (salir) y los \
                  números. Por defecto vuelve todas a las de fábrica."
@@ -197,6 +206,7 @@ const RESOLUCIONES: [Option<&str>; 5] = [
 ];
 const INTERVALOS_BIBLIOTECA: [u64; 6] = [15, 30, 60, 120, 300, 600];
 const INTERVALOS_DESCARGAS: [u64; 5] = [1, 2, 3, 5, 10];
+const AVISOS_ESPACIO: [u64; 7] = [0, 5, 10, 20, 50, 100, 200];
 const IDIOMAS: [Idioma; 3] = [Idioma::Auto, Idioma::Es, Idioma::En];
 
 /// Valor siguiente o anterior de una escala, sin pasarse de los extremos. Si el actual no
@@ -281,6 +291,10 @@ impl App {
                     g.join(", ")
                 }
             }
+            Opcion::AvisoEspacio => match self.config_descargas.aviso_espacio_gb {
+                0 => t!("nunca avisar").into(),
+                n => format!("{n} GB"),
+            },
             Opcion::Teclas => match self.teclas_cambiadas() {
                 0 => t!("las de fábrica").into(),
                 n => t!("%{n} acción(es) cambiada(s)", n = n).into(),
@@ -307,6 +321,10 @@ impl App {
             Opcion::Subs => self.config_descargas.subs == Exigencia::default(),
             Opcion::Resolucion => self.config_descargas.resolucion.is_none(),
             Opcion::Grupos => self.config_descargas.grupos_preferidos.is_empty(),
+            Opcion::AvisoEspacio => {
+                self.config_descargas.aviso_espacio_gb
+                    == crate::config::ConfigDescargas::default().aviso_espacio_gb
+            }
             Opcion::Teclas => self.teclas_cambiadas() == 0,
         }
     }
@@ -390,6 +408,10 @@ impl App {
                 self.config_descargas.resolucion =
                     ciclo(&RESOLUCIONES, actual, d).map(String::from);
             }
+            Opcion::AvisoEspacio => {
+                let d_ = &mut self.config_descargas.aviso_espacio_gb;
+                *d_ = escala(&AVISOS_ESPACIO, *d_, d);
+            }
             // Se editan aparte (Intro).
             Opcion::Mpv | Opcion::Grupos | Opcion::Teclas => return,
         }
@@ -412,6 +434,10 @@ impl App {
             Opcion::Olvidar => r.olvidar_dias = dr.olvidar_dias,
             Opcion::Mpv => r.mpv = dr.mpv,
             Opcion::Subs => self.config_descargas.subs = Exigencia::default(),
+            Opcion::AvisoEspacio => {
+                self.config_descargas.aviso_espacio_gb =
+                    crate::config::ConfigDescargas::default().aviso_espacio_gb
+            }
             Opcion::Resolucion => self.config_descargas.resolucion = None,
             Opcion::Grupos => return self.guardar_grupos(Vec::new()),
             Opcion::Teclas => {
@@ -446,6 +472,10 @@ impl App {
                 let prefs = self.config_descargas.clone();
                 self.torrents.ordenar(&prefs, true);
             }
+            Opcion::AvisoEspacio => {
+                self.espacio_avisado = false;
+                self.revisar_espacio();
+            }
             _ => {}
         }
         if cfg!(test) {
@@ -478,6 +508,11 @@ impl App {
             ),
             Opcion::Mpv => ("reproductor", "mpv", r.mpv.as_str().into()),
             Opcion::Subs => ("descargas", "subs", en_toml(&self.config_descargas.subs)),
+            Opcion::AvisoEspacio => (
+                "descargas",
+                "aviso_espacio_gb",
+                (self.config_descargas.aviso_espacio_gb as i64).into(),
+            ),
             Opcion::Resolucion => (
                 "descargas",
                 "resolucion",
