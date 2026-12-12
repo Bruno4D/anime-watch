@@ -67,7 +67,7 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
             // Viendo todas, cada una con los colores (y el nombre) de su pestaña.
             let de = if todas { Grupo::de(e.estado) } else { grupo };
             titulo.push(Span::styled(
-                e.media.titulo.preferido.clone(),
+                e.media.titulo.visible().to_string(),
                 estilo_titulo(app, de, e),
             ));
             if todas {
@@ -216,15 +216,21 @@ pub(super) fn dibujar_detalle(f: &mut Frame, app: &App, area: Rect) {
     };
     let t = &e.media.titulo;
     let mut alternativos: Vec<&str> = [
+        Some(t.preferido.as_str()),
         t.romaji.as_deref(),
         t.english.as_deref(),
         t.native.as_deref(),
     ]
     .into_iter()
     .flatten()
-    .filter(|s| *s != t.preferido)
+    .filter(|s| *s != t.visible())
     .collect();
-    alternativos.dedup();
+    let mut vistos = Vec::new();
+    alternativos.retain(|s| {
+        let nuevo = !vistos.contains(s);
+        vistos.push(*s);
+        nuevo
+    });
 
     let mut info = vec![
         textos::formato(e.media.formato.as_deref().unwrap_or("")).to_string(),
@@ -250,7 +256,7 @@ pub(super) fn dibujar_detalle(f: &mut Frame, app: &App, area: Rect) {
 
     let lineas = vec![
         Line::from(vec![
-            Span::styled(t.preferido.clone(), Style::new().bold()),
+            Span::styled(t.visible().to_string(), Style::new().bold()),
             Span::styled(
                 t!(
                     "   %{valor}: ver ficha",

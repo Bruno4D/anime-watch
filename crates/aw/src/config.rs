@@ -51,6 +51,9 @@ pub struct Config {
 pub struct ConfigInterfaz {
     /// `"auto"` (el del sistema), `"es"` o `"en"`.
     pub idioma: crate::idioma::Idioma,
+    /// Cómo se muestran los títulos: `"preferido"` (el de tu cuenta de AniList), `"romaji"`,
+    /// `"ingles"` o `"nativo"`.
+    pub titulos: aw_comun::anilist::EstiloTitulo,
     /// Sección con la que arranca aw.
     pub seccion: crate::tui::Seccion,
     /// Pestaña de la Lista al arrancar.
@@ -67,6 +70,7 @@ impl Default for ConfigInterfaz {
     fn default() -> Self {
         Self {
             idioma: Default::default(),
+            titulos: Default::default(),
             seccion: crate::tui::Seccion::Lista,
             lista: Default::default(),
             orden: Default::default(),

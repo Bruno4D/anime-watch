@@ -84,11 +84,66 @@ impl Estado {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Titulo {
+    /// El que eligió el usuario en su cuenta de AniList. Es el que se usa para carpetas,
+    /// búsquedas y vinculaciones; para mostrar, `visible()`.
     #[serde(rename = "userPreferred")]
     pub preferido: String,
+    #[serde(default)]
     pub romaji: Option<String>,
+    #[serde(default)]
     pub english: Option<String>,
+    #[serde(default)]
     pub native: Option<String>,
+}
+
+/// En qué idioma se muestran los títulos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EstiloTitulo {
+    /// El de tu cuenta de AniList.
+    #[default]
+    Preferido,
+    Romaji,
+    Ingles,
+    Nativo,
+}
+
+impl EstiloTitulo {
+    pub const TODOS: [EstiloTitulo; 4] = [
+        EstiloTitulo::Preferido,
+        EstiloTitulo::Romaji,
+        EstiloTitulo::Ingles,
+        EstiloTitulo::Nativo,
+    ];
+}
+
+static ESTILO_TITULO: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Fija cómo se muestran los títulos (para toda la aplicación).
+pub fn fijar_estilo_titulo(e: EstiloTitulo) {
+    let n = EstiloTitulo::TODOS
+        .iter()
+        .position(|&x| x == e)
+        .unwrap_or(0);
+    ESTILO_TITULO.store(n as u8, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn estilo_titulo() -> EstiloTitulo {
+    let n = ESTILO_TITULO.load(std::sync::atomic::Ordering::Relaxed) as usize;
+    EstiloTitulo::TODOS.get(n).copied().unwrap_or_default()
+}
+
+impl Titulo {
+    /// El título que se muestra, según `fijar_estilo_titulo` (si falta, el preferido).
+    pub fn visible(&self) -> &str {
+        let otro = match estilo_titulo() {
+            EstiloTitulo::Preferido => None,
+            EstiloTitulo::Romaji => self.romaji.as_deref(),
+            EstiloTitulo::Ingles => self.english.as_deref().or(self.romaji.as_deref()),
+            EstiloTitulo::Nativo => self.native.as_deref(),
+        };
+        otro.filter(|t| !t.is_empty()).unwrap_or(&self.preferido)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -205,13 +260,7 @@ pub struct NodoRelacion {
     pub tipo: String,
     pub format: Option<String>,
     pub status: Option<String>,
-    pub title: TituloCorto,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TituloCorto {
-    #[serde(rename = "userPreferred")]
-    pub preferido: String,
+    pub title: Titulo,
 }
 
 /// Información completa de un anime para la ficha.
@@ -617,7 +666,7 @@ impl Cliente {
             studios(isMain: true) { nodes { name } }
             coverImage { extraLarge large color }
             nextAiringEpisode { episode airingAt }
-            relations { edges { relationType(version: 2) node { id type format status title { userPreferred } } } }
+            relations { edges { relationType(version: 2) node { id type format status title { userPreferred romaji english native } } } }
             externalLinks { site type language url }
         } }"#;
         let r: R = self.consulta(QUERY, json!({ "id": media_id })).await?;
@@ -798,12 +847,12 @@ impl Cliente {
         struct M {
             id: u64,
             episodes: Option<u32>,
-            title: TituloCorto,
+            title: Titulo,
             relations: Relaciones,
         }
         const QUERY: &str = r#"query($id: Int) { Media(id: $id, type: ANIME) {
             id episodes title { userPreferred }
-            relations { edges { relationType(version: 2) node { id type format status title { userPreferred } } } }
+            relations { edges { relationType(version: 2) node { id type format status title { userPreferred romaji english native } } } }
         } }"#;
         let r: R = self.consulta(QUERY, json!({ "id": media_id })).await?;
         let m = r.media;
@@ -936,6 +985,23 @@ impl Cliente {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titulo_visible() {
+        let t = Titulo {
+            preferido: "Sousou no Frieren".into(),
+            romaji: Some("Sousou no Frieren".into()),
+            english: Some("Frieren: Beyond Journey's End".into()),
+            native: None,
+        };
+        assert_eq!(t.visible(), "Sousou no Frieren");
+        fijar_estilo_titulo(EstiloTitulo::Ingles);
+        assert_eq!(t.visible(), "Frieren: Beyond Journey's End");
+        // Sin título nativo, el preferido.
+        fijar_estilo_titulo(EstiloTitulo::Nativo);
+        assert_eq!(t.visible(), "Sousou no Frieren");
+        fijar_estilo_titulo(EstiloTitulo::Preferido);
+    }
 
     #[test]
     fn año_y_mes_de_una_fecha() {

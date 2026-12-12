@@ -276,7 +276,7 @@ impl App {
         let (id, ep) = (p.media_id, p.episodio);
         let titulo = self.entrada(id).map_or_else(
             || t!("anime %{id}", id = id).into(),
-            |e| e.media.titulo.preferido.clone(),
+            |e| e.media.titulo.visible().to_string(),
         );
         let Some(archivo) = self.descargados.get(&id).and_then(|m| m.get(&ep)).cloned() else {
             return self.avisar_error(

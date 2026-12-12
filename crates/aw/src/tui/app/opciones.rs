@@ -6,6 +6,7 @@ use std::borrow::Cow;
 
 use crate::config::{ConfigInterfaz, ConfigReproductor};
 use crate::idioma::Idioma;
+use aw_comun::anilist::EstiloTitulo;
 use aw_comun::subs::Exigencia;
 
 use super::*;
@@ -13,6 +14,7 @@ use super::*;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Opcion {
     Idioma,
+    Titulos,
     Seccion,
     Lista,
     Orden,
@@ -46,8 +48,9 @@ impl Apartado {
 }
 
 impl Opcion {
-    pub const TODAS: [Opcion; 13] = [
+    pub const TODAS: [Opcion; 14] = [
         Opcion::Idioma,
+        Opcion::Titulos,
         Opcion::Seccion,
         Opcion::Lista,
         Opcion::Orden,
@@ -65,6 +68,7 @@ impl Opcion {
     pub fn apartado(self) -> Apartado {
         match self {
             Opcion::Idioma
+            | Opcion::Titulos
             | Opcion::Seccion
             | Opcion::Lista
             | Opcion::Orden
@@ -80,6 +84,7 @@ impl Opcion {
     pub fn nombre(self) -> Cow<'static, str> {
         match self {
             Opcion::Idioma => t!("Idioma"),
+            Opcion::Titulos => t!("Títulos"),
             Opcion::Seccion => t!("Sección al abrir aw"),
             Opcion::Lista => t!("Pestaña de la Lista al abrir"),
             Opcion::Orden => t!("Orden de la Lista al abrir"),
@@ -99,6 +104,10 @@ impl Opcion {
     pub fn ayuda(self) -> Cow<'static, str> {
         match self {
             Opcion::Idioma => t!("Automático: el del sistema (LANG). Se aplica al momento."),
+            Opcion::Titulos => t!(
+                "Cómo se muestran los títulos. Si un anime no lo tiene en ese idioma, sale el de tu \
+                 cuenta. Las carpetas y las búsquedas usan siempre el de tu cuenta."
+            ),
             Opcion::Seccion => t!("La sección que se ve al abrir aw."),
             Opcion::Lista => t!("La pestaña de la Lista que se ve al abrir aw."),
             Opcion::Orden => {
@@ -221,6 +230,12 @@ impl App {
                 Idioma::Es => "español".into(),
                 Idioma::En => "English".into(),
             },
+            Opcion::Titulos => match i.titulos {
+                EstiloTitulo::Preferido => t!("el de tu cuenta de AniList").into(),
+                EstiloTitulo::Romaji => t!("romaji").into(),
+                EstiloTitulo::Ingles => t!("inglés").into(),
+                EstiloTitulo::Nativo => t!("japonés (nativo)").into(),
+            },
             Opcion::Seccion => i.seccion.nombre().into(),
             Opcion::Lista => i.lista.nombre().into(),
             Opcion::Orden => i.orden.nombre().into(),
@@ -253,6 +268,7 @@ impl App {
         let (r, dr) = (&self.config_reproductor, ConfigReproductor::default());
         match o {
             Opcion::Idioma => i.idioma == di.idioma,
+            Opcion::Titulos => i.titulos == di.titulos,
             Opcion::Seccion => i.seccion == di.seccion,
             Opcion::Lista => i.lista == di.lista,
             Opcion::Orden => i.orden == di.orden,
@@ -313,6 +329,7 @@ impl App {
         let r = &mut self.config_reproductor;
         match o {
             Opcion::Idioma => i.idioma = ciclo(&IDIOMAS, i.idioma, d),
+            Opcion::Titulos => i.titulos = ciclo(&EstiloTitulo::TODOS, i.titulos, d),
             Opcion::Seccion => i.seccion = ciclo(&Seccion::TODAS, i.seccion, d),
             Opcion::Lista => i.lista = ciclo(&Grupo::TODOS, i.lista, d),
             Opcion::Orden => i.orden = ciclo(&Orden::TODOS, i.orden, d),
@@ -348,6 +365,7 @@ impl App {
         let (i, r) = (&mut self.config_interfaz, &mut self.config_reproductor);
         match o {
             Opcion::Idioma => i.idioma = di.idioma,
+            Opcion::Titulos => i.titulos = di.titulos,
             Opcion::Seccion => i.seccion = di.seccion,
             Opcion::Lista => i.lista = di.lista,
             Opcion::Orden => i.orden = di.orden,
@@ -368,6 +386,11 @@ impl App {
     fn opcion_cambiada(&mut self, o: Opcion) {
         match o {
             Opcion::Idioma => crate::idioma::aplicar(self.config_interfaz.idioma),
+            Opcion::Titulos => {
+                aw_comun::anilist::fijar_estilo_titulo(self.config_interfaz.titulos);
+                // El orden por título depende de cuál se muestra.
+                self.ajustar_seleccion();
+            }
             Opcion::Retroceso => self.posiciones.retroceso = self.config_reproductor.retroceso,
             Opcion::Mpv => {
                 self.reproductor = reproductor::desde_config(&self.config_reproductor);
@@ -385,6 +408,7 @@ impl App {
         let (i, r) = (&self.config_interfaz, &self.config_reproductor);
         let (tabla, clave, valor): (&str, &str, toml_edit::Value) = match o {
             Opcion::Idioma => ("interfaz", "idioma", en_toml(&i.idioma)),
+            Opcion::Titulos => ("interfaz", "titulos", en_toml(&i.titulos)),
             Opcion::Seccion => ("interfaz", "seccion", en_toml(&i.seccion)),
             Opcion::Lista => ("interfaz", "lista", en_toml(&i.lista)),
             Opcion::Orden => ("interfaz", "orden", en_toml(&i.orden)),
@@ -448,8 +472,9 @@ mod tests {
         pulsar(&mut app, KeyCode::F(6));
         assert!(app.seccion == Seccion::Opciones);
         // Sección al abrir: Lista → Biblioteca, y vuelta al valor por defecto con d.
-        pulsar(&mut app, KeyCode::Down);
-        assert_eq!(app.opciones.seleccionada(), Opcion::Seccion);
+        while app.opciones.seleccionada() != Opcion::Seccion {
+            pulsar(&mut app, KeyCode::Down);
+        }
         pulsar(&mut app, KeyCode::Right);
         assert_eq!(app.config_interfaz.seccion, Seccion::Biblioteca);
         assert!(!app.opcion_por_defecto(Opcion::Seccion));

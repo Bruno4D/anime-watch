@@ -38,7 +38,7 @@ pub(super) fn dibujar_calendario(f: &mut Frame, app: &mut App, area: Rect) {
             let entrada = app.entrada(p.media_id);
             let titulo = entrada.map_or_else(
                 || t!("anime %{media_id}", media_id = p.media_id).to_string(),
-                |e| e.media.titulo.preferido.clone(),
+                |e| e.media.titulo.visible().to_string(),
             );
             let (color, situacion) = match app.situacion_episodio(p) {
                 SituacionEpisodio::EnServidor => (

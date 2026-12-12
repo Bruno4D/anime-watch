@@ -880,3 +880,10 @@ _version = 1
 "subtítulos" = "subtitles"
 "tu episodio, subtítulos, tus grupos y resolución" = "your episode, subtitles, your groups and resolution"
 "⚠ Este torrent no tiene subtítulos en %{subs}." = "⚠ This torrent has no %{subs} subtitles."
+
+# títulos
+"Títulos" = "Titles"
+"Cómo se muestran los títulos. Si un anime no lo tiene en ese idioma, sale el de tu cuenta. Las carpetas y las búsquedas usan siempre el de tu cuenta." = "How titles are shown. If an anime doesn't have one in that language, your account's is shown. Folders and searches always use your account's."
+"el de tu cuenta de AniList" = "your AniList account's"
+"romaji" = "romaji"
+"japonés (nativo)" = "Japanese (native)"

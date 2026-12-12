@@ -169,7 +169,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
             let titulo = Line::from(vec![
                 apertura,
                 indicador(entradas::emision_de(r.status.as_deref())),
-                Span::raw(r.titulo.preferido.clone()),
+                Span::raw(r.titulo.visible().to_string()),
             ]);
             let episodios = r.episodes.map(|n| n.to_string()).unwrap_or_default();
             let año = r.season_year.map(|a| a.to_string()).unwrap_or_default();
@@ -269,7 +269,7 @@ fn dibujar_detalle_resultado(f: &mut Frame, app: &App, area: Rect) {
     .to_string();
     let lineas = vec![
         Line::from(vec![
-            Span::styled(r.titulo.preferido.clone(), Style::new().bold()),
+            Span::styled(r.titulo.visible().to_string(), Style::new().bold()),
             Span::styled(pista, Style::new().dark_gray()),
         ]),
         Line::from(Span::styled(
@@ -288,8 +288,8 @@ fn dibujar_detalle_resultado(f: &mut Frame, app: &App, area: Rect) {
 
 fn titulos_alternativos(r: &ResultadoBusqueda) -> Vec<&str> {
     let mut v: Vec<&str> = Vec::new();
-    for t in r.titulos().skip(1) {
-        if t != r.titulo.preferido && !v.contains(&t) {
+    for t in r.titulos() {
+        if t != r.titulo.visible() && !v.contains(&t) {
             v.push(t);
         }
     }

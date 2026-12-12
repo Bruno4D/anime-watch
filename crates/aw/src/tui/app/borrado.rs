@@ -91,12 +91,12 @@ impl App {
         let (id, titulo) = match (self.objetivo(), self.ficha().map(|f| f.media_id)) {
             (Some(i), _) => (
                 self.mi_lista.entradas[i].media.id,
-                self.mi_lista.entradas[i].media.titulo.preferido.clone(),
+                self.mi_lista.entradas[i].media.titulo.visible().to_string(),
             ),
             // Ficha de un anime que no está en tu lista (p. ej. desde Torrents).
             (None, Some(id)) => {
                 let titulo = match self.fichas.get(&id) {
-                    Some(Carga::Lista(f)) => f.titulo.preferido.clone(),
+                    Some(Carga::Lista(f)) => f.titulo.visible().to_string(),
                     _ => t!("anime %{id}", id = id).to_string(),
                 };
                 (id, titulo)
@@ -169,7 +169,7 @@ impl App {
             return self.avisar_error(t!("Este anime no está en tu lista").into());
         };
         let e = &self.mi_lista.entradas[i];
-        let (id, progreso, titulo) = (e.media.id, e.progreso, e.media.titulo.preferido.clone());
+        let (id, progreso, titulo) = (e.media.id, e.progreso, e.media.titulo.visible().to_string());
         let rutas: Vec<String> = self
             .archivos
             .iter()
@@ -342,11 +342,11 @@ impl App {
         let mut titulos: HashMap<u64, String> = HashMap::new();
         for (id, f) in &self.fichas {
             if let Carga::Lista(f) = f {
-                titulos.insert(*id, f.titulo.preferido.clone());
+                titulos.insert(*id, f.titulo.visible().to_string());
             }
         }
         for e in &self.mi_lista.entradas {
-            titulos.insert(e.media.id, e.media.titulo.preferido.clone());
+            titulos.insert(e.media.id, e.media.titulo.visible().to_string());
         }
         PeticionOrganizar { titulos }
     }

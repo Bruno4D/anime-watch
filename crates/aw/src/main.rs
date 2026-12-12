@@ -68,6 +68,7 @@ async fn main() -> Result<()> {
     idioma::aplicar(idioma::Idioma::Auto);
     if let Ok(c) = Config::cargar() {
         idioma::aplicar(c.interfaz.idioma);
+        aw_comun::anilist::fijar_estilo_titulo(c.interfaz.titulos);
     }
     let cli = Cli::parse();
     match cli.orden {
@@ -279,7 +280,7 @@ async fn mostrar_lista(sesion: Sesion, estado: Estado) -> Result<()> {
     let mut entradas = cliente.lista(sesion.usuario_id).await?;
     config::guardar_cache_lista(&entradas)?;
     entradas.retain(|e| e.estado == estado);
-    entradas.sort_by_key(|e| e.media.titulo.preferido.to_lowercase());
+    entradas.sort_by_key(|e| e.media.titulo.visible().to_lowercase());
     if entradas.is_empty() {
         println!(
             "{}",
@@ -294,7 +295,7 @@ async fn mostrar_lista(sesion: Sesion, estado: Estado) -> Result<()> {
             "  {:>8}  {:>4}  {}{}",
             entradas::texto_progreso(e),
             entradas::texto_puntuacion(e),
-            e.media.titulo.preferido,
+            e.media.titulo.visible(),
             if proximo.is_empty() {
                 String::new()
             } else {
@@ -327,7 +328,7 @@ async fn progreso(sesion: Sesion, anime: &str, episodio: &str) -> Result<()> {
                 )
             );
             for e in varios {
-                eprintln!("  {:>7}  {}", e.media.id, e.media.titulo.preferido);
+                eprintln!("  {:>7}  {}", e.media.id, e.media.titulo.visible());
             }
             bail!("{}", t!("búsqueda ambigua"));
         }
@@ -340,7 +341,7 @@ async fn progreso(sesion: Sesion, anime: &str, episodio: &str) -> Result<()> {
     } else {
         episodio.parse::<i64>().context(t!("número no válido"))?
     };
-    let titulo = entrada.media.titulo.preferido.clone();
+    let titulo = entrada.media.titulo.visible().to_string();
     let Some(cambios) = entradas::cambiar_progreso(&mut entrada, nuevo) else {
         println!(
             "{}",

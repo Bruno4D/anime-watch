@@ -593,7 +593,7 @@ fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
             Span::styled(
                 t!(
                     "Lo estás viendo: %{preferido} · vas por el ep %{progreso}",
-                    preferido = e.media.titulo.preferido,
+                    preferido = e.media.titulo.visible(),
                     progreso = e.progreso
                 )
                 .to_string(),

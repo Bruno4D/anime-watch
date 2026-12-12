@@ -18,7 +18,7 @@ pub(super) fn dibujar_ficha(f: &mut Frame, app: &mut App, area: Rect) {
         }
     };
 
-    let titulo = format!(" {} ", ficha.titulo.preferido);
+    let titulo = format!(" {} ", ficha.titulo.visible());
     let exterior = bloque(titulo.as_str())
         .title_bottom(
             Line::from(t!(" Esc: volver · %{valor}: salir · %{valor2}: desplazar · %{valor3} + %{valor4}: relacionados · %{valor5}: AniList ", valor = app.teclado.texto(C::Ficha, A::Cerrar), valor2 = app.teclado .principales(C::Movimiento, &[A::Subir, A::Bajar]), valor3 = app.teclado .principales(C::Ficha, &[A::Anterior, A::Siguiente]), valor4 = app.teclado.texto(C::Ficha, A::Abrir), valor5 = app.teclado.texto(C::Anime, A::AbrirAnilist)).to_string())
@@ -212,12 +212,14 @@ pub(super) fn encabezado<'a>(texto: impl Into<Cow<'a, str>>) -> Line<'a> {
 pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> {
     let mut v: Vec<Line> = vec![];
     let t = &ficha.titulo;
-    v.push(Line::from(Span::styled(
-        t.preferido.as_str(),
-        Style::new().bold(),
-    )));
-    for alt in [&t.english, &t.native].into_iter().flatten() {
-        if *alt != t.preferido {
+    v.push(Line::from(Span::styled(t.visible(), Style::new().bold())));
+    let mut vistos = vec![t.visible()];
+    for alt in [Some(&t.preferido), t.english.as_ref(), t.native.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        if !vistos.contains(&alt.as_str()) {
+            vistos.push(alt.as_str());
             v.push(Line::from(Span::styled(
                 alt.as_str(),
                 Style::new().dark_gray(),
@@ -334,7 +336,7 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
         .romaji
         .iter()
         .map(String::as_str)
-        .filter(|r| *r != t.preferido)
+        .filter(|r| *r != t.visible() && *r != t.preferido)
         .collect();
     alternativos.extend(ficha.synonyms.iter().map(String::as_str));
     if !alternativos.is_empty() {
@@ -383,7 +385,7 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
                     format!("{}: ", textos::relacion(&r.tipo)),
                     Style::new().dark_gray(),
                 ),
-                Span::styled(r.node.title.preferido.clone(), estilo),
+                Span::styled(r.node.title.visible().to_string(), estilo),
                 Span::styled(format!(" ({formato})"), Style::new().dark_gray()),
             ];
             if let Some(e) = app.entrada(r.node.id) {

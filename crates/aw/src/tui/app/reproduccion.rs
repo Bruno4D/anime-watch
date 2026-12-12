@@ -35,7 +35,7 @@ impl App {
             );
         }
         let e = &self.mi_lista.entradas[i];
-        let (id, titulo, progreso) = (e.media.id, e.media.titulo.preferido.clone(), e.progreso);
+        let (id, titulo, progreso) = (e.media.id, e.media.titulo.visible().to_string(), e.progreso);
         let Some(eps) = self.descargados.get(&id).filter(|m| !m.is_empty()) else {
             return self.avisar_error(
                 t!(
@@ -133,7 +133,7 @@ impl App {
             return self.avisar_error(t!("Este anime no está en tu lista").into());
         };
         let e = &self.mi_lista.entradas[i];
-        let (id, titulo) = (e.media.id, e.media.titulo.preferido.clone());
+        let (id, titulo) = (e.media.id, e.media.titulo.visible().to_string());
         // Si ya está completado, «siguiente» es volver a empezar.
         let ep = if e.estado == Estado::Completed {
             1

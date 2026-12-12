@@ -163,7 +163,7 @@ impl App {
         let e = &self.mi_lista.entradas;
         // Siempre se ordena primero por título, y el criterio elegido se aplica encima
         // con un orden estable: así los empates quedan alfabéticos.
-        v.sort_by_cached_key(|&i| e[i].media.titulo.preferido.to_lowercase());
+        v.sort_by_cached_key(|&i| e[i].media.titulo.visible().to_lowercase());
         match self.lista.orden {
             Orden::Titulo => {}
             Orden::Emision => v.sort_by_key(|&i| entradas::emision(&e[i])),

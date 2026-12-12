@@ -113,7 +113,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
                 (Some(t), _) => {
                     let titulo = app
                         .entrada(a.media_id.unwrap_or(0))
-                        .map(|e| e.media.titulo.preferido.clone())
+                        .map(|e| e.media.titulo.visible().to_string())
                         .unwrap_or_else(|| t.clone());
                     Span::raw(titulo)
                 }
@@ -549,19 +549,25 @@ fn dibujar_vista_previa(
 
     let t = &ficha.titulo;
     let mut lineas = vec![Line::from(Span::styled(
-        t.preferido.clone(),
+        t.visible().to_string(),
         Style::new().fg(ACENTO).bold(),
     ))];
     let mut otros: Vec<&str> = [
+        Some(t.preferido.as_str()),
         t.romaji.as_deref(),
         t.english.as_deref(),
         t.native.as_deref(),
     ]
     .into_iter()
     .flatten()
-    .filter(|s| *s != t.preferido)
+    .filter(|s| *s != t.visible())
     .collect();
-    otros.dedup();
+    let mut vistos = Vec::new();
+    otros.retain(|s| {
+        let nuevo = !vistos.contains(s);
+        vistos.push(*s);
+        nuevo
+    });
     for o in otros {
         lineas.push(Line::from(Span::styled(o.to_string(), tenue)));
     }

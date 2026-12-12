@@ -279,7 +279,7 @@ impl MiLista {
                 let (titulo, borrar) = match self.entradas.iter().position(|e| e.media.id == id) {
                     Some(i) => {
                         let e = self.entradas.remove(i);
-                        (Some(e.media.titulo.preferido), Some(e.id))
+                        (Some(e.media.titulo.visible().to_string()), Some(e.id))
                     }
                     None => (None, None),
                 };
@@ -300,7 +300,7 @@ impl MiLista {
             };
             (e.progreso, e.estado, e.puntuacion) = (progreso, estado, puntuacion);
             let deshecho = Deshecho::Valores {
-                titulo: e.media.titulo.preferido.clone(),
+                titulo: e.media.titulo.visible().to_string(),
                 progreso,
                 total: e.media.episodios,
                 estado,
@@ -321,7 +321,7 @@ impl MiLista {
         let e = self.entrada_mut(media_id)?;
         let cambios = entradas::cambiar_progreso(e, i64::from(e.progreso) + delta)?;
         let cambio = Cambio {
-            titulo: e.media.titulo.preferido.clone(),
+            titulo: e.media.titulo.visible().to_string(),
             estado: (e.estado != antes.valores?.1).then_some(e.estado),
         };
         self.encolar(media_id, cambios);
@@ -405,7 +405,7 @@ impl MiLista {
             entradas::cambiar_progreso(e, i64::from(episodio))?
         };
         let cambio = Cambio {
-            titulo: e.media.titulo.preferido.clone(),
+            titulo: e.media.titulo.visible().to_string(),
             estado: Some(e.estado),
         };
         self.encolar(media_id, cambios);

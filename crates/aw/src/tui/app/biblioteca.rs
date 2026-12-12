@@ -232,7 +232,7 @@ impl App {
                 let titulo = a
                     .media_id
                     .and_then(|id| self.entrada(id))
-                    .map(|e| e.media.titulo.preferido.clone())
+                    .map(|e| e.media.titulo.visible().to_string())
                     .or(a.titulo_anime.clone())
                     .unwrap_or_else(|| a.analisis.titulo.clone());
                 let ep = a
@@ -535,7 +535,7 @@ impl App {
                         (Some(id), Some(ep)) => {
                             let titulo = self
                                 .entrada(id)
-                                .map(|e| e.media.titulo.preferido.clone())
+                                .map(|e| e.media.titulo.visible().to_string())
                                 .or(a.titulo_anime.clone())
                                 .unwrap_or_else(|| a.nombre().to_string());
                             self.reproducir(&a, id, ep, &titulo);
