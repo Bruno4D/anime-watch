@@ -228,7 +228,7 @@ impl App {
             if !vistos.insert(a.ruta.clone()) {
                 continue;
             }
-            if matches!(c.subs, Subs::No | Subs::Latino) && a.modificado > hace_dos_dias {
+            if self.config_descargas.subs.descarta(c.subs) && a.modificado > hace_dos_dias {
                 let titulo = a
                     .media_id
                     .and_then(|id| self.entrada(id))
@@ -250,10 +250,18 @@ impl App {
         self.subs_vistos = Some(vistos);
         match sin.as_slice() {
             [] => {}
-            [uno] => self.avisar_error(t!("Ha llegado sin castellano: %{uno}", uno = uno).into()),
+            [uno] => self.avisar_error(
+                t!(
+                    "Ha llegado sin %{subs}: %{uno}",
+                    subs = crate::textos::subs_exigidos(self.config_descargas.subs),
+                    uno = uno
+                )
+                .into(),
+            ),
             varios => self.avisar_error(
                 t!(
-                    "Han llegado %{n} episodios sin castellano: %{primero}…",
+                    "Han llegado %{n} episodios sin %{subs}: %{primero}…",
+                    subs = crate::textos::subs_exigidos(self.config_descargas.subs),
                     n = varios.len(),
                     primero = varios[0]
                 )

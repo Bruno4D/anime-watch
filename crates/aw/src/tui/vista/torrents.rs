@@ -1,7 +1,5 @@
 //! Dibujo de la sección «Torrents» y del diálogo de descarga.
 
-use aw_comun::subs::Subs;
-
 use super::*;
 use crate::servidor::texto_tamaño;
 use aw_comun::api::{Gravedad, Seguimiento};
@@ -104,10 +102,16 @@ pub(super) fn dibujar_torrents(f: &mut Frame, app: &mut App, area: Rect) {
 
 /// Anime con descarga automática y qué pasó en la última revisión.
 fn dibujar_automaticas(f: &mut Frame, app: &App, area: Rect) {
-    let bloque = bloque(t!(
-        " Descargas automáticas (solo con castellano confirmado) "
-    ))
-    .title_bottom(
+    let exigencia = app.config_descargas().subs;
+    let titulo = if exigencia == aw_comun::subs::Exigencia::Ninguna {
+        t!(" Descargas automáticas ")
+    } else {
+        t!(
+            " Descargas automáticas (solo con %{subs} confirmado) ",
+            subs = crate::textos::subs_exigidos(exigencia)
+        )
+    };
+    let bloque = bloque(titulo).title_bottom(
         Line::from(t!(
             " %{tecla}: activar/cambiar/quitar para el anime buscado ",
             tecla = app.teclado.texto(C::Torrents, A::Seguir)
@@ -284,10 +288,21 @@ pub(super) fn dibujar_confirmar_seguir(
                     .to_string(),
                 ),
             ]));
+            let explicacion = if n.subs == aw_comun::subs::Exigencia::Ninguna {
+                t!(
+                    "El servidor revisa nyaa cada 15 min y descarga cada episodio nuevo de ese \
+                 grupo. Lo que ya tengas no se vuelve a descargar."
+                )
+            } else {
+                t!(
+                    "El servidor revisa nyaa cada 15 min y descarga cada episodio nuevo de ese \
+                     grupo solo si la página del torrent confirma subtítulos en %{subs}. Lo que ya \
+                     tengas no se vuelve a descargar.",
+                    subs = crate::textos::subs_exigidos(n.subs)
+                )
+            };
             lineas.push(Line::from(Span::styled(
-                t!("El servidor revisa nyaa cada 15 min y descarga cada episodio nuevo de ese grupo \
-                 solo si la página del torrent confirma subtítulos en castellano. Lo que ya tengas \
-                 no se vuelve a descargar."),
+                explicacion,
                 Style::new().fg(Color::Gray),
             )));
             if comprobando {
@@ -296,7 +311,7 @@ pub(super) fn dibujar_confirmar_seguir(
                     Style::new().fg(Color::Gray),
                 )));
             } else if let Some(cmp) = &c.comprobacion
-                && !(cmp.subs == Subs::Castellano && cmp.confirmado)
+                && !n.subs.acepta(cmp)
             {
                 let (texto, color) = etiqueta_subs(cmp);
                 lineas.push(Line::from(vec![
@@ -306,7 +321,10 @@ pub(super) fn dibujar_confirmar_seguir(
                     ),
                     Span::styled(texto, Style::new().fg(color).bold()),
                     Span::styled(
-                        t!(": si el grupo no publica castellano, no se descargará nada."),
+                        t!(
+                            ": si el grupo no publica %{subs}, no se descargará nada.",
+                            subs = crate::textos::subs_exigidos(n.subs)
+                        ),
                         Style::new().fg(Color::Yellow),
                     ),
                 ]));
@@ -713,9 +731,12 @@ pub(super) fn dibujar_confirmar_descarga(
             ),
         ]),
     ];
-    if matches!(c.comprobacion.subs, Subs::No | Subs::Latino) {
+    if c.subs.descarta(c.comprobacion.subs) {
         lineas.push(Line::from(Span::styled(
-            t!("⚠ Este torrent no tiene subtítulos en castellano."),
+            t!(
+                "⚠ Este torrent no tiene subtítulos en %{subs}.",
+                subs = crate::textos::subs_exigidos(c.subs)
+            ),
             Style::new().fg(Color::Red),
         )));
     }

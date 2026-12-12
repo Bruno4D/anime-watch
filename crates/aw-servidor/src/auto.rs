@@ -177,14 +177,14 @@ async fn revisar(
                 .comprobar(&estado.bd, r.id, false)
                 .await?
                 .unwrap_or_else(|| r.comprobacion.clone());
-            // Solo con castellano confirmado en la página del torrent…
-            if c.subs == Subs::Castellano && c.confirmado {
+            // Solo con los subtítulos exigidos confirmados en la página del torrent…
+            if s.subs.acepta(&c) {
                 elegido = Some(r);
                 break;
             }
             mejor_rechazo.get_or_insert(c.subs);
-            // …o en la cabecera del vídeo, si la página no deja claro que no lo hay.
-            let descartado = c.confirmado && matches!(c.subs, Subs::Latino | Subs::No);
+            // …o en la cabecera del vídeo, si la página no deja claro que no los hay.
+            let descartado = c.confirmado && s.subs.descarta(c.subs);
             if !descartado && cabecera::hash_valido(&r.info_hash) {
                 por_cabecera.push(r);
             }
@@ -196,7 +196,7 @@ async fn revisar(
                 }
                 cabeceras += 1;
                 match cabecera::comprobar(estado, r.id, &r.info_hash, false).await {
-                    Ok(c) if c.subs == Subs::Castellano => {
+                    Ok(c) if s.subs.cumple(c.subs) => {
                         elegido = Some(r);
                         break;
                     }
@@ -270,6 +270,7 @@ mod tests {
             descargados: vec![],
             revisado: None,
             estado: None,
+            subs: Default::default(),
         }
     }
 

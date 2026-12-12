@@ -29,6 +29,8 @@ pub struct Objetivo {
 }
 
 pub struct ConfirmarDescarga {
+    /// Subtítulos exigidos (para avisar si este torrent no los tiene).
+    pub subs: aw_comun::subs::Exigencia,
     pub resultado: Resultado,
     pub comprobacion: Comprobacion,
     pub carpeta: String,
@@ -65,7 +67,7 @@ impl OrdenTorrents {
     pub fn descripcion(self) -> Cow<'static, str> {
         match self {
             OrdenTorrents::Fecha => t!("lo más nuevo primero"),
-            OrdenTorrents::Recomendado => t!("tu episodio, castellano, tus grupos y resolución"),
+            OrdenTorrents::Recomendado => t!("tu episodio, subtítulos, tus grupos y resolución"),
             OrdenTorrents::Semillas => t!("más semillas primero"),
             OrdenTorrents::Tamaño => t!("más pequeño primero"),
         }
@@ -180,6 +182,7 @@ impl VistaTorrents {
                 let c = &r.comprobacion;
                 (
                     Reverse(self.tiene_episodio(r)),
+                    Reverse(prefs.subs.cumple(c.subs)),
                     Reverse(c.subs.puntos()),
                     Reverse(c.confirmado),
                     grupo(r),
@@ -531,6 +534,7 @@ impl App {
             .map(|o| o.titulo.clone())
             .unwrap_or_else(|| r.analisis.titulo.clone());
         self.modo = Modo::Descargar(Box::new(ConfirmarDescarga {
+            subs: self.config_descargas.subs,
             resultado: r,
             comprobacion,
             carpeta,
@@ -565,7 +569,13 @@ impl App {
                 Some(t!("No hay ningún torrent seleccionado.").to_string()),
             ),
             Some(r) => match nuevo_seguimiento(&o, r, self.torrents.consulta.trim()) {
-                Ok(s) => (Some(s), None),
+                Ok(s) => (
+                    Some(Seguimiento {
+                        subs: self.config_descargas.subs,
+                        ..s
+                    }),
+                    None,
+                ),
                 Err(m) => (None, Some(m)),
             },
         };
@@ -902,6 +912,7 @@ fn nuevo_seguimiento(o: &Objetivo, r: &Resultado, consulta: &str) -> Result<Segu
         descargados: vec![],
         revisado: None,
         estado: None,
+        subs: Default::default(),
     })
 }
 
@@ -1061,6 +1072,7 @@ mod tests {
                 descargando: vec![],
                 sin_castellano: vec![],
             }),
+            subs: Default::default(),
         }];
         pulsar(&mut app, KeyCode::Char('s'));
         let pantalla = pantalla(&mut app, 130, 40);
@@ -1349,6 +1361,7 @@ mod integracion {
             descargas: ConfigDescargas {
                 grupos_preferidos: vec!["Erai-raws".into()],
                 resolucion: Some("1080p".into()),
+                ..Default::default()
             },
             ..Default::default()
         };

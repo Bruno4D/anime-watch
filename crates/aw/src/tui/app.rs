@@ -329,6 +329,10 @@ impl App {
             .is_some_and(|eps| eps.contains_key(&(e.progreso + 1)))
     }
 
+    pub fn config_descargas(&self) -> &config::ConfigDescargas {
+        &self.config_descargas
+    }
+
     pub fn seguimiento(&self, media_id: u64) -> Option<&Seguimiento> {
         self.seguimientos.iter().find(|s| s.media_id == media_id)
     }

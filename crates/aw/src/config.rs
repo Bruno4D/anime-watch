@@ -91,6 +91,9 @@ pub struct ConfigDescargas {
     pub grupos_preferidos: Vec<String>,
     /// Resolución preferida (`"1080p"`, `"720p"`…).
     pub resolucion: Option<String>,
+    /// Subtítulos exigidos: `"castellano"` (por defecto), `"espanol"` o `"ninguna"`.
+    #[serde(default)]
+    pub subs: aw_comun::subs::Exigencia,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

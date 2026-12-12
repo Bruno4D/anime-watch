@@ -6,6 +6,7 @@ use std::borrow::Cow;
 
 use crate::config::{ConfigInterfaz, ConfigReproductor};
 use crate::idioma::Idioma;
+use aw_comun::subs::Exigencia;
 
 use super::*;
 
@@ -21,6 +22,7 @@ pub enum Opcion {
     Retroceso,
     Olvidar,
     Mpv,
+    Subs,
     Resolucion,
     Grupos,
 }
@@ -44,7 +46,7 @@ impl Apartado {
 }
 
 impl Opcion {
-    pub const TODAS: [Opcion; 12] = [
+    pub const TODAS: [Opcion; 13] = [
         Opcion::Idioma,
         Opcion::Seccion,
         Opcion::Lista,
@@ -55,6 +57,7 @@ impl Opcion {
         Opcion::Retroceso,
         Opcion::Olvidar,
         Opcion::Mpv,
+        Opcion::Subs,
         Opcion::Resolucion,
         Opcion::Grupos,
     ];
@@ -70,7 +73,7 @@ impl Opcion {
             Opcion::Umbral | Opcion::Retroceso | Opcion::Olvidar | Opcion::Mpv => {
                 Apartado::Reproduccion
             }
-            Opcion::Resolucion | Opcion::Grupos => Apartado::Descargas,
+            Opcion::Subs | Opcion::Resolucion | Opcion::Grupos => Apartado::Descargas,
         }
     }
 
@@ -86,6 +89,7 @@ impl Opcion {
             Opcion::Retroceso => t!("Al seguir un episodio, retroceder"),
             Opcion::Olvidar => t!("Olvidar por dónde ibas tras"),
             Opcion::Mpv => t!("Programa mpv"),
+            Opcion::Subs => t!("Subtítulos exigidos"),
             Opcion::Resolucion => t!("Resolución preferida"),
             Opcion::Grupos => t!("Grupos preferidos"),
         }
@@ -116,6 +120,11 @@ impl Opcion {
                 t!("Lo que lleva más de esto sin tocarse empieza desde el principio (al abrir aw).")
             }
             Opcion::Mpv => t!("Nombre o ruta del ejecutable de mpv."),
+            Opcion::Subs => t!(
+                "Las descargas automáticas solo bajan episodios con estos subtítulos confirmados \
+                 (las que actives o cambies desde ahora). También ordena Torrents y avisa de lo \
+                 que llega sin ellos."
+            ),
             Opcion::Resolucion => t!("Los torrents de esta resolución salen antes en Torrents."),
             Opcion::Grupos => {
                 t!("Sus torrents salen antes en Torrents, en este orden.")
@@ -221,6 +230,7 @@ impl App {
             Opcion::Retroceso => t!("%{n} s", n = r.retroceso).into(),
             Opcion::Olvidar => t!("%{n} días", n = r.olvidar_dias).into(),
             Opcion::Mpv => r.mpv.clone(),
+            Opcion::Subs => crate::textos::exigencia(self.config_descargas.subs).into(),
             Opcion::Resolucion => self
                 .config_descargas
                 .resolucion
@@ -252,6 +262,7 @@ impl App {
             Opcion::Retroceso => r.retroceso == dr.retroceso,
             Opcion::Olvidar => r.olvidar_dias == dr.olvidar_dias,
             Opcion::Mpv => r.mpv == dr.mpv,
+            Opcion::Subs => self.config_descargas.subs == Exigencia::default(),
             Opcion::Resolucion => self.config_descargas.resolucion.is_none(),
             Opcion::Grupos => self.config_descargas.grupos_preferidos.is_empty(),
         }
@@ -314,6 +325,9 @@ impl App {
             Opcion::Umbral => r.umbral_visto = escala(&UMBRALES, r.umbral_visto, d),
             Opcion::Retroceso => r.retroceso = escala(&RETROCESOS, r.retroceso, d),
             Opcion::Olvidar => r.olvidar_dias = escala(&OLVIDAR, r.olvidar_dias, d),
+            Opcion::Subs => {
+                self.config_descargas.subs = ciclo(&Exigencia::TODAS, self.config_descargas.subs, d)
+            }
             Opcion::Resolucion => {
                 let actual = self.config_descargas.resolucion.as_deref();
                 let actual = RESOLUCIONES
@@ -343,6 +357,7 @@ impl App {
             Opcion::Retroceso => r.retroceso = dr.retroceso,
             Opcion::Olvidar => r.olvidar_dias = dr.olvidar_dias,
             Opcion::Mpv => r.mpv = dr.mpv,
+            Opcion::Subs => self.config_descargas.subs = Exigencia::default(),
             Opcion::Resolucion => self.config_descargas.resolucion = None,
             Opcion::Grupos => return self.guardar_grupos(Vec::new()),
         }
@@ -357,7 +372,7 @@ impl App {
             Opcion::Mpv => {
                 self.reproductor = reproductor::desde_config(&self.config_reproductor);
             }
-            Opcion::Resolucion => {
+            Opcion::Resolucion | Opcion::Subs => {
                 let prefs = self.config_descargas.clone();
                 self.torrents.ordenar(&prefs, true);
             }
@@ -391,6 +406,7 @@ impl App {
                 (r.olvidar_dias as i64).into(),
             ),
             Opcion::Mpv => ("reproductor", "mpv", r.mpv.as_str().into()),
+            Opcion::Subs => ("descargas", "subs", en_toml(&self.config_descargas.subs)),
             Opcion::Resolucion => (
                 "descargas",
                 "resolucion",

@@ -226,6 +226,26 @@ pub fn limpiar_descripcion(html: &str) -> String {
     salida.trim_end().to_string()
 }
 
+/// Subtítulos exigidos, dentro de una frase («sin castellano», «no publica español»).
+pub fn subs_exigidos(e: aw_comun::subs::Exigencia) -> Cow<'static, str> {
+    use aw_comun::subs::Exigencia;
+    match e {
+        Exigencia::Castellano => t!("castellano"),
+        Exigencia::Espanol => t!("español"),
+        Exigencia::Ninguna => t!("subtítulos"),
+    }
+}
+
+/// Subtítulos exigidos, como valor de la opción.
+pub fn exigencia(e: aw_comun::subs::Exigencia) -> Cow<'static, str> {
+    use aw_comun::subs::Exigencia;
+    match e {
+        Exigencia::Castellano => t!("castellano"),
+        Exigencia::Espanol => t!("español (también latino)"),
+        Exigencia::Ninguna => t!("sin exigir"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

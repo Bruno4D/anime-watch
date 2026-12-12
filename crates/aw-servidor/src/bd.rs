@@ -646,6 +646,7 @@ impl Bd {
             descargados: vec![],
             revisado: None,
             estado: None,
+            subs: Default::default(),
             ..s.clone()
         };
         self.con().execute(
@@ -1013,6 +1014,7 @@ mod tests {
             descargados: vec![99],
             revisado: Some(1),
             estado: Some(EstadoRevision::Error("lo pone el servidor".into())),
+            subs: Default::default(),
         };
         bd.guardar_seguimiento(&s).unwrap();
         bd.anotar_auto_descarga(9, 4, 123).unwrap();

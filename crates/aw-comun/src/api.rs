@@ -147,6 +147,9 @@ pub struct Seguimiento {
     /// Lo rellena el servidor: resultado de la última revisión.
     #[serde(default)]
     pub estado: Option<EstadoRevision>,
+    /// Subtítulos que tiene que tener un episodio para descargarlo.
+    #[serde(default)]
+    pub subs: crate::subs::Exigencia,
 }
 
 /// Resultado de revisar un anime seguido. Viaja como datos: el texto lo pone quien lo muestra,
@@ -205,7 +208,7 @@ impl EstadoRevision {
                         Subs::Latino => t!("solo latino"),
                         Subs::No => t!("sin español"),
                         Subs::Espanol => t!("español sin confirmar si es castellano"),
-                        _ => t!("castellano sin confirmar"),
+                        _ => t!("subtítulos sin confirmar"),
                     };
                     partes.push(
                         t!(

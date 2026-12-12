@@ -35,6 +35,52 @@ impl Subs {
     }
 }
 
+/// Qué subtítulos se exigen: para descargar automáticamente, para ordenar los torrents y
+/// para avisar de lo que llega sin ellos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Exigencia {
+    /// Español de España (lo de siempre).
+    #[default]
+    Castellano,
+    /// Cualquier español, también el latinoamericano.
+    Espanol,
+    /// Ninguno: vale cualquier torrent.
+    Ninguna,
+}
+
+impl Exigencia {
+    pub const TODAS: [Exigencia; 3] = [
+        Exigencia::Castellano,
+        Exigencia::Espanol,
+        Exigencia::Ninguna,
+    ];
+
+    /// ¿Valen estos subtítulos?
+    pub fn cumple(self, subs: Subs) -> bool {
+        match self {
+            Exigencia::Castellano => subs == Subs::Castellano,
+            Exigencia::Espanol => matches!(subs, Subs::Castellano | Subs::Espanol | Subs::Latino),
+            Exigencia::Ninguna => true,
+        }
+    }
+
+    /// ¿Seguro que no valen? (Lo desconocido o probable aún puede valer.)
+    pub fn descarta(self, subs: Subs) -> bool {
+        match self {
+            Exigencia::Castellano => matches!(subs, Subs::Latino | Subs::No),
+            Exigencia::Espanol => subs == Subs::No,
+            Exigencia::Ninguna => false,
+        }
+    }
+
+    /// ¿Vale una comprobación para descargar sin preguntar? Hace falta que lo confirme la
+    /// página del torrent o el vídeo, salvo si no se exige nada.
+    pub fn acepta(self, c: &Comprobacion) -> bool {
+        self == Exigencia::Ninguna || (c.confirmado && self.cumple(c.subs))
+    }
+}
+
 /// Resultado de comprobar los subtítulos de un torrent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Comprobacion {
@@ -43,4 +89,28 @@ pub struct Comprobacion {
     pub confirmado: bool,
     /// Líneas de la descripción o archivos que lo justifican (para mostrar).
     pub detalle: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exigencias() {
+        let c = |subs, confirmado| Comprobacion {
+            subs,
+            confirmado,
+            detalle: vec![],
+        };
+        let e = Exigencia::Castellano;
+        assert!(e.acepta(&c(Subs::Castellano, true)));
+        assert!(!e.acepta(&c(Subs::Castellano, false)));
+        assert!(!e.acepta(&c(Subs::Latino, true)));
+        assert!(e.descarta(Subs::Latino) && !e.descarta(Subs::Desconocido));
+        let e = Exigencia::Espanol;
+        assert!(e.acepta(&c(Subs::Latino, true)));
+        assert!(!e.descarta(Subs::Latino) && e.descarta(Subs::No));
+        let e = Exigencia::Ninguna;
+        assert!(e.acepta(&c(Subs::No, false)) && !e.descarta(Subs::No));
+    }
 }
