@@ -379,6 +379,31 @@ pub(super) fn de_la_seccion(app: &App) -> (Cow<'static, str>, Vec<Tecla>) {
                 f.una(C::Calendario, A::Recargar, t!("recargar"), None),
             ],
         ),
+        Seccion::Opciones if app.opciones.teclas.is_some() => (
+            t!("Teclas"),
+            vec![
+                f.moverse(),
+                f.una(
+                    C::Teclas,
+                    A::Añadir,
+                    t!("añadir una tecla (se pulsa a continuación)"),
+                    Some(t!("añadir")),
+                ),
+                f.una(
+                    C::Teclas,
+                    A::Quitar,
+                    t!("quitar todas las teclas de la acción"),
+                    Some(t!("quitar")),
+                ),
+                f.una(
+                    C::Teclas,
+                    A::PorDefecto,
+                    t!("volver a las de fábrica"),
+                    Some(t!("de fábrica")),
+                ),
+                f.fija("Esc", t!("volver a Opciones")),
+            ],
+        ),
         Seccion::Opciones => (
             t!("Opciones"),
             vec![
@@ -397,7 +422,7 @@ pub(super) fn de_la_seccion(app: &App) -> (Cow<'static, str>, Vec<Tecla>) {
                 ),
                 f.una(
                     C::Opciones,
-                    A::Quitar,
+                    A::PorDefecto,
                     t!("volver al valor por defecto"),
                     Some(t!("por defecto")),
                 ),

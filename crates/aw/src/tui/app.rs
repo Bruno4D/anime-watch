@@ -48,7 +48,7 @@ pub use buscar::{
 pub use calendario::{SituacionEpisodio, VistaCalendario};
 pub use ficha::VistaFicha;
 pub use lista::{Grupo, Orden, VistaLista};
-pub use opciones::{Conexion, Opcion, VistaOpciones};
+pub use opciones::{Conexion, EditorTeclas, Opcion, VistaOpciones};
 pub use reproduccion::ElegirEpisodio;
 pub use torrents::{
     ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, OrdenTorrents, VistaTorrents, etiqueta_subs,
@@ -249,7 +249,8 @@ impl App {
             .as_ref()
             .map(|s| Servidor::new(&s.url, &s.token));
         let cliente = Cliente::new(Some(sesion.token.clone()));
-        Self {
+        let (teclado, avisos_teclas) = Teclado::con_cambios(&config.teclas);
+        let mut app = Self {
             sesion,
             cliente,
             tx,
@@ -269,7 +270,7 @@ impl App {
             fichas: HashMap::new(),
             portadas: HashMap::new(),
             picker,
-            teclado: Default::default(),
+            teclado: std::sync::Arc::new(teclado),
             estado_servidor: if servidor.is_some() {
                 EstadoServidor::Conectando
             } else {
@@ -300,7 +301,17 @@ impl App {
             aviso: None,
             saliendo: None,
             forzar_salida: false,
+        };
+        if !avisos_teclas.is_empty() {
+            app.avisar_error(
+                t!(
+                    "Teclas de config.toml que no se entienden o no se pueden usar: %{lista}",
+                    lista = avisos_teclas.join(", ")
+                )
+                .into(),
+            );
         }
+        app
     }
 
     /// Carga la lista guardada de la última vez (para arrancar al instante y sin conexión) y
@@ -806,7 +817,9 @@ impl App {
         if self.seccion == Seccion::Buscar && self.buscar.editando && self.ficha().is_none() {
             return self.tecla_buscar(t);
         }
-        if self.seccion == Seccion::Opciones && self.opciones.editando.is_some() {
+        if self.seccion == Seccion::Opciones
+            && (self.opciones.editando.is_some() || self.opciones.teclas.is_some())
+        {
             return self.tecla_opciones(t);
         }
         // Teclas globales

@@ -3,7 +3,8 @@
 //! Todas salen de [`DEFS`] (las de fábrica). Esc no está aquí: siempre cancela o vuelve y no se
 //! puede cambiar. Tampoco los números que eligen una opción o se escriben (nota, episodio).
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -30,6 +31,8 @@ pub enum Contexto {
     Buscar,
     Calendario,
     Opciones,
+    /// Editor de teclas (en Opciones).
+    Teclas,
     /// Ventana de episodios descargados (`v`).
     Episodios,
     /// Editor de grupos preferidos.
@@ -48,8 +51,6 @@ pub enum Contexto {
     Seguir,
 }
 
-// Los nombres se usarán al leer `[teclas]` de la configuración.
-#[allow(dead_code)]
 impl Contexto {
     /// Nombre en la configuración (`[teclas.<clave>]`).
     pub fn clave(self) -> &'static str {
@@ -67,6 +68,7 @@ impl Contexto {
             Contexto::Buscar => "buscar",
             Contexto::Calendario => "calendario",
             Contexto::Opciones => "opciones",
+            Contexto::Teclas => "teclas",
             Contexto::Episodios => "episodios",
             Contexto::Grupos => "grupos",
             Contexto::Filtros => "filtros",
@@ -75,6 +77,153 @@ impl Contexto {
             Contexto::Confirmar => "confirmar",
             Contexto::Descargar => "descargar",
             Contexto::Seguir => "seguir",
+        }
+    }
+}
+
+impl Contexto {
+    /// Nombre para enseñarlo (en el editor de teclas).
+    pub fn nombre(self) -> Cow<'static, str> {
+        match self {
+            Contexto::Global => t!("En todas las secciones"),
+            Contexto::Movimiento => t!("Moverse por listas y tablas"),
+            Contexto::Escribiendo => t!("Al escribir con una lista debajo"),
+            Contexto::Campo => t!("Al escribir texto"),
+            Contexto::Menu => t!("Menús"),
+            Contexto::Anime => t!("Un anime (Lista, ficha y Buscar)"),
+            Contexto::Lista => t!("Lista"),
+            Contexto::Ficha => t!("Ficha"),
+            Contexto::Biblioteca => t!("Biblioteca"),
+            Contexto::Torrents => t!("Torrents"),
+            Contexto::Buscar => t!("Buscar"),
+            Contexto::Calendario => t!("Calendario"),
+            Contexto::Opciones => t!("Opciones"),
+            Contexto::Teclas => t!("Editor de teclas"),
+            Contexto::Episodios => t!("Episodios descargados"),
+            Contexto::Grupos => t!("Grupos preferidos"),
+            Contexto::Filtros => t!("Panel de filtros"),
+            Contexto::Selector => t!("Opciones de un filtro"),
+            Contexto::Vincular => t!("Vincular un archivo"),
+            Contexto::Confirmar => t!("Confirmar borrar u organizar"),
+            Contexto::Descargar => t!("Confirmar una descarga"),
+            Contexto::Seguir => t!("Confirmar la descarga automática"),
+        }
+    }
+
+    /// ¿Se escribe texto mientras valen estas teclas? Ahí no sirven las que escriben.
+    pub fn se_escribe(self) -> bool {
+        matches!(
+            self,
+            Contexto::Escribiendo | Contexto::Campo | Contexto::Vincular
+        )
+    }
+}
+
+/// Contextos cuyas teclas se miran a la vez, así que una misma tecla con dos acciones
+/// distintas choca. Escribiendo y Campo no cuentan: lo de Escribiendo (Ctrl+K sube en la
+/// lista) manda sobre Campo a propósito.
+fn se_miran_juntos(a: Contexto, b: Contexto) -> bool {
+    use Contexto::*;
+    if a == b {
+        return true;
+    }
+    let comunes = [Global, Movimiento, Anime];
+    let secciones = [
+        Lista, Ficha, Biblioteca, Torrents, Buscar, Calendario, Opciones,
+    ];
+    let dialogos = [
+        Menu, Episodios, Grupos, Filtros, Selector, Confirmar, Descargar, Seguir, Teclas,
+    ];
+    let par = |x: &[Contexto], y: &[Contexto]| {
+        (x.contains(&a) && y.contains(&b)) || (x.contains(&b) && y.contains(&a))
+    };
+    par(&comunes, &comunes)
+        || par(&[Global, Movimiento], &secciones)
+        || par(&[Anime], &[Lista, Ficha, Buscar])
+        || par(&[Movimiento], &dialogos)
+        || par(&[Vincular], &[Escribiendo, Campo])
+}
+
+impl Accion {
+    /// Qué hace, para el editor de teclas.
+    pub fn descripcion(self) -> Cow<'static, str> {
+        use Accion::*;
+        match self {
+            SeccionSiguiente => t!("sección siguiente"),
+            SeccionAnterior => t!("sección anterior"),
+            IrLista => t!("ir a la Lista"),
+            IrBiblioteca => t!("ir a la Biblioteca"),
+            IrTorrents => t!("ir a Torrents"),
+            IrBuscar => t!("ir a Buscar"),
+            IrCalendario => t!("ir al Calendario"),
+            IrOpciones => t!("ir a Opciones"),
+            Ayuda => t!("ayuda"),
+            Deshacer => t!("deshacer el último cambio"),
+            Salir => t!("salir"),
+            Bajar => t!("bajar"),
+            Subir => t!("subir"),
+            BajarPagina => t!("bajar una página"),
+            SubirPagina => t!("subir una página"),
+            Inicio => t!("ir al principio"),
+            Final => t!("ir al final"),
+            Confirmar => t!("aceptar"),
+            BorrarPalabra => t!("borrar la palabra anterior"),
+            BorrarHastaInicio => t!("borrar hasta el principio"),
+            BorrarHastaFinal => t!("borrar hasta el final"),
+            BorrarAtras => t!("borrar hacia atrás"),
+            BorrarDelante => t!("borrar hacia delante"),
+            CursorIzquierda => t!("cursor a la izquierda"),
+            CursorDerecha => t!("cursor a la derecha"),
+            PalabraIzquierda => t!("palabra anterior"),
+            PalabraDerecha => t!("palabra siguiente"),
+            CursorInicio => t!("cursor al principio"),
+            CursorFinal => t!("cursor al final"),
+            Elegir => t!("elegir"),
+            Cancelar => t!("cancelar"),
+            Cerrar => t!("cerrar"),
+            Volver => t!("volver"),
+            Si => t!("sí, hacerlo"),
+            EpisodioSiguiente => t!("episodio siguiente"),
+            EpisodioAnterior => t!("episodio anterior"),
+            CambiarEstado => t!("cambiar estado"),
+            Puntuar => t!("puntuar"),
+            AbrirAnilist => t!("abrir en AniList"),
+            Recargar => t!("recargar"),
+            Reproducir => t!("reproducir"),
+            GestionarEpisodios => t!("gestionar episodios"),
+            BorrarVistos => t!("borrar los vistos"),
+            BorrarAnime => t!("borrar el anime entero"),
+            BuscarTorrents => t!("buscar torrents"),
+            Siguiente => t!("siguiente"),
+            Anterior => t!("anterior"),
+            AbrirFicha => t!("ver la ficha"),
+            Buscar => t!("buscar"),
+            Filtros => t!("filtros"),
+            Orden => t!("orden"),
+            Marcar => t!("marcar"),
+            MarcarTodos => t!("marcar todos"),
+            Borrar => t!("borrar"),
+            Organizar => t!("organizar"),
+            OrdenFecha => t!("ordenar por fecha / nombre"),
+            CambiarVista => t!("cambiar de vista"),
+            Vincular => t!("vincular"),
+            EditarBusqueda => t!("editar la búsqueda"),
+            Descargar => t!("descargar"),
+            Comprobar => t!("comprobar los subtítulos"),
+            AbrirNyaa => t!("abrir en nyaa"),
+            Seguir => t!("descarga automática"),
+            Desactivar => t!("desactivar"),
+            Grupos => t!("grupos preferidos"),
+            Temporada => t!("temporada actual"),
+            Hoy => t!("hoy"),
+            Abrir => t!("abrir"),
+            Quitar => t!("quitar"),
+            QuitarTodas => t!("quitar todas"),
+            MoverArriba => t!("mover arriba"),
+            MoverAbajo => t!("mover abajo"),
+            Añadir => t!("añadir"),
+            VerArchivo => t!("ver el archivo"),
+            PorDefecto => t!("volver al valor por defecto"),
         }
     }
 }
@@ -162,6 +311,7 @@ pub enum Accion {
     MoverAbajo,
     Añadir,
     VerArchivo,
+    PorDefecto,
 }
 
 /// Teclas de fábrica de una acción en un contexto.
@@ -169,7 +319,6 @@ pub struct Def {
     pub contexto: Contexto,
     pub accion: Accion,
     /// Nombre en la configuración, dentro del contexto.
-    #[allow(dead_code)]
     pub clave: &'static str,
     /// En el formato de [`Combo::leer`].
     pub teclas: &'static [&'static str],
@@ -371,7 +520,11 @@ pub const DEFS: &[Def] = &[
     d(C::Opciones, A::Anterior, "anterior", &["left", "h"]),
     d(C::Opciones, A::Siguiente, "siguiente", &["right", "l"]),
     d(C::Opciones, A::Elegir, "elegir", &["enter"]),
-    d(C::Opciones, A::Quitar, "por_defecto", &["d"]),
+    d(C::Opciones, A::PorDefecto, "por_defecto", &["d"]),
+    d(C::Teclas, A::Cerrar, "cerrar", &["q"]),
+    d(C::Teclas, A::Añadir, "añadir", &["enter", "a"]),
+    d(C::Teclas, A::Quitar, "quitar", &["x", "delete"]),
+    d(C::Teclas, A::PorDefecto, "por_defecto", &["d"]),
     // Episodios descargados
     d(C::Episodios, A::Cancelar, "cerrar", &["q"]),
     d(C::Episodios, A::Reproducir, "reproducir", &["enter", "p"]),
@@ -546,9 +699,76 @@ impl Combo {
         }
         Some(Combo { code, mods })
     }
+
+    /// Al revés que [`Combo::leer`]: como se escribe en config.toml («ctrl+j», «shift+up»).
+    pub fn escribir(&self) -> String {
+        let mut t = String::new();
+        if self.mods.contains(KeyModifiers::CONTROL) {
+            t.push_str("ctrl+");
+        }
+        if self.mods.contains(KeyModifiers::ALT) {
+            t.push_str("alt+");
+        }
+        if self.mods.contains(KeyModifiers::SHIFT) {
+            t.push_str("shift+");
+        }
+        match self.code {
+            KeyCode::Char(' ') => t.push_str("space"),
+            KeyCode::Char(c) => t.push(c),
+            KeyCode::Enter => t.push_str("enter"),
+            KeyCode::Tab => t.push_str("tab"),
+            KeyCode::BackTab => t.push_str("shift+tab"),
+            KeyCode::Backspace => t.push_str("backspace"),
+            KeyCode::Delete => t.push_str("delete"),
+            KeyCode::Insert => t.push_str("insert"),
+            KeyCode::Up => t.push_str("up"),
+            KeyCode::Down => t.push_str("down"),
+            KeyCode::Left => t.push_str("left"),
+            KeyCode::Right => t.push_str("right"),
+            KeyCode::Home => t.push_str("home"),
+            KeyCode::End => t.push_str("end"),
+            KeyCode::PageUp => t.push_str("pageup"),
+            KeyCode::PageDown => t.push_str("pagedown"),
+            KeyCode::F(n) => t.push_str(&format!("f{n}")),
+            KeyCode::Esc => t.push_str("esc"),
+            otra => t.push_str(&format!("{otra:?}").to_lowercase()),
+        }
+        t
+    }
+
+    /// ¿Escribe un carácter? (Letras, números, símbolos y espacio, sin Ctrl ni Alt.)
+    pub fn escribe(&self) -> bool {
+        matches!(self.code, KeyCode::Char(_))
+            && !self
+                .mods
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    }
 }
 
-/// Las teclas en uso: las de fábrica (más adelante, con los cambios de la configuración).
+/// Por qué no se puede usar una tecla en un contexto (None si se puede).
+pub fn prohibida(contexto: Contexto, c: &Combo) -> Option<Cow<'static, str>> {
+    if c.code == KeyCode::Esc {
+        return Some(t!("Esc siempre cancela o vuelve; no se puede asignar"));
+    }
+    if c.code == KeyCode::Char('c') && c.mods == KeyModifiers::CONTROL {
+        return Some(t!("Ctrl+C siempre sale; no se puede asignar"));
+    }
+    if matches!(c.code, KeyCode::Char('0'..='9')) && c.mods.is_empty() {
+        return Some(t!("Los números están reservados (pestañas y menús)"));
+    }
+    if contexto.se_escribe() && c.escribe() {
+        return Some(t!(
+            "Aquí se escribe: elige una tecla que no escriba (Ctrl/Alt+…, F1–F12, Intro, flechas…)"
+        ));
+    }
+    None
+}
+
+/// Cambios de `[teclas]` en config.toml: contexto → acción → teclas.
+pub type Cambios = BTreeMap<String, BTreeMap<String, Vec<String>>>;
+
+/// Las teclas en uso: las de fábrica con los cambios de `[teclas]`.
+#[derive(Clone)]
 pub struct Teclado {
     mapa: HashMap<(Contexto, Combo), Accion>,
     /// Teclas de cada acción, en orden (la primera es la que se enseña en la barra).
@@ -557,20 +777,100 @@ pub struct Teclado {
 
 impl Default for Teclado {
     fn default() -> Self {
-        let mut mapa = HashMap::new();
-        let mut teclas: HashMap<_, Vec<_>> = HashMap::new();
+        Teclado::con_cambios(&Cambios::new()).0
+    }
+}
+
+/// Teclas de fábrica de una acción.
+pub fn de_fabrica(def: &Def) -> Vec<Combo> {
+    def.teclas
+        .iter()
+        .map(|t| Combo::leer(t).unwrap_or_else(|| panic!("tecla de fábrica mal escrita: {t}")))
+        .collect()
+}
+
+impl Teclado {
+    /// Las de fábrica con los cambios de la configuración. Lo que no se entiende o no se
+    /// puede asignar se ignora y se devuelve como aviso.
+    pub fn con_cambios(cambios: &Cambios) -> (Teclado, Vec<String>) {
+        let mut avisos = Vec::new();
+        let mut teclas = HashMap::new();
         for def in DEFS {
-            for t in def.teclas {
-                let combo =
-                    Combo::leer(t).unwrap_or_else(|| panic!("tecla de fábrica mal escrita: {t}"));
-                mapa.insert((def.contexto, combo), def.accion);
-                teclas
-                    .entry((def.contexto, def.accion))
-                    .or_default()
-                    .push(combo);
+            let propias = cambios
+                .get(def.contexto.clave())
+                .and_then(|m| m.get(def.clave));
+            let lista = match propias {
+                None => de_fabrica(def),
+                Some(v) => v
+                    .iter()
+                    .filter_map(|t| match Combo::leer(t) {
+                        Some(c) if prohibida(def.contexto, &c).is_none() => Some(c),
+                        _ => {
+                            avisos.push(format!("{}.{} = «{t}»", def.contexto.clave(), def.clave));
+                            None
+                        }
+                    })
+                    .collect(),
+            };
+            teclas.insert((def.contexto, def.accion), lista);
+        }
+        for (ctx, m) in cambios {
+            for clave in m.keys() {
+                if !DEFS
+                    .iter()
+                    .any(|d| d.contexto.clave() == ctx && d.clave == clave)
+                {
+                    avisos.push(format!("{ctx}.{clave}"));
+                }
+            }
+        }
+        (Teclado::desde(teclas), avisos)
+    }
+
+    /// Arma el mapa de búsqueda. Si dos acciones de un contexto comparten tecla, gana la
+    /// que va antes en la tabla.
+    fn desde(teclas: HashMap<(Contexto, Accion), Vec<Combo>>) -> Teclado {
+        let mut mapa = HashMap::new();
+        for def in DEFS {
+            for &c in teclas
+                .get(&(def.contexto, def.accion))
+                .into_iter()
+                .flatten()
+            {
+                mapa.entry((def.contexto, c)).or_insert(def.accion);
             }
         }
         Teclado { mapa, teclas }
+    }
+
+    /// Copia con otras teclas para una acción.
+    pub fn con_teclas(&self, contexto: Contexto, accion: Accion, nuevas: Vec<Combo>) -> Teclado {
+        let mut teclas = self.teclas.clone();
+        teclas.insert((contexto, accion), nuevas);
+        Teclado::desde(teclas)
+    }
+
+    /// ¿Tiene una acción sus teclas de fábrica?
+    pub fn de_fabrica(&self, def: &Def) -> bool {
+        self.teclas(def.contexto, def.accion) == de_fabrica(def).as_slice()
+    }
+
+    /// Otras acciones que ya usan esa tecla, en el mismo contexto o en uno que se mira a la
+    /// vez. Las que tienen el mismo nombre en otro contexto no cuentan (la de la sección
+    /// manda a propósito, como «recargar» en Buscar).
+    pub fn choques(&self, contexto: Contexto, accion: Accion, c: Combo) -> Vec<(Contexto, Accion)> {
+        let mut v: Vec<_> = self
+            .mapa
+            .iter()
+            .filter(|((ctx, k), a)| {
+                *k == c
+                    && !(*ctx == contexto && **a == accion)
+                    && (*ctx == contexto || (se_miran_juntos(*ctx, contexto) && **a != accion))
+            })
+            .map(|((ctx, _), a)| (*ctx, *a))
+            .collect();
+        v.sort_by_key(|(ctx, _)| *ctx != contexto);
+        v
     }
 }
 
@@ -784,5 +1084,48 @@ mod tests {
             t.accion(C::Lista, &k(KeyCode::Char('q'), KeyModifiers::CONTROL)),
             None
         );
+    }
+
+    #[test]
+    fn las_de_fabrica_no_chocan_entre_contextos() {
+        let t = Teclado::default();
+        for def in DEFS {
+            for c in de_fabrica(def) {
+                let v = t.choques(def.contexto, def.accion, c);
+                assert!(
+                    v.is_empty(),
+                    "{}.{}: {v:?}",
+                    def.contexto.clave(),
+                    def.clave
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cambios_de_la_configuracion() {
+        let mut cambios = Cambios::new();
+        cambios.entry("lista".into()).or_default().insert(
+            "salir".into(),
+            vec!["ctrl+q".into(), "esc".into(), "nada".into()],
+        );
+        cambios
+            .entry("campo".into())
+            .or_default()
+            .insert("borrar_palabra".into(), vec!["w".into()]);
+        cambios
+            .entry("lista".into())
+            .or_default()
+            .insert("no_existe".into(), vec![]);
+        let (t, avisos) = Teclado::con_cambios(&cambios);
+        assert_eq!(t.todas(C::Lista, A::Salir), "Ctrl+Q");
+        assert_eq!(t.texto(C::Campo, A::BorrarPalabra), SIN_TECLA);
+        assert_eq!(avisos.len(), 4, "{avisos:?}");
+        // Lo escrito se vuelve a leer igual.
+        for def in DEFS {
+            for c in de_fabrica(def) {
+                assert_eq!(Combo::leer(&c.escribir()), Some(c), "{}", c.escribir());
+            }
+        }
     }
 }

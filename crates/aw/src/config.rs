@@ -43,6 +43,9 @@ pub struct Config {
     pub descargas: ConfigDescargas,
     #[serde(default, skip_serializing_if = "ConfigInterfaz::por_defecto")]
     pub interfaz: ConfigInterfaz,
+    /// Teclas cambiadas: `[teclas.<contexto>] <acción> = ["ctrl+j", "k"]`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub teclas: std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<String>>>,
 }
 
 /// Lo que se cambia en la pestaña Opciones (además de `[reproductor]` y `[descargas]`).
@@ -258,6 +261,58 @@ fn con_opcion(
                 t.remove(clave);
                 if t.is_empty() {
                     doc.remove(tabla);
+                }
+            }
+        }
+    }
+    Ok(doc.to_string())
+}
+
+/// Pone las teclas de una acción en `[teclas.<contexto>]` (con `None`, las quita para volver
+/// a las de fábrica). Con `contexto` vacío quita todas.
+pub fn guardar_teclas(contexto: &str, accion: &str, teclas: Option<&[String]>) -> Result<()> {
+    editar(|texto| con_teclas(texto, contexto, accion, teclas))
+}
+
+fn con_teclas(
+    texto: &str,
+    contexto: &str,
+    accion: &str,
+    teclas: Option<&[String]>,
+) -> Result<String> {
+    let mut doc: toml_edit::DocumentMut = texto.parse()?;
+    if contexto.is_empty() {
+        doc.remove("teclas");
+        return Ok(doc.to_string());
+    }
+    match teclas {
+        Some(v) => {
+            let raiz = doc
+                .entry("teclas")
+                .or_insert_with(|| {
+                    let mut t = toml_edit::Table::new();
+                    t.set_implicit(true);
+                    toml_edit::Item::Table(t)
+                })
+                .as_table_mut()
+                .context(t!("«%{nombre}» no es una tabla", nombre = "teclas"))?;
+            let lista: toml_edit::Array = v.iter().map(String::as_str).collect();
+            raiz.entry(contexto)
+                .or_insert_with(toml_edit::table)
+                .as_table_like_mut()
+                .with_context(|| t!("«%{nombre}» no es una tabla", nombre = contexto).to_string())?
+                .insert(accion, toml_edit::value(lista));
+        }
+        None => {
+            if let Some(raiz) = doc.get_mut("teclas").and_then(|t| t.as_table_like_mut()) {
+                if let Some(t) = raiz.get_mut(contexto).and_then(|t| t.as_table_like_mut()) {
+                    t.remove(accion);
+                    if t.is_empty() {
+                        raiz.remove(contexto);
+                    }
+                }
+                if raiz.is_empty() {
+                    doc.remove("teclas");
                 }
             }
         }
@@ -505,5 +560,21 @@ mod tests {
         assert_eq!(c.interfaz.lista, crate::tui::Grupo::EnPausa);
         assert_eq!(c.interfaz.orden, crate::tui::Orden::Proximo);
         assert_eq!(c.reproductor.olvidar_dias, 30);
+    }
+
+    #[test]
+    fn guardar_y_quitar_teclas() {
+        let texto = "[descargas]\nresolucion = \"1080p\"\n";
+        let v = vec!["ctrl+j".to_string(), "k".to_string()];
+        let con = con_teclas(texto, "lista", "salir", Some(&v)).unwrap();
+        assert!(
+            con.contains("[teclas.lista]\nsalir = [\"ctrl+j\", \"k\"]"),
+            "{con}"
+        );
+        assert!(!con.contains("[teclas]\n"), "{con}");
+        let c: Config = toml::from_str(&con).unwrap();
+        assert_eq!(c.teclas["lista"]["salir"], v);
+        assert_eq!(con_teclas(&con, "lista", "salir", None).unwrap(), texto);
+        assert_eq!(con_teclas(&con, "", "", None).unwrap(), texto);
     }
 }

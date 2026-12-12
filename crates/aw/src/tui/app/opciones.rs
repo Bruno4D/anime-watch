@@ -6,6 +6,7 @@ use std::borrow::Cow;
 
 use crate::config::{ConfigInterfaz, ConfigReproductor};
 use crate::idioma::Idioma;
+use crate::tui::teclado::{Combo, DEFS, Def, de_fabrica, prohibida};
 use aw_comun::anilist::EstiloTitulo;
 use aw_comun::subs::Exigencia;
 
@@ -27,6 +28,7 @@ pub enum Opcion {
     Subs,
     Resolucion,
     Grupos,
+    Teclas,
 }
 
 /// Apartados en que se agrupan las opciones.
@@ -35,6 +37,7 @@ pub enum Apartado {
     Interfaz,
     Reproduccion,
     Descargas,
+    Teclado,
 }
 
 impl Apartado {
@@ -43,12 +46,13 @@ impl Apartado {
             Apartado::Interfaz => t!("Interfaz"),
             Apartado::Reproduccion => t!("Reproducción"),
             Apartado::Descargas => t!("Descargas"),
+            Apartado::Teclado => t!("Teclado"),
         }
     }
 }
 
 impl Opcion {
-    pub const TODAS: [Opcion; 14] = [
+    pub const TODAS: [Opcion; 15] = [
         Opcion::Idioma,
         Opcion::Titulos,
         Opcion::Seccion,
@@ -63,6 +67,7 @@ impl Opcion {
         Opcion::Subs,
         Opcion::Resolucion,
         Opcion::Grupos,
+        Opcion::Teclas,
     ];
 
     pub fn apartado(self) -> Apartado {
@@ -78,6 +83,7 @@ impl Opcion {
                 Apartado::Reproduccion
             }
             Opcion::Subs | Opcion::Resolucion | Opcion::Grupos => Apartado::Descargas,
+            Opcion::Teclas => Apartado::Teclado,
         }
     }
 
@@ -97,6 +103,7 @@ impl Opcion {
             Opcion::Subs => t!("Subtítulos exigidos"),
             Opcion::Resolucion => t!("Resolución preferida"),
             Opcion::Grupos => t!("Grupos preferidos"),
+            Opcion::Teclas => t!("Teclas"),
         }
     }
 
@@ -135,9 +142,11 @@ impl Opcion {
                  que llega sin ellos."
             ),
             Opcion::Resolucion => t!("Los torrents de esta resolución salen antes en Torrents."),
-            Opcion::Grupos => {
-                t!("Sus torrents salen antes en Torrents, en este orden.")
-            }
+            Opcion::Grupos => t!("Sus torrents salen antes en Torrents, en este orden."),
+            Opcion::Teclas => t!(
+                "Cambia cualquier tecla salvo Esc (siempre cancela o vuelve), Ctrl+C (salir) y los \
+                 números. Por defecto vuelve todas a las de fábrica."
+            ),
         }
     }
 }
@@ -155,6 +164,19 @@ pub struct VistaOpciones {
     pub sel: usize,
     /// Texto que se está editando (mpv).
     pub editando: Option<Campo>,
+    /// Editor de teclas abierto.
+    pub teclas: Option<EditorTeclas>,
+}
+
+/// Editor de teclas: una fila por acción de la tabla de teclas.
+#[derive(Default)]
+pub struct EditorTeclas {
+    /// Posición en `DEFS`.
+    pub sel: usize,
+    /// Esperando la tecla nueva.
+    pub capturando: bool,
+    /// Resultado del último cambio (texto, ¿es un error?).
+    pub aviso: Option<(String, bool)>,
 }
 
 impl VistaOpciones {
@@ -259,6 +281,10 @@ impl App {
                     g.join(", ")
                 }
             }
+            Opcion::Teclas => match self.teclas_cambiadas() {
+                0 => t!("las de fábrica").into(),
+                n => t!("%{n} acción(es) cambiada(s)", n = n).into(),
+            },
         }
     }
 
@@ -281,10 +307,19 @@ impl App {
             Opcion::Subs => self.config_descargas.subs == Exigencia::default(),
             Opcion::Resolucion => self.config_descargas.resolucion.is_none(),
             Opcion::Grupos => self.config_descargas.grupos_preferidos.is_empty(),
+            Opcion::Teclas => self.teclas_cambiadas() == 0,
         }
     }
 
+    /// Acciones con teclas distintas de las de fábrica.
+    pub fn teclas_cambiadas(&self) -> usize {
+        DEFS.iter().filter(|d| !self.teclado.de_fabrica(d)).count()
+    }
+
     pub(super) fn tecla_opciones(&mut self, t: KeyEvent) {
+        if self.opciones.teclas.is_some() {
+            return self.tecla_editor_teclas(t);
+        }
         if let Some(mut campo) = self.opciones.editando.take() {
             let teclado = self.teclado.clone();
             if t.code == KeyCode::Esc {
@@ -317,9 +352,10 @@ impl App {
                     self.opciones.editando = Some(Campo::new(self.config_reproductor.mpv.clone()))
                 }
                 Opcion::Grupos => self.abrir_grupos(),
+                Opcion::Teclas => self.opciones.teclas = Some(EditorTeclas::default()),
                 _ => self.cambiar_opcion(o, 1),
             },
-            Some(Accion::Quitar) => self.opcion_a_defecto(o),
+            Some(Accion::PorDefecto) => self.opcion_a_defecto(o),
             _ => {}
         }
     }
@@ -355,7 +391,7 @@ impl App {
                     ciclo(&RESOLUCIONES, actual, d).map(String::from);
             }
             // Se editan aparte (Intro).
-            Opcion::Mpv | Opcion::Grupos => return,
+            Opcion::Mpv | Opcion::Grupos | Opcion::Teclas => return,
         }
         self.opcion_cambiada(o);
     }
@@ -378,6 +414,17 @@ impl App {
             Opcion::Subs => self.config_descargas.subs = Exigencia::default(),
             Opcion::Resolucion => self.config_descargas.resolucion = None,
             Opcion::Grupos => return self.guardar_grupos(Vec::new()),
+            Opcion::Teclas => {
+                self.teclado = std::sync::Arc::new(Teclado::default());
+                if !cfg!(test)
+                    && let Err(e) = config::guardar_teclas("", "", None)
+                {
+                    self.avisar_error(
+                        t!("No se pudo guardar la opción: %{e}", e = e : {:#}).to_string(),
+                    );
+                }
+                return;
+            }
         }
         self.opcion_cambiada(o);
     }
@@ -440,9 +487,115 @@ impl App {
                     .unwrap_or_default()
                     .into(),
             ),
-            Opcion::Grupos => return,
+            Opcion::Grupos | Opcion::Teclas => return,
         };
         if let Err(e) = config::guardar_opcion(tabla, clave, (!defecto).then_some(valor)) {
+            self.avisar_error(t!("No se pudo guardar la opción: %{e}", e = e : {:#}).to_string());
+        }
+    }
+}
+
+impl App {
+    fn tecla_editor_teclas(&mut self, t: KeyEvent) {
+        let Some(mut ed) = self.opciones.teclas.take() else {
+            return;
+        };
+        let def = &DEFS[ed.sel.min(DEFS.len() - 1)];
+        if ed.capturando {
+            ed.capturando = false;
+            if t.code != KeyCode::Esc {
+                ed.aviso = Some(self.asignar_tecla(def, Combo::de(&t)));
+            }
+            self.opciones.teclas = Some(ed);
+            return;
+        }
+        if t.code == KeyCode::Esc {
+            return;
+        }
+        // Las flechas siempre mueven aquí, aunque se hayan quitado de «moverse».
+        let d = match t.code {
+            KeyCode::Down => Some(1),
+            KeyCode::Up => Some(-1),
+            _ => self.teclado.desplazamiento(&t),
+        };
+        if let Some(d) = d {
+            let n = DEFS.len() as isize;
+            ed.sel = (ed.sel as isize).saturating_add(d).clamp(0, n - 1) as usize;
+            ed.aviso = None;
+            self.opciones.teclas = Some(ed);
+            return;
+        }
+        match self.teclado.accion(Contexto::Teclas, &t) {
+            Some(Accion::Cerrar) => return,
+            Some(Accion::Añadir) => {
+                ed.capturando = true;
+                ed.aviso = None;
+            }
+            Some(Accion::Quitar) => {
+                self.cambiar_teclas(def, Vec::new());
+                ed.aviso = None;
+            }
+            Some(Accion::PorDefecto) => {
+                self.cambiar_teclas(def, de_fabrica(def));
+                ed.aviso = None;
+            }
+            _ => {}
+        }
+        self.opciones.teclas = Some(ed);
+    }
+
+    /// Añade una tecla a una acción, si se puede. Devuelve el aviso (texto, ¿error?).
+    fn asignar_tecla(&mut self, def: &Def, c: Combo) -> (String, bool) {
+        if let Some(motivo) = prohibida(def.contexto, &c) {
+            return (motivo.into(), true);
+        }
+        let mut teclas = self.teclado.teclas(def.contexto, def.accion).to_vec();
+        if teclas.contains(&c) {
+            return (String::new(), false);
+        }
+        let choques = self.teclado.choques(def.contexto, def.accion, c);
+        if let Some((_, a)) = choques.iter().find(|(ctx, _)| *ctx == def.contexto) {
+            return (
+                t!(
+                    "%{tecla} ya es «%{accion}» aquí: quítasela primero",
+                    tecla = c.texto(),
+                    accion = a.descripcion()
+                )
+                .into(),
+                true,
+            );
+        }
+        teclas.push(c);
+        self.cambiar_teclas(def, teclas);
+        match choques.first() {
+            Some((ctx, a)) => {
+                let mut texto: String = t!(
+                    "Ojo: %{tecla} también es «%{accion}» en «%{contexto}»",
+                    tecla = c.texto(),
+                    accion = a.descripcion(),
+                    contexto = ctx.nombre()
+                )
+                .into();
+                if choques.len() > 1 {
+                    texto.push_str(&t!(" (y %{n} más)", n = choques.len() - 1));
+                }
+                (texto, true)
+            }
+            None => (String::new(), false),
+        }
+    }
+
+    /// Cambia las teclas de una acción, al momento y en config.toml.
+    fn cambiar_teclas(&mut self, def: &Def, nuevas: Vec<Combo>) {
+        let de_fabrica = nuevas == de_fabrica(def);
+        let texto: Vec<String> = nuevas.iter().map(Combo::escribir).collect();
+        self.teclado =
+            std::sync::Arc::new(self.teclado.con_teclas(def.contexto, def.accion, nuevas));
+        if cfg!(test) {
+            return;
+        }
+        let valor = (!de_fabrica).then_some(texto.as_slice());
+        if let Err(e) = config::guardar_teclas(def.contexto.clave(), def.clave, valor) {
             self.avisar_error(t!("No se pudo guardar la opción: %{e}", e = e : {:#}).to_string());
         }
     }
@@ -504,5 +657,58 @@ mod tests {
         let p = pantalla(&mut app, 100, 30);
         assert!(p.contains("mpv?q"), "{p}");
         assert!(p.contains("Reproducción"), "{p}");
+    }
+
+    #[test]
+    fn editor_de_teclas() {
+        use crate::tui::teclado::{Accion as A, Contexto as C};
+        let mut app = app_con_servidor();
+        pulsar(&mut app, KeyCode::F(6));
+        while app.opciones.seleccionada() != Opcion::Teclas {
+            pulsar(&mut app, KeyCode::Down);
+        }
+        assert_eq!(app.valor_opcion(Opcion::Teclas), "las de fábrica");
+        pulsar(&mut app, KeyCode::Enter);
+        let i = DEFS
+            .iter()
+            .position(|d| d.contexto == C::Lista && d.accion == A::Salir)
+            .unwrap();
+        app.opciones.teclas.as_mut().unwrap().sel = i;
+        // Añadir w a «salir» de la Lista.
+        pulsar(&mut app, KeyCode::Enter);
+        pulsar(&mut app, KeyCode::Char('w'));
+        assert_eq!(app.teclado.todas(C::Lista, A::Salir), "q  w");
+        // Esc mientras se espera la tecla no cambia nada; y no cierra el editor.
+        pulsar(&mut app, KeyCode::Enter);
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(app.opciones.teclas.is_some());
+        assert_eq!(app.teclado.todas(C::Lista, A::Salir), "q  w");
+        // Números y teclas de otra acción del mismo sitio, no.
+        for k in [KeyCode::Char('5'), KeyCode::Char('h')] {
+            pulsar(&mut app, KeyCode::Enter);
+            pulsar(&mut app, k);
+            let ed = app.opciones.teclas.as_ref().unwrap();
+            assert!(ed.aviso.as_ref().is_some_and(|(_, error)| *error));
+        }
+        assert_eq!(app.teclado.todas(C::Lista, A::Salir), "q  w");
+        // Quitar todas y volver a las de fábrica.
+        pulsar(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.teclado.teclas(C::Lista, A::Salir), &[]);
+        assert_eq!(app.teclas_cambiadas(), 1);
+        pulsar(&mut app, KeyCode::Char('d'));
+        assert_eq!(app.teclado.todas(C::Lista, A::Salir), "q");
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(app.opciones.teclas.is_none());
+        assert!(app.seccion == Seccion::Opciones);
+    }
+
+    #[test]
+    fn en_un_campo_de_texto_no_vale_una_letra() {
+        use crate::tui::teclado::{Combo, Contexto as C};
+        let letra = Combo::leer("a").unwrap();
+        assert!(prohibida(C::Campo, &letra).is_some());
+        assert!(prohibida(C::Lista, &letra).is_none());
+        assert!(prohibida(C::Campo, &Combo::leer("ctrl+a").unwrap()).is_none());
+        assert!(prohibida(C::Lista, &Combo::leer("ctrl+c").unwrap()).is_some());
     }
 }
