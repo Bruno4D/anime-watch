@@ -230,8 +230,13 @@ impl App {
                 .avisar_error(t!("Aún no se sabe qué anime es; espera a que cargue").into());
         };
         let progreso = self.entrada(media_id).map_or(0, |e| e.progreso);
-        // En nyaa casi todo usa el título en romaji.
-        let consulta = datos.romaji.unwrap_or_else(|| datos.titulo.clone());
+        // Mejor el título tal como lo escriben los torrents que ya se han bajado de este anime;
+        // si no hay ninguno, el romaji (en nyaa casi todo lo usa).
+        let consulta = self
+            .titulo_torrents_descargados(media_id)
+            .or_else(|| self.seguimiento(media_id).map(|s| s.consulta.clone()))
+            .or(datos.romaji)
+            .unwrap_or_else(|| datos.titulo.clone());
         let episodio = episodio.or(match datos.episodios {
             Some(total) if progreso >= total => None,
             _ => Some(progreso + 1),
@@ -248,6 +253,16 @@ impl App {
         self.torrents.anterior = None;
         self.seccion = Seccion::Torrents;
         self.buscar_torrents();
+    }
+
+    /// Título de la serie según el nombre del último archivo descargado de este anime.
+    fn titulo_torrents_descargados(&self, media_id: u64) -> Option<String> {
+        self.archivos
+            .iter()
+            .filter(|a| a.media_id == Some(media_id) && !a.ignorado && !a.analisis.extra)
+            .filter(|a| !a.analisis.titulo.trim().is_empty())
+            .max_by_key(|a| a.modificado)
+            .map(|a| a.analisis.titulo.trim().to_string())
     }
 
     pub(super) fn buscar_torrents(&mut self) {
@@ -946,6 +961,30 @@ mod tests {
 
     fn ids(app: &App) -> Vec<u64> {
         app.torrents.resultados.iter().map(|r| r.id).collect()
+    }
+
+    #[tokio::test]
+    async fn buscar_torrents_usa_el_titulo_de_lo_descargado() {
+        use super::super::pruebas::{app_con_servidor, archivo};
+        let mut app = app_con_servidor();
+        app.mi_lista.entradas[0].media.titulo.romaji = Some("Serie Romaji".into());
+        // Sin nada analizable descargado: el romaji.
+        app.buscar_torrents_episodio(7, None);
+        assert_eq!(app.torrents.consulta.trim(), "Serie Romaji");
+        // Con torrents bajados: el título como lo escribe el último (no los extras).
+        let mut viejo = archivo("Serie/[Grupo] Nombre Viejo - 01 (1080p).mkv");
+        viejo.media_id = Some(7);
+        viejo.modificado = 10;
+        let mut nuevo = archivo("Serie/[Grupo] Nombre Torrent - 02 (1080p).mkv");
+        nuevo.media_id = Some(7);
+        nuevo.modificado = 20;
+        let mut extra = archivo("Serie/[Grupo] Nombre Torrent - NCOP (1080p).mkv");
+        extra.media_id = Some(7);
+        extra.modificado = 30;
+        assert!(extra.analisis.extra);
+        app.archivos.extend([viejo, nuevo, extra]);
+        app.buscar_torrents_episodio(7, None);
+        assert_eq!(app.torrents.consulta.trim(), "Nombre Torrent");
     }
 
     #[test]
