@@ -20,20 +20,24 @@ pub fn combinar(previos: Cambios, nuevos: Cambios) -> Cambios {
 /// cualquier orden y sin importar mayúsculas, tildes ni signos. «re zero» y «rezero»
 /// encuentran «Re:ZERO», y «frieren s2», «Sousou no Frieren 2nd Season».
 pub struct Buscado {
-    /// Las palabras tal cual y como quedan en un título normalizado: vale cualquiera de las dos.
-    formas: [Vec<String>; 2],
+    /// Las palabras tal cual y, si cambian, como quedan en un título normalizado: vale
+    /// cualquiera de las dos.
+    formas: Vec<Vec<String>>,
     /// Si no tiene letras ni números («!!»), se busca tal cual.
     literal: String,
 }
 
 impl Buscado {
     pub fn new(texto: &str) -> Self {
-        let palabras = |t: String| t.split_whitespace().map(str::to_string).collect();
+        let palabras = |t: &str| llano(t).split_whitespace().map(str::to_string).collect();
+        let mut formas: Vec<Vec<String>> = vec![
+            palabras(texto),
+            palabras(&aw_comun::nombre::normalizar(texto)),
+        ];
+        formas.dedup();
+        formas.retain(|f| !f.is_empty());
         Self {
-            formas: [
-                palabras(llano(texto)),
-                palabras(llano(&aw_comun::nombre::normalizar(texto))),
-            ],
+            formas,
             literal: texto.trim().to_lowercase(),
         }
     }
@@ -44,16 +48,13 @@ impl Buscado {
     }
 
     pub fn esta_en(&self, texto: &str) -> bool {
-        if self.formas[0].is_empty() {
+        if self.formas.is_empty() {
             return texto.to_lowercase().contains(&self.literal);
         }
         let t = plegado(texto);
-        self.formas.iter().any(|palabras| {
-            !palabras.is_empty()
-                && palabras
-                    .iter()
-                    .all(|p| t.contains(p.as_str()) || de_corrido(&t, p))
-        })
+        self.formas
+            .iter()
+            .any(|palabras| palabras.iter().all(|p| t.contiene(p)))
     }
 
     /// ¿Está en alguno de los títulos del anime?
@@ -92,35 +93,67 @@ fn llano(texto: &str) -> String {
     v
 }
 
-/// Un texto tal cual y normalizado, sin tildes, para buscar en los dos a la vez. Se recuerda:
-/// una búsqueda mira cientos de títulos cada vez que se dibuja.
-fn plegado(texto: &str) -> Rc<str> {
+/// Un título preparado para buscar en él.
+struct Plegado {
+    /// Tal cual y, en otra línea, normalizado (si cambia algo), sin tildes ni signos.
+    texto: String,
+    /// Lo mismo sin espacios, y dónde empieza ahí cada palabra.
+    corrido: String,
+    inicios: Vec<usize>,
+}
+
+impl Plegado {
+    fn new(texto: &str) -> Self {
+        let mut lineas = vec![llano(texto), llano(&aw_comun::nombre::normalizar(texto))];
+        if lineas[0]
+            .split_whitespace()
+            .eq(lineas[1].split_whitespace())
+        {
+            lineas.pop();
+        }
+        let (mut corrido, mut inicios) = (String::new(), Vec::new());
+        for linea in &lineas {
+            for palabra in linea.split_whitespace() {
+                inicios.push(corrido.len());
+                corrido.push_str(palabra);
+            }
+            // Que una palabra no siga en la otra línea.
+            corrido.push('\n');
+        }
+        Self {
+            texto: lineas.join("\n"),
+            corrido,
+            inicios,
+        }
+    }
+
+    /// ¿Está `p` dentro de una palabra, o empieza por ella alguna saltándose los espacios?
+    /// («rezero» en «re zero»)
+    fn contiene(&self, p: &str) -> bool {
+        self.texto.contains(p)
+            || self
+                .inicios
+                .iter()
+                .any(|&i| self.corrido[i..].starts_with(p))
+    }
+}
+
+/// El título preparado. Se recuerda: una búsqueda mira miles cada vez que se dibuja.
+fn plegado(texto: &str) -> Rc<Plegado> {
     const MAXIMO: usize = 20_000;
     thread_local! {
-        static VISTOS: RefCell<HashMap<String, Rc<str>>> = RefCell::default();
+        static VISTOS: RefCell<HashMap<String, Rc<Plegado>>> = RefCell::default();
     }
     VISTOS.with_borrow_mut(|vistos| {
         if let Some(t) = vistos.get(texto) {
             return t.clone();
         }
-        let normal = aw_comun::nombre::normalizar(texto);
-        let t: Rc<str> = format!("{}\n{}", llano(texto), llano(&normal)).into();
+        let t = Rc::new(Plegado::new(texto));
         if vistos.len() >= MAXIMO {
             vistos.clear();
         }
         vistos.insert(texto.to_string(), t.clone());
         t
-    })
-}
-
-/// ¿Empieza alguna palabra del texto por `p`, saltándose los espacios? («rezero» en «re zero»)
-fn de_corrido(texto: &str, p: &str) -> bool {
-    let mut anterior = ' ';
-    texto.char_indices().any(|(i, c)| {
-        let inicio = anterior.is_whitespace() && !c.is_whitespace();
-        anterior = c;
-        let mut resto = texto[i..].chars().filter(|&c| c != ' ');
-        inicio && p.chars().all(|c| resto.next() == Some(c))
     })
 }
 
@@ -340,6 +373,7 @@ mod tests {
         // En medio de una palabra sí, pero no a caballo entre dos.
         si("eta", "Zeta");
         no("eta", "The Tale");
+        si("ababa", "Xab aba ba");
         no("frieren naruto", "Sousou no Frieren");
         // Solo signos: tal cual.
         si("!!", "K-ON!!");
