@@ -1,6 +1,59 @@
-//! Traducciones de los valores que devuelve AniList y limpieza de texto.
+//! Traducciones de los valores que devuelve AniList, plurales y limpieza de texto.
 
 use std::borrow::Cow;
+
+/// Un texto traducido con sus plurales: `plural!("Borrado(s) %{n} archivo(s)", n = 1)` es
+/// «Borrado 1 archivo» y, con 2, «Borrados 2 archivos». Ver [`con_plurales`].
+macro_rules! plural {
+    ($texto:literal $(, $nombre:ident = $valor:expr)+ $(,)?) => {
+        $crate::textos::con_plurales(
+            &t!($texto),
+            &[$((stringify!($nombre), $valor.to_string())),+],
+        )
+    };
+}
+pub(crate) use plural;
+
+/// Pone los valores en la plantilla. Cada «(s)», «(es)» o «(n)» va con el número que tenga más
+/// cerca por delante o, si no hay ninguno, con el primero de detrás.
+pub fn con_plurales(plantilla: &str, valores: &[(&str, String)]) -> String {
+    // Dónde está cada número y si es plural.
+    let numeros: Vec<(usize, bool)> = valores
+        .iter()
+        .filter_map(|(nombre, valor)| {
+            let n: u64 = valor.parse().ok()?;
+            Some((plantilla.find(&format!("%{{{nombre}}}"))?, n != 1))
+        })
+        .collect();
+    let en_plural = |aqui: usize| {
+        let delante = numeros.iter().filter(|(pos, _)| *pos < aqui).max();
+        let detras = numeros.iter().filter(|(pos, _)| *pos > aqui).min();
+        delante.or(detras).is_some_and(|(_, plural)| *plural)
+    };
+    let mut texto = String::new();
+    let mut resto = plantilla;
+    while let Some(i) = resto.find(['%', '(']) {
+        texto.push_str(&resto[..i]);
+        resto = &resto[i..];
+        let aqui = plantilla.len() - resto.len();
+        let hueco = |nombre: &str| resto.starts_with(&format!("%{{{nombre}}}"));
+        let final_de = |f: &&&str| resto.starts_with(&format!("({f})"));
+        let leido = if let Some((nombre, valor)) = valores.iter().find(|(n, _)| hueco(n)) {
+            texto.push_str(valor);
+            nombre.len() + 3
+        } else if let Some(f) = ["s", "es", "n"].iter().find(final_de) {
+            if en_plural(aqui) {
+                texto.push_str(f);
+            }
+            f.len() + 2
+        } else {
+            texto.push_str(&resto[..1]);
+            1
+        };
+        resto = &resto[leido..];
+    }
+    texto + resto
+}
 
 pub fn genero(g: &str) -> Cow<'_, str> {
     match g {
@@ -253,9 +306,47 @@ pub fn exigencia(e: aw_comun::subs::Exigencia) -> Cow<'static, str> {
     }
 }
 
+pub fn primera_mayuscula(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(p) => p.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plurales() {
+        let borrar = |n: u32| {
+            plural!(
+                "Borrado(s) %{n} archivo(s), %{valor} liberados",
+                n = n,
+                valor = "1 GB"
+            )
+        };
+        assert_eq!(borrar(1), "Borrado 1 archivo, 1 GB liberados");
+        assert_eq!(borrar(3), "Borrados 3 archivos, 1 GB liberados");
+        // Cada uno con su número; lo que no lo es, tal cual.
+        let mover = |n: u32, n2: u32| {
+            let valores = [("n", n.to_string()), ("n2", n2.to_string())];
+            con_plurales(
+                "Se moverá(n) %{n} archivo(s) a %{n2} canal(es) (100 %) %{x}",
+                &valores,
+            )
+        };
+        assert_eq!(mover(1, 2), "Se moverá 1 archivo a 2 canales (100 %) %{x}");
+        assert_eq!(mover(5, 1), "Se moverán 5 archivos a 1 canal (100 %) %{x}");
+        // Un título con paréntesis o que es un número no confunde.
+        let titulo = |t: &str| {
+            let valores = [("t", t.to_string()), ("n", "2".to_string())];
+            con_plurales("«%{t}»: %{n} archivo(s)", &valores)
+        };
+        assert_eq!(titulo("Movie(s) 1"), "«Movie(s) 1»: 2 archivos");
+        assert_eq!(titulo("1"), "«1»: 2 archivos");
+    }
 
     #[test]
     fn limpia_html_de_anilist() {

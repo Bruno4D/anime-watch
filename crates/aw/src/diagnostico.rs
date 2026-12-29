@@ -8,6 +8,7 @@ use aw_comun::api::EstadoNekobt;
 
 use crate::config::{self, Config, Sesion};
 use crate::servidor::Servidor;
+use crate::textos::plural;
 
 #[derive(Default)]
 struct Informe {
@@ -123,7 +124,7 @@ pub async fn ejecutar() -> Result<()> {
     println!();
     match i.fallos {
         0 => println!("{}", t!("Todo listo.")),
-        n => println!("{}", t!("%{n} cosa(s) por arreglar.", n = n)),
+        n => println!("{}", plural!("%{n} cosa(s) por arreglar.", n = n)),
     }
     Ok(())
 }
@@ -157,8 +158,8 @@ async fn comprobar_servidor(
             return;
         }
     };
-    i.bien(t!(
-        "servidor (%{modo}, %{url}): versión %{version}, %{n} archivos",
+    i.bien(plural!(
+        "servidor (%{modo}, %{url}): versión %{version}, %{n} archivo(s)",
         modo = modo,
         url = url,
         version = estado.version,
@@ -173,7 +174,7 @@ async fn comprobar_servidor(
         ));
     }
     if estado.sin_identificar > 0 {
-        i.aviso(t!(
+        i.aviso(plural!(
             "%{n} archivo(s) sin identificar: míralos en la Biblioteca (`aw`)",
             n = estado.sin_identificar
         ));
@@ -201,7 +202,10 @@ async fn comprobar_servidor(
                     t!("si la sesión caducó, vuelve a dársela con `aw login` o desde la web"),
                 );
             } else if s.pendientes > 0 {
-                i.aviso(t!("%{n} episodio(s) esperando a anotarse en AniList", n = s.pendientes));
+                i.aviso(plural!(
+                    "%{n} episodio(s) esperando a anotarse en AniList",
+                    n = s.pendientes
+                ));
             }
         }
         Ok(None) if !local => i.mal(

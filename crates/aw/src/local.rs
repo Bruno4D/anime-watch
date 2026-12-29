@@ -10,7 +10,7 @@
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::IsTerminal;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -22,6 +22,8 @@ use crate::servidor::Servidor;
 
 /// Cuánto esperar a que responda el servidor local de otro `aw` que acaba de arrancar.
 const ESPERA_OTRO: Duration = Duration::from_secs(20);
+/// Con este tamaño se empieza otro registro (y se guarda uno de los anteriores).
+const MAXIMO_REGISTRO: u64 = 5 * 1024 * 1024;
 
 fn ruta_registro() -> Result<PathBuf> {
     Ok(dir_datos()?.join("servidor.log"))
@@ -187,6 +189,7 @@ pub fn iniciar_registro(terminal: bool) -> Result<()> {
             .try_init()
     } else {
         let ruta = ruta_registro()?;
+        apartar_si_es_grande(&ruta, MAXIMO_REGISTRO);
         let archivo = OpenOptions::new()
             .create(true)
             .append(true)
@@ -197,4 +200,34 @@ pub fn iniciar_registro(terminal: bool) -> Result<()> {
             .try_init()
     };
     Ok(())
+}
+
+/// `servidor.log` pasa a ser `servidor.log.1` si ya es grande, para que no crezca sin fin.
+fn apartar_si_es_grande(ruta: &Path, maximo: u64) {
+    if std::fs::metadata(ruta).is_ok_and(|m| m.len() > maximo) {
+        // Si no se puede, se sigue con el mismo.
+        let _ = std::fs::rename(ruta, ruta.with_extension("log.1"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn el_registro_no_crece_sin_fin() {
+        let dir = std::env::temp_dir().join(format!("aw-prueba-registro-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (ruta, anterior) = (dir.join("servidor.log"), dir.join("servidor.log.1"));
+        apartar_si_es_grande(&ruta, 3);
+        std::fs::write(&ruta, "abc").unwrap();
+        apartar_si_es_grande(&ruta, 3);
+        assert!(ruta.exists() && !anterior.exists());
+        std::fs::write(&anterior, "viejo").unwrap();
+        std::fs::write(&ruta, "abcd").unwrap();
+        apartar_si_es_grande(&ruta, 3);
+        assert!(!ruta.exists());
+        assert_eq!(std::fs::read_to_string(&anterior).unwrap(), "abcd");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

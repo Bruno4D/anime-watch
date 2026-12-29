@@ -104,7 +104,7 @@ pub fn instalar() -> Result<()> {
         "{}",
         t!(
             "✔ %{valor} activado (arranca al iniciar sesión).\n  Ver qué hace: %{como_ver_registro}",
-            valor = primera_mayuscula(&nombre()),
+            valor = crate::textos::primera_mayuscula(&nombre()),
             como_ver_registro = como_ver_registro()
         )
     );
@@ -133,17 +133,10 @@ pub fn quitar() -> Result<()> {
         "{}",
         t!(
             "✔ %{nombre} quitado.",
-            nombre = primera_mayuscula(&nombre())
+            nombre = crate::textos::primera_mayuscula(&nombre())
         )
     );
     Ok(())
-}
-
-fn primera_mayuscula(s: &str) -> String {
-    let mut c = s.chars();
-    c.next()
-        .map(|p| p.to_uppercase().chain(c).collect())
-        .unwrap_or_default()
 }
 
 fn texto_unidad(ejecutable: &std::path::Path) -> String {

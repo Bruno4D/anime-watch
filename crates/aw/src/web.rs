@@ -27,7 +27,16 @@ pub async fn abrir() -> Result<()> {
         .codigo;
     let base = s.url.trim_end_matches('/');
     println!("{}", t!("Abriendo la web: %{url}", url = base));
-    crate::abrir_url(&format!("{base}/#codigo={codigo}"));
+    let enlace = format!("{base}/#codigo={codigo}");
+    if crate::abrir_url(&enlace).is_err() {
+        println!(
+            "{}",
+            t!(
+                "No se encuentra el navegador. Abre tú este enlace (vale una vez):\n  %{enlace}",
+                enlace = enlace
+            )
+        );
+    }
     if dentro {
         println!(
             "{}",

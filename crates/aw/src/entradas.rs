@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use aw_comun::ahora;
-use aw_comun::anilist::{Cambios, Entrada, ProximoEpisodio};
+use aw_comun::anilist::{Cambios, Entrada, Estado, ProximoEpisodio};
 
 /// Une dos conjuntos de cambios pendientes; `nuevos` tiene prioridad.
 pub fn combinar(previos: Cambios, nuevos: Cambios) -> Cambios {
@@ -168,16 +168,46 @@ pub fn buscar<'a>(lista: &'a [Entrada], texto: &str) -> Vec<&'a Entrada> {
     lista.iter().filter(|e| buscado.en_entrada(e)).collect()
 }
 
+/// El anime de tu lista al que se refiere el texto: el único que coincide o, si son varios, el
+/// único que se llama justo así o que estás viendo. Si no está claro, todos los que coinciden,
+/// primero los que estás viendo.
+pub fn elegir<'a>(lista: &'a [Entrada], texto: &str) -> Result<&'a Entrada, Vec<&'a Entrada>> {
+    let mut encontrados = buscar(lista, texto);
+    let clave = aw_comun::nombre::normalizar(texto);
+    let exacto = |e: &Entrada| claves(e).contains(&clave);
+    let viendo = |e: &Entrada| matches!(e.estado, Estado::Current | Estado::Repeating);
+    // Si estás viendo uno y otro se llama justo así, no se sabe cuál es.
+    let (alguno_exacto, alguno_viendo) = (
+        encontrados.iter().any(|e| exacto(e)),
+        encontrados.iter().any(|e| viendo(e)),
+    );
+    let mut claros = encontrados
+        .iter()
+        .filter(|e| (exacto(e) || !alguno_exacto) && (viendo(e) || !alguno_viendo));
+    if let (Some(e), None) = (claros.next(), claros.next()) {
+        return Ok(e);
+    }
+    encontrados.sort_by_key(|e| Estado::TODOS.iter().position(|x| *x == e.estado));
+    Err(encontrados)
+}
+
 /// Títulos normalizados del anime (con las variantes de temporada) para reconocerlo en los
 /// nombres de los torrents.
 pub fn claves(e: &Entrada) -> Vec<String> {
     let t = &e.media.titulo;
+    claves_de(
+        std::iter::once(&t.preferido)
+            .chain(t.romaji.iter())
+            .chain(t.english.iter())
+            .chain(e.media.synonyms.iter())
+            .map(String::as_str),
+    )
+}
+
+/// Lo mismo, con los títulos que se sepan de él.
+pub fn claves_de<'a>(titulos: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut v = Vec::new();
-    for s in std::iter::once(&t.preferido)
-        .chain(t.romaji.iter())
-        .chain(t.english.iter())
-        .chain(e.media.synonyms.iter())
-    {
+    for s in titulos {
         let k = aw_comun::nombre::normalizar(s);
         if k.is_empty() {
             continue;
@@ -344,6 +374,37 @@ mod tests {
         assert_eq!(buscar(&lista, "beyond").len(), 1);
         assert_eq!(buscar(&lista, "naruto").len(), 0);
         assert_eq!(buscar(&lista, " 10 ").len(), 1, "por id");
+    }
+
+    #[test]
+    fn elegir_solo_si_esta_claro() {
+        let anime = |id: u64, titulo: &str, estado| {
+            let mut e = entrada(estado, 1, Some(12));
+            e.media.id = id;
+            e.media.titulo.preferido = titulo.into();
+            e.media.titulo.english = None;
+            e
+        };
+        let elegido = |lista: &[Entrada], texto: &str| match elegir(lista, texto) {
+            Ok(e) => vec![e.media.id],
+            Err(varios) => varios.iter().map(|e| e.media.id).collect(),
+        };
+        let mut lista = vec![
+            anime(1, "Sousou no Frieren", Estado::Completed),
+            anime(2, "Sousou no Frieren 2nd Season", Estado::Current),
+            anime(3, "Dandadan", Estado::Planning),
+        ];
+        // El único que coincide, por su id, o el único que estás viendo.
+        assert_eq!(elegido(&lista, "danda"), [3]);
+        assert_eq!(elegido(&lista, "1"), [1]);
+        assert_eq!(elegido(&lista, "frieren"), [2]);
+        // Uno se llama justo así y se ve otro: no está claro (primero, el que se ve).
+        assert_eq!(elegido(&lista, "sousou no frieren"), [2, 1]);
+        // Sin ver ninguno, el que se llama justo así.
+        lista[1].estado = Estado::Planning;
+        assert_eq!(elegido(&lista, "sousou no frieren"), [1]);
+        assert_eq!(elegido(&lista, "frieren"), [2, 1]);
+        assert!(elegido(&lista, "naruto").is_empty());
     }
 
     #[test]

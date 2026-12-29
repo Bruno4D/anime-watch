@@ -96,15 +96,39 @@ impl Estado {
     }
 
     /// El que se escribe en la línea de comandos: en español o en inglés, esté como esté aw, o
-    /// como lo llama AniList («current»).
+    /// como lo llama AniList («current»). Vale también sin acabar o en plural («pend»,
+    /// «completados», «pausa»), si no puede ser otro.
     pub fn desde_texto(s: &str) -> Option<Estado> {
         let s = s.trim().to_lowercase();
-        Self::TODOS.into_iter().find(|e| {
-            ["es", "en"]
+        let nombres = |e: Estado| {
+            let en = |idioma| e.nombre_en(idioma).to_lowercase();
+            [en("es"), en("en"), format!("{e:?}").to_lowercase()]
+        };
+        let exacto = |e: &Estado| nombres(*e).contains(&s);
+        // Sin la terminación: «completad-as».
+        let raiz = |p: &str| {
+            let sin_plural = p.strip_suffix('s').unwrap_or(p);
+            sin_plural.trim_end_matches(['a', 'e', 'o']).to_string()
+        };
+        let buscada = raiz(&s);
+        let parecido = |e: &Estado| {
+            nombres(*e)
                 .iter()
-                .any(|idioma| e.nombre_en(idioma).to_lowercase() == s)
-                || format!("{e:?}").to_lowercase() == s
-        })
+                .flat_map(|n| n.split(' '))
+                .any(|palabra| {
+                    let palabra = raiz(palabra);
+                    palabra.starts_with(&buscada)
+                        || palabra.len() >= 4 && buscada.starts_with(&palabra)
+                })
+        };
+        if let Some(e) = Self::TODOS.into_iter().find(exacto) {
+            return Some(e);
+        }
+        let mut parecidos = Self::TODOS.into_iter().filter(parecido);
+        match (parecidos.next(), parecidos.next()) {
+            (e, None) if buscada.len() >= 4 => e,
+            _ => None,
+        }
     }
 }
 
@@ -1217,7 +1241,23 @@ mod tests {
         }
         assert_eq!(Estado::desde_texto("En pausa"), Some(Estado::Paused));
         assert_eq!(Estado::desde_texto("paused"), Some(Estado::Paused));
-        assert_eq!(Estado::desde_texto("visto"), None);
+        // Sin acabar, en plural o en femenino.
+        for (texto, estado) in [
+            ("viend", Estado::Current),
+            ("reviend", Estado::Repeating),
+            ("pend", Estado::Planning),
+            ("pendientes", Estado::Planning),
+            ("pausa", Estado::Paused),
+            ("pausados", Estado::Paused),
+            ("completadas", Estado::Completed),
+            ("abandonado", Estado::Dropped),
+            ("drop", Estado::Dropped),
+        ] {
+            assert_eq!(Estado::desde_texto(texto), Some(estado), "{texto}");
+        }
+        for texto in ["visto", "", "en", "s", "pau", "ningunas"] {
+            assert_eq!(Estado::desde_texto(texto), None, "{texto}");
+        }
     }
 
     #[test]

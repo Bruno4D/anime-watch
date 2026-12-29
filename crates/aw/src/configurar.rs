@@ -11,6 +11,7 @@ use crate::preguntar;
 use crate::qbit_local;
 use crate::servicio;
 use crate::servidor::Servidor;
+use crate::textos::plural;
 
 const QBIT_POR_DEFECTO: &str = "http://127.0.0.1:8080";
 
@@ -58,7 +59,8 @@ pub async fn ejecutar() -> Result<()> {
         _ => "2",
     };
     let modo = loop {
-        match preguntar_o(&format!("Elige [{defecto}]: "), defecto)?.as_str() {
+        let pregunta = t!("Elige [%{defecto}]: ", defecto = defecto);
+        match preguntar_o(&pregunta, defecto)?.as_str() {
             "1" => break configurar_servidor(&actual).await?,
             "2" => break configurar_local(&actual).await?,
             "3" => break Modo::Ninguno,
@@ -199,7 +201,7 @@ async fn configurar_servidor(actual: &Config) -> Result<Modo> {
         .unwrap_or_default();
     let url = loop {
         let pista = if url_actual.is_empty() {
-            "p. ej. http://192.168.1.10:8081".to_string()
+            t!("p. ej. %{url}", url = "http://192.168.1.10:8081").into_owned()
         } else {
             url_actual.clone()
         };
@@ -245,8 +247,8 @@ async fn configurar_servidor(actual: &Config) -> Result<Modo> {
     {
         Ok(e) => println!(
             "{}",
-            t!(
-                "✔ Servidor %{version}: %{archivos} archivos (%{sin_identificar} sin identificar)",
+            plural!(
+                "✔ Servidor %{version}: %{archivos} archivo(s) (%{sin_identificar} sin identificar)",
                 version = e.version,
                 archivos = e.archivos,
                 sin_identificar = e.sin_identificar
@@ -358,8 +360,10 @@ async fn configurar_local(actual: &Config) -> Result<Modo> {
             }
             let auto = se_puede_autoconfigurar
                 && si_no(
-                    "¿Activo la interfaz web de qBittorrent? (solo accesible desde este PC, sin \
-                     contraseña)",
+                    &t!(
+                        "¿Activo la interfaz web de qBittorrent? (solo accesible desde este PC, sin \
+                         contraseña)"
+                    ),
                     true,
                 )?;
             if url_local && !se_puede_autoconfigurar {
@@ -688,7 +692,6 @@ fn avance(texto: &str) {
 }
 
 /// Como `preguntar`, sin mostrar lo que se escribe (si hay terminal).
-/// Pregunta sin mostrar lo que se escribe (contraseñas).
 fn preguntar_oculto(texto: &str) -> Result<String> {
     use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
     use crossterm::terminal;
@@ -743,7 +746,7 @@ fn si_no(texto: &str, defecto: bool) -> Result<bool> {
             .as_str()
         {
             "" => return Ok(defecto),
-            "s" | "si" | "sí" | "y" => return Ok(true),
+            "s" | "si" | "sí" | "y" | "yes" => return Ok(true),
             "n" | "no" => return Ok(false),
             _ => {}
         }

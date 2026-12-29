@@ -3,8 +3,11 @@
 #[macro_use]
 extern crate rust_i18n;
 i18n!("locales", fallback = "es");
+// `i18n!` no se lo dice a cargo: que se vuelva a compilar si solo cambia una traducción.
+const _: &str = include_str!("../locales/en.toml");
 
 mod abrir;
+mod ayuda;
 mod calendario;
 mod config;
 mod configurar;
@@ -26,9 +29,10 @@ mod web;
 
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use aw_comun::anilist::{self, Cliente, Estado};
+use aw_comun::anilist::{self, Cliente, Entrada, Estado};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use config::{Config, Sesion};
@@ -59,9 +63,9 @@ enum Orden {
     Progreso {
         /// Parte del título o id de AniList.
         anime: String,
-        /// Número de episodio, o +N / -N relativo.
+        /// Número de episodio, o +N / -N relativo. Sin él, dice por cuál vas.
         #[arg(allow_hyphen_values = true)]
-        episodio: String,
+        episodio: Option<String>,
     },
     /// Conecta este equipo con tu servidor con un código de vinculación y prepara los
     /// enlaces `aw://` de la web.
@@ -125,99 +129,50 @@ enum OrdenServidor {
     Escanear,
 }
 
-/// La ayuda, en el idioma de aw: lo que pone clap viene en inglés («Usage», «Print help») y lo
-/// de las órdenes, en español. `ruta` es la orden con las que lleva delante («aw enlaces»).
-fn traducida(orden: clap::Command, ruta: &str) -> clap::Command {
-    let tiene_ordenes = orden.has_subcommands();
-    let mut orden = orden
-        .help_template(format!(
-            "{{about-with-newline}}\n{} {{usage}}\n\n{{all-args}}{{after-help}}",
-            t!("Uso:")
-        ))
-        .subcommand_help_heading(t!("Órdenes").to_string())
-        .disable_help_subcommand(true)
-        .mut_args(argumento_traducido)
-        .mut_subcommands(|o| {
-            let ruta = format!("{ruta} {}", o.get_name());
-            traducida(o, &ruta)
-        });
-    if let Some(texto) = orden.get_about().map(ToString::to_string) {
-        orden = orden.about(t!(texto).into_owned());
-    }
-    if tiene_ordenes {
-        orden = orden.subcommand_value_name(t!("ORDEN").to_string());
-    }
-    // Las opciones de ayuda y versión las pone clap al construir: se cambian a mano.
-    orden = orden.disable_help_flag(true).arg(
-        clap::Arg::new("ayuda")
-            .short('h')
-            .long("help")
-            .action(clap::ArgAction::Help)
-            .help(t!("Muestra esta ayuda").to_string())
-            .help_heading(t!("Opciones").to_string()),
-    );
-    if orden.get_version().is_some() {
-        orden = orden.disable_version_flag(true).arg(
-            clap::Arg::new("version")
-                .short('V')
-                .long("version")
-                .action(clap::ArgAction::Version)
-                .help(t!("Muestra la versión").to_string())
-                .help_heading(t!("Opciones").to_string()),
-        );
-    }
-    // Clap no deja cambiar su «[OPTIONS]»: se cambia en la línea ya hecha.
-    let uso = orden.clone().bin_name(ruta).render_usage();
-    let uso = uso.ansi().to_string();
-    let uso = uso.split_once(' ').map_or("", |(_usage, uso)| uso);
-    let uso = uso.replace("[OPTIONS]", &t!("[OPCIONES]"));
-    orden.override_usage(uso)
-}
-
-fn argumento_traducido(a: clap::Arg) -> clap::Arg {
-    let apartado = if a.is_positional() {
-        t!("Argumentos")
-    } else {
-        t!("Opciones")
-    };
-    let texto = a.get_help().map(ToString::to_string);
-    let valor = a.get_value_names().map(|v| v[0].to_string());
-    let mut a = a.help_heading(apartado.to_string());
-    if let Some(texto) = texto {
-        a = a.help(t!(texto).into_owned());
-    }
-    if let Some(valor) = valor {
-        a = a.value_name(t!(valor).into_owned());
-    }
-    a
-}
-
-/// Los textos de la ayuda que no están en un `t!("…")`, para comprobar que se traducen.
-#[cfg(test)]
-fn textos_de_la_ayuda(orden: &clap::Command) -> Vec<String> {
-    let mut v = Vec::from_iter(orden.get_about().map(ToString::to_string));
-    for a in orden.get_arguments() {
-        v.extend(a.get_help().map(ToString::to_string));
-        let valores = a.get_value_names().into_iter().flatten();
-        v.extend(valores.map(ToString::to_string));
-    }
-    v.extend(orden.get_subcommands().flat_map(textos_de_la_ayuda));
-    v
-}
-
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() -> ExitCode {
     // Primero el del sistema, para que hasta un error al leer la configuración salga en él.
     idioma::aplicar(idioma::Idioma::Auto);
     if let Ok(c) = Config::cargar() {
         idioma::aplicar(c.interfaz.idioma);
         aw_comun::anilist::fijar_estilo_titulo(c.interfaz.titulos);
     }
-    let cli = Cli::from_arg_matches(&traducida(Cli::command(), "aw").get_matches())
-        .unwrap_or_else(|e| e.exit());
+    let cli = ayuda::traducida(Cli::command(), "aw")
+        .try_get_matches()
+        .and_then(|m| Cli::from_arg_matches(&m))
+        .unwrap_or_else(|e| ayuda::salir(&e));
     // Windows abre una consola nueva para aw si se lanza con doble clic o desde el navegador.
     let consola_propia = consola::propia();
-    match cli.orden {
+    let r = match cli.orden {
+        None if consola_propia => doble_clic().await,
+        orden => {
+            let r = ejecutar(orden, consola_propia).await;
+            r.inspect_err(|e| eprintln!("✘ {e:#}"))
+        }
+    };
+    ExitCode::from(u8::from(r.is_err()))
+}
+
+/// Doble clic en aw.exe (Windows): sin configurar, conecta este PC con el servidor; y si ya lo
+/// está, abre la web, que es lo cómodo sin terminal.
+async fn doble_clic() -> Result<()> {
+    let configurado = config::ruta_config()?.exists();
+    let r = if configurado {
+        web::abrir().await
+    } else {
+        configurar::vincular().await
+    };
+    if let Err(e) = &r {
+        println!("\n✘ {e:#}");
+    }
+    if !configurado || r.is_err() {
+        consola::esperar_intro();
+    }
+    r
+}
+
+async fn ejecutar(orden: Option<Orden>, consola_propia: bool) -> Result<()> {
+    match orden {
         Some(Orden::Abrir { enlace }) => {
             // Desde el navegador: sin ventana de consola; los errores, en un aviso.
             if consola_propia {
@@ -226,24 +181,6 @@ async fn main() -> Result<()> {
             let r = abrir::ejecutar(&enlace).await;
             if let Err(e) = &r {
                 abrir::avisar_error(&format!("{e:#}"));
-            }
-            r
-        }
-        // Doble clic en aw.exe sin configurar: conectar este PC con el servidor.
-        None if consola_propia && !config::ruta_config()?.exists() => {
-            let r = configurar::vincular().await;
-            if let Err(e) = &r {
-                println!("\n✘ {e:#}");
-            }
-            consola::esperar_intro();
-            r
-        }
-        // Doble clic en aw.exe ya configurado: la web, que es lo cómodo sin terminal.
-        None if consola_propia => {
-            let r = web::abrir().await;
-            if let Err(e) = &r {
-                println!("\n✘ {e:#}");
-                consola::esperar_intro();
             }
             r
         }
@@ -311,12 +248,18 @@ async fn main() -> Result<()> {
         }
         Some(Orden::Lista { estado }) => {
             let estado = Estado::desde_texto(&estado).with_context(|| {
-                t!("estado desconocido: «%{estado}»", estado = estado).to_string()
+                let valen = Estado::TODOS.map(|e| e.nombre().to_lowercase());
+                t!(
+                    "estado desconocido: «%{estado}»; valen: %{valen}",
+                    estado = estado,
+                    valen = valen.join(", ")
+                )
+                .to_string()
             })?;
             mostrar_lista(sesion_obligatoria()?, estado).await
         }
         Some(Orden::Progreso { anime, episodio }) => {
-            progreso(sesion_obligatoria()?, &anime, &episodio).await
+            progreso(sesion_obligatoria()?, &anime, episodio.as_deref()).await
         }
     }
 }
@@ -442,8 +385,8 @@ async fn servidor(ruta: Option<PathBuf>, orden: Option<OrdenServidor>) -> Result
     local::servir(&local).await
 }
 
-/// Abre un enlace en el navegador (sin esperar ni mostrar su salida).
-pub fn abrir_url(url: &str) {
+/// Abre un enlace en el navegador (sin mostrar su salida).
+pub fn abrir_url(url: &str) -> io::Result<()> {
     let mut orden = if cfg!(target_os = "macos") {
         std::process::Command::new("open")
     } else if cfg!(windows) {
@@ -454,11 +397,15 @@ pub fn abrir_url(url: &str) {
     } else {
         std::process::Command::new("xdg-open")
     };
-    let _ = orden
+    let mut abierto = orden
         .arg(url)
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .spawn();
+        .spawn()?;
+    // Aparte: al acabar, que no quede como zombi mientras aw siga abierto.
+    std::thread::spawn(move || abierto.wait());
+    Ok(())
 }
 
 fn sesion_obligatoria() -> Result<Sesion> {
@@ -469,8 +416,20 @@ pub(crate) fn preguntar(texto: &str) -> Result<String> {
     print!("{texto}");
     io::stdout().flush()?;
     let mut linea = String::new();
-    io::stdin().lock().read_line(&mut linea)?;
+    // Sin nada que leer (Ctrl+D, o sin terminal) se preguntaría lo mismo para siempre.
+    if io::stdin().lock().read_line(&mut linea)? == 0 {
+        println!();
+        bail!("{}", t!("cancelado"));
+    }
     Ok(linea.trim().to_string())
+}
+
+/// Escribe en la salida. Que quien la lee ya se haya ido (`aw lista | head`) no es un error.
+fn mostrar(texto: &str) -> io::Result<()> {
+    match io::stdout().lock().write_all(texto.as_bytes()) {
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        r => r,
+    }
 }
 
 async fn login() -> Result<()> {
@@ -511,7 +470,7 @@ async fn iniciar_sesion() -> Result<Sesion> {
         )
     );
     // Intentar abrir el navegador; si falla, el usuario tiene el enlace.
-    abrir_url(&url);
+    let _ = abrir_url(&url);
 
     let token = preguntar("Token: ")?;
     if token.is_empty() {
@@ -550,34 +509,37 @@ async fn mostrar_lista(sesion: Sesion, estado: Estado) -> Result<()> {
         );
         return Ok(());
     }
-    println!("{} ({})", estado.nombre(), entradas.len());
+    let mut texto = format!("{} ({})\n", estado.nombre(), entradas.len());
     for e in &entradas {
         let proximo = entradas::texto_proximo(e.media.proximo.as_ref());
-        println!(
-            "  {:>8}  {:>4}  {}{}",
+        texto += &format!(
+            "  {:>8}  {:>4}  {}{}\n",
             entradas::texto_progreso(e),
             entradas::texto_puntuacion(e),
             e.media.titulo.visible(),
             proximo.map_or_else(String::new, |p| format!("  ({p})"))
         );
     }
-    Ok(())
+    Ok(mostrar(&texto)?)
 }
 
-async fn progreso(sesion: Sesion, anime: &str, episodio: &str) -> Result<()> {
+async fn progreso(sesion: Sesion, anime: &str, episodio: Option<&str>) -> Result<()> {
     let cliente = Cliente::new(Some(sesion.token));
-    let entradas = cliente.lista(sesion.usuario_id).await?;
-    let encontrados = entradas::buscar(&entradas, anime);
-    let mut entrada = match encontrados.as_slice() {
-        [] => bail!(
+    let lista = cliente.lista(sesion.usuario_id).await?;
+    let resumen = |e: &Entrada| {
+        let (titulo, estado) = (e.media.titulo.visible(), e.estado.nombre());
+        format!("{titulo}: {} · {estado}", entradas::texto_progreso(e))
+    };
+    let mut entrada = match entradas::elegir(&lista, anime) {
+        Ok(e) => e.clone(),
+        Err(varios) if varios.is_empty() => bail!(
             "{}",
             t!(
                 "ningún anime de tu lista coincide con «%{anime}»",
                 anime = anime
             )
         ),
-        [e] => (*e).clone(),
-        varios => {
+        Err(varios) => {
             eprintln!(
                 "{}",
                 t!(
@@ -586,36 +548,79 @@ async fn progreso(sesion: Sesion, anime: &str, episodio: &str) -> Result<()> {
                 )
             );
             for e in varios {
-                eprintln!("  {:>7}  {}", e.media.id, e.media.titulo.visible());
+                eprintln!("  {:>7}  {}", e.media.id, resumen(e));
             }
             bail!("{}", t!("búsqueda ambigua"));
         }
     };
-    let actual = i64::from(entrada.progreso);
-    let nuevo = if let Some(n) = episodio.strip_prefix('+') {
-        actual + n.parse::<i64>().context(t!("número no válido"))?
-    } else if let Some(n) = episodio.strip_prefix('-') {
-        actual - n.parse::<i64>().context(t!("número no válido"))?
-    } else {
-        episodio.parse::<i64>().context(t!("número no válido"))?
+    let Some(episodio) = episodio else {
+        println!("{}", resumen(&entrada));
+        return Ok(());
     };
+    let nuevo = episodio_pedido(episodio, entrada.progreso).with_context(|| {
+        t!(
+            "«%{texto}» no es un episodio: pon un número, como 12, o cuánto sumar o restar, como +1 o -1",
+            texto = episodio
+        )
+        .to_string()
+    })?;
     let titulo = entrada.media.titulo.visible().to_string();
+    let antes = entradas::texto_progreso(&entrada);
     let Some(cambios) = entrada.cambiar_progreso(nuevo) else {
         println!(
             "{}",
             t!(
                 "%{titulo}: sin cambios (%{valor}).",
                 titulo = titulo,
-                valor = entradas::texto_progreso(&entrada)
+                valor = antes
             )
         );
         return Ok(());
     };
     let guardada = cliente.guardar(entrada.media.id, &cambios).await?;
     println!(
-        "{titulo}: {} · {}",
+        "{titulo}: {antes} → {} · {}",
         entradas::texto_progreso(&guardada),
         guardada.estado.nombre()
     );
     Ok(())
+}
+
+/// El episodio que se pide con «12», «+1» o «-1» cuando se va por `actual`.
+fn episodio_pedido(texto: &str, actual: u32) -> Option<i64> {
+    let texto = texto.trim();
+    let (base, signo, cifras) = match texto.strip_prefix('+') {
+        Some(n) => (actual, 1, n),
+        None => match texto.strip_prefix('-') {
+            Some(n) => (actual, -1, n),
+            None => (0, 1, texto),
+        },
+    };
+    // `u32` aceptaría otro «+».
+    let n = Some(cifras).filter(|c| c.bytes().all(|b| b.is_ascii_digit()))?;
+    Some(i64::from(base) + signo * i64::from(n.parse::<u32>().ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn episodio_absoluto_o_relativo() {
+        for (texto, episodio) in [
+            ("12", Some(12)),
+            (" 0 ", Some(0)),
+            ("+1", Some(6)),
+            ("-2", Some(3)),
+            ("-9", Some(-4)),
+            ("", None),
+            ("+", None),
+            ("++1", None),
+            ("1.5", None),
+            ("doce", None),
+            ("99999999999", None),
+        ] {
+            assert_eq!(episodio_pedido(texto, 5), episodio, "{texto}");
+        }
+    }
 }

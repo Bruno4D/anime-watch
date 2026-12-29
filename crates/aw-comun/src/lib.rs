@@ -5,6 +5,8 @@
 #[macro_use]
 extern crate rust_i18n;
 i18n!("locales", fallback = "es");
+// `i18n!` no se lo dice a cargo: que se vuelva a compilar si solo cambia una traducción.
+const _: &str = include_str!("../locales/en.toml");
 
 pub mod anilist;
 pub mod api;

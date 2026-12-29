@@ -79,9 +79,10 @@ mod traducciones {
     use std::path::Path;
     use std::sync::LazyLock;
 
-    /// Textos de `t!("…")` en el código de un crate (sin contar comentarios).
+    /// Textos de `t!("…")` y `plural!("…")` en el código de un crate (sin contar comentarios).
     fn claves(dir: &Path, v: &mut BTreeSet<String>) {
-        let re = regex::Regex::new(r#"(?s)(?:^|[^A-Za-z0-9_])t!\(\s*"((?:[^"\\]|\\.)*)""#).unwrap();
+        let re = r#"(?s)(?:^|[^A-Za-z0-9_])(t|plural)!\(\s*"((?:[^"\\]|\\.)*)""#;
+        let re = regex::Regex::new(re).unwrap();
         for e in std::fs::read_dir(dir).unwrap() {
             let p = e.unwrap().path();
             if p.is_dir() {
@@ -99,7 +100,7 @@ mod traducciones {
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
-                v.extend(re.captures_iter(&codigo).map(|c| desescapar(&c[1])));
+                v.extend(re.captures_iter(&codigo).map(|c| desescapar(&c[2])));
             }
         }
     }
@@ -166,7 +167,7 @@ mod traducciones {
     #[test]
     fn todo_traducido_al_ingles() {
         use clap::CommandFactory;
-        let ayuda = crate::textos_de_la_ayuda(&crate::Cli::command());
+        let ayuda = crate::ayuda::textos_de_la_ayuda(&crate::Cli::command());
         comprobar(".", ayuda);
         comprobar("../aw-comun", Vec::new());
     }
