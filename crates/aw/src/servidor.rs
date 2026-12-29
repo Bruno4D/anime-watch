@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use aw_comun::api::{
     Archivo, Biblioteca, Borrar, CodigoVinculacion, Descarga, Dispositivo, PREFIJO_API,
     PREFIJO_VER, PeticionDescarga, PeticionOrganizar, PeticionSesionAnilist, PeticionVinculacion,
@@ -27,6 +27,25 @@ pub struct Servidor {
     token: String,
 }
 
+fn no_responde(e: reqwest::Error) -> anyhow::Error {
+    anyhow!(aw_comun::red::no_responde(&t!("el servidor"), &e))
+}
+
+/// Lo que dice el servidor cuando algo no sale. Si contesta otro en su lugar (un proxy con su página
+/// de error, o nadie), el código.
+fn rechazo(status: reqwest::StatusCode, cuerpo: &str) -> String {
+    match cuerpo.trim() {
+        c if c.is_empty() || c.starts_with('<') => {
+            t!("el servidor respondió %{status}", status = status).into()
+        }
+        c => c.to_string(),
+    }
+}
+
+async fn leer<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T> {
+    resp.json().await.map_err(no_responde)
+}
+
 impl Servidor {
     pub fn new(url: &str, token: &str) -> Self {
         let http = reqwest::Client::builder()
@@ -46,7 +65,6 @@ impl Servidor {
         &self.token
     }
 
-    /// URL de streaming de un archivo (necesita la cabecera de autenticación).
     /// Enlace a un vídeo que no necesita el token (caduca en unas horas): para reproductores
     /// que no pueden mandar la cabecera `Authorization`.
     pub async fn enlace_firmado(&self, ruta: &str) -> Result<String> {
@@ -66,9 +84,10 @@ impl Servidor {
                 "no se pudo pedir el enlace del vídeo (los reproductores que no son mpv \
                  necesitan un servidor actualizado)"
             ))?;
-        Ok(format!("{}{}", self.url, resp.json::<Enlace>().await?.url))
+        Ok(format!("{}{}", self.url, leer::<Enlace>(resp).await?.url))
     }
 
+    /// URL de streaming de un archivo (necesita la cabecera de autenticación).
     pub fn url_ver(&self, ruta: &str) -> String {
         format!("{}{PREFIJO_VER}/{}", self.url, codificar_ruta(ruta))
     }
@@ -92,10 +111,7 @@ impl Servidor {
         if let Some(t) = espera {
             req = req.timeout(t);
         }
-        let resp = req
-            .send()
-            .await
-            .context(t!("no se pudo conectar con el servidor"))?;
+        let resp = req.send().await.map_err(no_responde)?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED {
             bail!(
@@ -104,15 +120,7 @@ impl Servidor {
             );
         }
         if !status.is_success() {
-            let cuerpo = resp.text().await.unwrap_or_default();
-            bail!(
-                "{}",
-                t!(
-                    "el servidor respondió %{status}: %{cuerpo}",
-                    status = status,
-                    cuerpo = cuerpo
-                )
-            );
+            bail!(rechazo(status, &resp.text().await.unwrap_or_default()));
         }
         Ok(resp)
     }
@@ -121,7 +129,7 @@ impl Servidor {
         let resp = self
             .enviar(reqwest::Method::GET, ruta, None::<&()>, espera)
             .await?;
-        Ok(resp.json().await?)
+        leer(resp).await
     }
 
     async fn post<T: DeserializeOwned>(
@@ -133,7 +141,7 @@ impl Servidor {
         let resp = self
             .enviar(reqwest::Method::POST, ruta, Some(cuerpo), espera)
             .await?;
-        Ok(resp.json().await?)
+        leer(resp).await
     }
 
     /// POST sin respuesta (204).
@@ -276,7 +284,7 @@ impl Servidor {
         let resp = self
             .enviar(reqwest::Method::PUT, "/anilist", Some(&peticion), None)
             .await?;
-        Ok(resp.json().await?)
+        leer(resp).await
     }
 
     /// Avisa de que se ha visto un episodio: el servidor lo anota en AniList.
@@ -320,23 +328,15 @@ impl Servidor {
             .json(&peticion)
             .send()
             .await
-            .context(t!("no se pudo conectar con el servidor"))?;
+            .map_err(no_responde)?;
         let status = resp.status();
         if status == reqwest::StatusCode::FORBIDDEN {
             bail!("{}", t!("el código no es válido o ha caducado; pide otro"));
         }
         if !status.is_success() {
-            let cuerpo = resp.text().await.unwrap_or_default();
-            bail!(
-                "{}",
-                t!(
-                    "el servidor respondió %{status}: %{cuerpo}",
-                    status = status,
-                    cuerpo = cuerpo
-                )
-            );
+            bail!(rechazo(status, &resp.text().await.unwrap_or_default()));
         }
-        Ok(resp.json().await?)
+        leer(resp).await
     }
 }
 
@@ -415,6 +415,22 @@ mod tests {
         assert!(!es_codigo_vinculacion("K7QP-3MX"));
         assert!(!es_codigo_vinculacion(&"a".repeat(48)));
         assert!(!es_codigo_vinculacion("awd_0123"));
+    }
+
+    #[test]
+    fn lo_que_dice_el_servidor() {
+        use reqwest::StatusCode;
+        let e = StatusCode::INTERNAL_SERVER_ERROR;
+        assert_eq!(
+            rechazo(e, "qBittorrent no responde: conexión rechazada\n"),
+            "qBittorrent no responde: conexión rechazada"
+        );
+        for cuerpo in ["", "<html><h1>502 Bad Gateway</h1></html>"] {
+            assert_eq!(
+                rechazo(StatusCode::BAD_GATEWAY, cuerpo),
+                "el servidor respondió 502 Bad Gateway"
+            );
+        }
     }
 
     #[test]

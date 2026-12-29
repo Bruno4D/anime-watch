@@ -13,6 +13,7 @@ pub mod nombre;
 pub mod nyaa;
 pub mod pistas;
 pub mod qbittorrent;
+pub mod red;
 pub mod subs;
 
 /// Marca de tiempo Unix actual (segundos).

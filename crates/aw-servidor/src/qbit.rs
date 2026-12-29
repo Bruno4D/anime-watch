@@ -81,6 +81,10 @@ impl Torrent {
     }
 }
 
+fn no_responde(e: reqwest::Error) -> anyhow::Error {
+    anyhow::anyhow!(aw_comun::red::no_responde("qBittorrent", &e))
+}
+
 impl Qbit {
     pub fn new(config: &ConfigQbit) -> Self {
         let http = reqwest::Client::builder()
@@ -126,7 +130,7 @@ impl Qbit {
             .form(&[("username", u), ("password", c)])
             .send()
             .await
-            .context("no se pudo conectar con qBittorrent")?;
+            .map_err(no_responde)?;
         let cookie = resp
             .headers()
             .get_all("set-cookie")
@@ -154,10 +158,7 @@ impl Qbit {
             if let Some(s) = self.sesion() {
                 req = req.header("Cookie", s);
             }
-            let resp = req
-                .send()
-                .await
-                .context("no se pudo conectar con qBittorrent")?;
+            let resp = req.send().await.map_err(no_responde)?;
             if resp.status() == StatusCode::FORBIDDEN && intento == 0 {
                 self.iniciar_sesion().await?;
                 continue;
@@ -165,7 +166,10 @@ impl Qbit {
             if !resp.status().is_success() {
                 let status = resp.status();
                 let cuerpo = resp.text().await.unwrap_or_default();
-                bail!("qBittorrent respondió {status}: {}", cuerpo.trim());
+                match cuerpo.trim() {
+                    "" => bail!("qBittorrent respondió {status}"),
+                    c => bail!("qBittorrent respondió {status}: {c}"),
+                }
             }
             return Ok(resp);
         }

@@ -182,9 +182,9 @@ _version = 1
 "`launchctl %{valor}` falló (%{estado})" = "`launchctl %{valor}` failed (%{estado})"
 
 # servidor.rs
-"no se pudo conectar con el servidor" = "could not connect to the server"
 "el servidor rechazó el token; revisa [servidor] en config.toml" = "the server rejected the token; check [servidor] in config.toml"
-"el servidor respondió %{status}: %{cuerpo}" = "the server answered %{status}: %{cuerpo}"
+"el servidor respondió %{status}" = "the server responded %{status}"
+"el servidor" = "the server"
 "infohash no válido" = "invalid infohash"
 
 # sincro.rs

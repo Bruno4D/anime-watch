@@ -42,6 +42,10 @@ pub struct Consulta<'a> {
     pub anilist: Option<u64>,
 }
 
+fn no_responde(e: reqwest::Error) -> anyhow::Error {
+    anyhow::anyhow!(aw_comun::red::no_responde("nyaa.si", &e))
+}
+
 impl Buscador {
     pub fn new(base: Option<String>, nekobt: &ConfigNekobt) -> Self {
         let http = reqwest::Client::builder()
@@ -59,12 +63,7 @@ impl Buscador {
     }
 
     async fn descargar(&self, url: &str) -> Result<String> {
-        let resp = self
-            .http
-            .get(url)
-            .send()
-            .await
-            .context("no se pudo conectar con nyaa.si")?;
+        let resp = self.http.get(url).send().await.map_err(no_responde)?;
         if !resp.status().is_success() {
             bail!("nyaa.si respondió {}", resp.status());
         }
@@ -93,7 +92,7 @@ impl Buscador {
                 .get(format!("{}{ruta}", self.base))
                 .send()
                 .await
-                .context("no se pudo conectar con nyaa.si")?;
+                .map_err(no_responde)?;
             if !resp.status().is_success() {
                 bail!("nyaa.si respondió {}", resp.status());
             }

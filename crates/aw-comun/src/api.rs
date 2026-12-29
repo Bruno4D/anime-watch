@@ -295,6 +295,8 @@ impl EstadoRevision {
     pub fn texto(&self, exigencia: crate::subs::Exigencia) -> String {
         use crate::subs::{Exigencia, Subs};
         match self {
+            // Casi siempre ya lo dice el propio error.
+            EstadoRevision::QbitNoResponde(e) if e.starts_with("qBittorrent") => e.clone(),
             EstadoRevision::QbitNoResponde(e) => t!("qBittorrent no responde: %{e}", e = e).into(),
             EstadoRevision::Error(e) => t!("error: %{e}", e = e).into(),
             EstadoRevision::Revisado {

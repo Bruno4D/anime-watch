@@ -20,7 +20,10 @@ pub fn url_autorizacion(client_id: &str) -> String {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// No se ha podido hablar con AniList.
     Red(#[from] reqwest::Error),
+    /// Contesta, pero está caído o en mantenimiento (código HTTP).
+    Caido(u16),
     NoAutorizado,
     /// No existe (p. ej. el anime no está en la lista del usuario).
     NoEncontrado,
@@ -32,17 +35,25 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let texto = match self {
-            Error::Red(e) => t!("error de red: %{e}", e = e),
-            Error::NoAutorizado => t!("token inválido o caducado; ejecuta `aw login`"),
-            Error::NoEncontrado => t!("no está en AniList"),
-            Error::Limite(s) => t!(
-                "límite de peticiones de AniList alcanzado; reintenta en %{s} s",
-                s = s
+            Error::Red(e) => crate::red::no_responde("AniList", e).into(),
+            Error::Caido(codigo) => t!(
+                "AniList no funciona ahora mismo (error %{codigo})",
+                codigo = codigo
             ),
+            Error::NoAutorizado => t!("tu sesión de AniList ha caducado; ejecuta `aw login`"),
+            Error::NoEncontrado => t!("no está en AniList"),
+            Error::Limite(s) => t!("AniList pide esperar %{s} s", s = s),
             Error::Api(e) => t!("AniList devolvió un error: %{e}", e = e),
             Error::Formato(e) => t!("respuesta inesperada de AniList: %{e}", e = e),
         };
         f.write_str(&texto)
+    }
+}
+
+impl Error {
+    /// ¿Es cosa de un momento? Lo mismo, más tarde, puede salir bien.
+    pub fn es_pasajero(&self) -> bool {
+        matches!(self, Error::Red(_) | Error::Caido(_) | Error::Limite(_))
     }
 }
 
@@ -688,6 +699,10 @@ impl Cliente {
         }
         if status == reqwest::StatusCode::UNAUTHORIZED {
             return Err(Error::NoAutorizado);
+        }
+        // El 403 es lo que da mientras tiene la API cerrada.
+        if status.is_server_error() || status == reqwest::StatusCode::FORBIDDEN {
+            return Err(Error::Caido(status.as_u16()));
         }
         let cuerpo: Value = resp.json().await?;
         if let Some(errores) = cuerpo.get("errors").and_then(|e| e.as_array()) {

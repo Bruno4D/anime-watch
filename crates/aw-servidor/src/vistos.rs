@@ -83,7 +83,7 @@ pub async fn pasada(bd: &Bd, cliente: &Cliente, usuario_id: u64) -> Result<Pasad
                     espera: Some(Duration::from_secs(s.max(1))),
                 });
             }
-            Err(e @ (Error::Red(_) | Error::NoAutorizado)) => {
+            Err(e) if e.es_pasajero() || matches!(e, Error::NoAutorizado) => {
                 return Ok(Pasada::Pendiente {
                     error: e.to_string(),
                     espera: None,

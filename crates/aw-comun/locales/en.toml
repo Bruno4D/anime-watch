@@ -2,9 +2,9 @@
 _version = 1
 
 # anilist.rs
-"error de red: %{e}" = "network error: %{e}"
-"token inválido o caducado; ejecuta `aw login`" = "invalid or expired token; run `aw login`"
-"límite de peticiones de AniList alcanzado; reintenta en %{s} s" = "AniList rate limit reached; retry in %{s} s"
+"AniList no funciona ahora mismo (error %{codigo})" = "AniList is not working right now (error %{codigo})"
+"tu sesión de AniList ha caducado; ejecuta `aw login`" = "your AniList session has expired; run `aw login`"
+"AniList pide esperar %{s} s" = "AniList asks to wait %{s} s"
 "AniList devolvió un error: %{e}" = "AniList returned an error: %{e}"
 "respuesta inesperada de AniList: %{e}" = "unexpected response from AniList: %{e}"
 "Viendo" = "Watching"
@@ -53,3 +53,15 @@ _version = 1
 "ya están todos los episodios" = "all the episodes are there"
 "la has completado" = "you completed it"
 "la has abandonado" = "you dropped it"
+
+# red.rs
+"%{quien} no responde: %{causa}" = "%{quien} is not responding: %{causa}"
+"tarda demasiado" = "it takes too long"
+"error %{codigo}" = "error %{codigo}"
+"no se encuentra su dirección" = "its address cannot be found"
+"su certificado no vale" = "its certificate is not valid"
+"conexión rechazada" = "connection refused"
+"no hay red" = "no network"
+"no se puede conectar" = "cannot connect"
+"no se entiende lo que contesta" = "its answer makes no sense"
+"se ha cortado la conexión" = "the connection was cut"

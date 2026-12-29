@@ -167,7 +167,7 @@ impl Nekobt {
                 .header(COOKIE, self.cookie.clone())
                 .send()
                 .await
-                .context("no se pudo conectar con nekoBT")?;
+                .map_err(|e| anyhow::anyhow!(aw_comun::red::no_responde("nekoBT", &e)))?;
             match resp.status() {
                 s if s.is_success() => return Ok(resp),
                 StatusCode::UNAUTHORIZED => {
