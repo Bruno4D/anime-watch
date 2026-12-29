@@ -84,11 +84,10 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
             Row::new(vec![
                 Cell::from(Line::from(titulo)),
                 Cell::from(Line::from(entradas::texto_progreso(e)).alignment(Alignment::Right)),
-                Cell::from(texto_emitido(e, tenue)),
+                Cell::from(texto_emision(e, tenue)),
                 Cell::from(texto_servidor(app, e)),
                 Cell::from(Line::from(entradas::texto_puntuacion(e)).alignment(Alignment::Right)),
                 Cell::from(formato.to_string()),
-                Cell::from(Span::styled(entradas::texto_proximo(e), tenue)),
                 cierre,
             ])
         })
@@ -97,11 +96,10 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
     let cabecera = Row::new(vec![
         Cell::from(t!("   Título")),
         Cell::from(Line::from(t!("Progreso")).alignment(Alignment::Right)),
-        Cell::from(Line::from(t!("Emitido")).alignment(Alignment::Right)),
+        Cell::from(t!("Emitido · próximo")),
         Cell::from(t!("Servidor")),
         Cell::from(Line::from(t!("Nota")).alignment(Alignment::Right)),
         Cell::from(t!("Tipo")),
-        Cell::from(t!("Próximo")),
         Cell::from(""),
     ])
     .style(Style::new().fg(ACENTO).bold());
@@ -144,11 +142,10 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
         [
             Constraint::Fill(1),
             Constraint::Length(9),
-            Constraint::Length(7),
+            Constraint::Length(ANCHO_EMISION),
             Constraint::Length(ANCHO_SERVIDOR),
             Constraint::Length(5),
             Constraint::Length(9),
-            Constraint::Length(16),
             Constraint::Length(2),
         ],
     )
@@ -176,18 +173,30 @@ pub(super) fn dibujar_tabla(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 const ANCHO_SERVIDOR: u16 = 12;
+/// «ep 12 · 13 en 6d 23h».
+const ANCHO_EMISION: u16 = 20;
 
-/// Último episodio emitido de lo que está en emisión: en amarillo si no lo has visto.
-fn texto_emitido(e: &Entrada, tenue: Style) -> Line<'static> {
-    let Some(n) = entradas::ultimo_emitido(e.media.proximo.as_ref()) else {
-        return Line::default();
-    };
-    let estilo = if n > e.progreso {
-        Style::new().fg(COLOR_DISPONIBLE)
-    } else {
-        tenue
-    };
-    Line::from(Span::styled(format!("ep {n}"), estilo)).alignment(Alignment::Right)
+/// Lo que está en emisión: el último episodio emitido (en amarillo si no lo has visto) y
+/// cuándo sale el siguiente: «ep 5 · 6 en 2d 3h». Antes del estreno, «ep 1 en 3d 4h».
+fn texto_emision(e: &Entrada, tenue: Style) -> Line<'static> {
+    let mut partes = Vec::new();
+    if let Some(n) = entradas::ultimo_emitido(e.media.proximo.as_ref()) {
+        let estilo = if n > e.progreso {
+            Style::new().fg(COLOR_DISPONIBLE)
+        } else {
+            tenue
+        };
+        partes.push(Span::styled(format!("ep {n}"), estilo));
+    }
+    if let Some((ep, cuando)) = entradas::proximo(e) {
+        let texto = if partes.is_empty() {
+            format!("ep {ep} en {cuando}")
+        } else {
+            format!(" · {ep} en {cuando}")
+        };
+        partes.push(Span::styled(texto, tenue));
+    }
+    Line::from(partes)
 }
 
 /// Episodios que hay en el servidor («1-5, 7» o «12 eps» si no cabe). En verde si está el

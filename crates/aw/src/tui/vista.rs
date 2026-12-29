@@ -693,7 +693,10 @@ mod tests {
             .collect();
         assert!(!fila.is_empty(), "la fila 5 debería ser la seleccionada");
         let texto: String = fila.iter().map(|c| c.symbol()).collect();
-        assert!(texto.contains("Ep 8"), "falta el próximo episodio: {texto}");
+        assert!(
+            texto.contains("ep 7 · 8 en"),
+            "falta el emitido y el próximo episodio: {texto}"
+        );
         assert!(
             texto.contains('●'),
             "falta el indicador de emisión: {texto}"

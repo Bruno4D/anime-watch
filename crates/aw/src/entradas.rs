@@ -79,14 +79,13 @@ pub fn texto_puntuacion(e: &Entrada) -> String {
 
 /// "Ep 5 en 2d 3h", o vacío si no hay próximo episodio.
 pub fn texto_proximo(e: &Entrada) -> String {
-    let Some(p) = &e.media.proximo else {
-        return String::new();
-    };
-    format!(
-        "Ep {} en {}",
-        p.episodio,
-        duracion_corta(p.emision - ahora())
-    )
+    proximo(e).map_or_else(String::new, |(ep, cuando)| format!("Ep {ep} en {cuando}"))
+}
+
+/// Próximo episodio y cuánto falta para que se emita («2d 3h»).
+pub fn proximo(e: &Entrada) -> Option<(u32, String)> {
+    let p = e.media.proximo.as_ref()?;
+    Some((p.episodio, duracion_corta(p.emision - ahora())))
 }
 
 /// Situación de emisión del anime, para el indicador y para ordenar
