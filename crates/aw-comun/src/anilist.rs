@@ -683,7 +683,7 @@ impl Cliente {
         // Uno para todo el proceso: reutiliza las conexiones (y el TLS) entre peticiones y
         // entre clientes; clonarlo es barato.
         static HTTP: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
-            reqwest::Client::builder()
+            crate::red::cliente()
                 .user_agent(concat!("aw/", env!("CARGO_PKG_VERSION")))
                 .timeout(Duration::from_secs(20))
                 .build()

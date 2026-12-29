@@ -539,7 +539,7 @@ enum QbitAcceso {
 
 /// ¿Responde qBittorrent en `url`? Con credenciales, prueba a iniciar sesión.
 async fn qbit_responde(url: &str, credenciales: Option<(&str, &str)>) -> Result<QbitAcceso> {
-    let http = reqwest::Client::builder()
+    let http = aw_comun::red::cliente()
         .timeout(Duration::from_secs(5))
         // qBittorrent rechaza (403) peticiones cuyo Referer/Origin no coincide con su host.
         .default_headers(

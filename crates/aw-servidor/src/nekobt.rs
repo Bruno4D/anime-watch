@@ -74,7 +74,7 @@ impl Nekobt {
             return None;
         };
         cookie.set_sensitive(true);
-        let http = reqwest::Client::builder()
+        let http = aw_comun::red::cliente()
             .user_agent(concat!("aw-servidor/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(5))
             .timeout(ESPERA)

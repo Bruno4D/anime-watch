@@ -87,7 +87,7 @@ fn no_responde(e: reqwest::Error) -> anyhow::Error {
 
 impl Qbit {
     pub fn new(config: &ConfigQbit) -> Self {
-        let http = reqwest::Client::builder()
+        let http = aw_comun::red::cliente()
             .user_agent(concat!("aw-servidor/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(3))
             .timeout(Duration::from_secs(20))

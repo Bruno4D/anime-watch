@@ -48,7 +48,7 @@ fn no_responde(e: reqwest::Error) -> anyhow::Error {
 
 impl Buscador {
     pub fn new(base: Option<String>, nekobt: &ConfigNekobt) -> Self {
-        let http = reqwest::Client::builder()
+        let http = aw_comun::red::cliente()
             .user_agent(concat!("aw-servidor/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(20))

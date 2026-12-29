@@ -1,9 +1,36 @@
-//! Errores de red en pocas palabras. Los de reqwest llevan la dirección entera y todos los errores de
-//! dentro, en inglés: no caben en la interfaz ni ayudan a quien la usa.
+//! Lo común a todas las peticiones por red, y sus errores en pocas palabras: los de reqwest llevan la
+//! dirección entera y todos los errores de dentro, en inglés; no caben en la interfaz ni ayudan a
+//! quien la usa.
 
 use std::borrow::Cow;
 use std::error::Error;
 use std::io::ErrorKind;
+use std::net::ToSocketAddrs;
+
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+use tokio::sync::oneshot;
+
+/// Un cliente HTTP sin nada puesto, salvo cómo busca las direcciones.
+pub fn cliente() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().dns_resolver(Dns)
+}
+
+/// Pregunta las direcciones al sistema, como reqwest, pero en un hilo suelto. La consulta no se
+/// puede cortar y, en los hilos de tokio, aw tendría que esperarla para terminar: con un DNS que no
+/// contesta, varios segundos después de haber salido.
+struct Dns;
+
+impl Resolve for Dns {
+    fn resolve(&self, nombre: Name) -> Resolving {
+        Box::pin(async move {
+            let (tx, rx) = oneshot::channel();
+            std::thread::Builder::new().spawn(move || {
+                let _ = tx.send((nombre.as_str(), 0).to_socket_addrs());
+            })?;
+            Ok(Box::new(rx.await??) as Addrs)
+        })
+    }
+}
 
 /// «AniList no responde: conexión rechazada».
 pub fn no_responde(quien: &str, e: &reqwest::Error) -> String {
@@ -61,7 +88,7 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let pedir = async |url: &str| {
-            let http = reqwest::Client::builder()
+            let http = cliente()
                 .timeout(Duration::from_millis(300))
                 .build()
                 .unwrap();

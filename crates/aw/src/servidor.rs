@@ -48,7 +48,7 @@ async fn leer<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T> {
 
 impl Servidor {
     pub fn new(url: &str, token: &str) -> Self {
-        let http = reqwest::Client::builder()
+        let http = aw_comun::red::cliente()
             .user_agent(concat!("aw/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(3))
             .timeout(Duration::from_secs(15))
