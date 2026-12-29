@@ -481,12 +481,21 @@ async fn descargas(
 async fn descargar(
     State(estado): State<Arc<Estado>>,
     Json(p): Json<aw_comun::api::PeticionDescarga>,
-) -> Result<StatusCode, ErrorApi> {
+) -> Result<Response, ErrorApi> {
     if !crate::qbit::url_torrent_valida(p.url_torrent.trim()) {
-        return Ok(StatusCode::BAD_REQUEST);
+        return Ok(StatusCode::BAD_REQUEST.into_response());
     }
-    estado.descargar(&p).await?;
-    Ok(StatusCode::NO_CONTENT)
+    match estado.descargar(&p).await {
+        Ok(()) => Ok(StatusCode::NO_CONTENT.into_response()),
+        Err(e) => match e.downcast::<aw_comun::api::Rechazo>() {
+            Ok(r) => {
+                tracing::warn!("torrent rechazado: {}: {r}", p.url_torrent);
+                let texto = format!("torrent rechazado por seguridad: {r}");
+                Ok((StatusCode::UNPROCESSABLE_ENTITY, texto).into_response())
+            }
+            Err(e) => Err(e.into()),
+        },
+    }
 }
 
 async fn seguimientos(

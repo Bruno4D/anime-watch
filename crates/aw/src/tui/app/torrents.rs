@@ -1122,6 +1122,7 @@ mod tests {
             estado: Some(aw_comun::api::EstadoRevision::Revisado {
                 descargando: vec![],
                 sin_castellano: vec![],
+                rechazados: vec![],
             }),
             subs: Default::default(),
         }];

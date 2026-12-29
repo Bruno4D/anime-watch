@@ -8,9 +8,11 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use aw_comun::api::Descarga;
 use reqwest::StatusCode;
+use reqwest::multipart::{Form, Part};
 use serde::Deserialize;
 
 use crate::config::ConfigQbit;
+use crate::seguridad::{ConfigSeguridad, Revisado};
 
 /// Categoría con la que se añaden los torrents de aw.
 pub const CATEGORIA: &str = "anime";
@@ -18,6 +20,9 @@ pub const CATEGORIA: &str = "anime";
 /// Error de lo que necesita la interfaz web cuando no la hay.
 pub const SIN_INTERFAZ_WEB: &str = "esto necesita la interfaz web de qBittorrent (actívala con \
                                     `aw configurar`)";
+
+/// Cuánto se espera a que qBittorrent tenga un torrent recién añadido.
+const ESPERA_ARCHIVOS: Duration = Duration::from_secs(15);
 
 pub struct Qbit {
     http: reqwest::Client,
@@ -212,35 +217,46 @@ impl Qbit {
         Ok(ts.into_iter().next())
     }
 
-    /// Añade un torrent **en pausa** y con descarga secuencial (para bajar solo el principio
-    /// de un archivo), en `carpeta` y con la categoría `categoria`.
-    pub async fn añadir_en_pausa(
-        &self,
-        url_torrent: &str,
-        carpeta: &Path,
-        categoria: &str,
-    ) -> Result<()> {
+    /// Sube un `.torrent` (sus bytes, ya revisados) con esas opciones.
+    async fn subir(&self, torrent: &[u8], carpeta: &Path, opciones: &[(&str, &str)]) -> Result<()> {
         self.exigir_interfaz_web()?;
         let url = format!("{}/api/v2/torrents/add", self.url);
         let carpeta = carpeta.to_string_lossy().to_string();
         let resp = self
             .peticion(|h| {
-                h.post(&url).form(&[
-                    ("urls", url_torrent),
-                    ("savepath", carpeta.as_str()),
-                    ("category", categoria),
-                    // `paused` hasta qBittorrent 4.6, `stopped` desde la 5.
-                    ("paused", "true"),
-                    ("stopped", "true"),
-                    ("sequentialDownload", "true"),
-                    ("autoTMM", "false"),
-                ])
+                let archivo = Part::bytes(torrent.to_vec()).file_name("aw.torrent");
+                let mut f = Form::new()
+                    .part("torrents", archivo)
+                    .text("savepath", carpeta.clone());
+                for (clave, valor) in opciones {
+                    f = f.text(clave.to_string(), valor.to_string());
+                }
+                h.post(&url).multipart(f)
             })
             .await?;
         if resp.text().await.unwrap_or_default().trim() == "Fails." {
             bail!("qBittorrent no pudo añadir el torrent");
         }
         Ok(())
+    }
+
+    /// Añade un torrent **en pausa** y con descarga secuencial (para bajar solo el principio
+    /// de un archivo), en `carpeta` y con la categoría `categoria`.
+    pub async fn añadir_en_pausa(
+        &self,
+        torrent: &[u8],
+        carpeta: &Path,
+        categoria: &str,
+    ) -> Result<()> {
+        let opciones = [
+            ("category", categoria),
+            // `paused` hasta qBittorrent 4.6, `stopped` desde la 5.
+            ("paused", "true"),
+            ("stopped", "true"),
+            ("sequentialDownload", "true"),
+            ("autoTMM", "false"),
+        ];
+        self.subir(torrent, carpeta, &opciones).await
     }
 
     /// Archivos de un torrent. None si qBittorrent aún no lo tiene (o no tiene sus datos).
@@ -321,42 +337,90 @@ impl Qbit {
         Ok(())
     }
 
-    /// Añade un torrent por URL (p. ej. el `.torrent` de nyaa) para guardarlo en `carpeta`.
-    pub async fn añadir(&self, url_torrent: &str, carpeta: &Path) -> Result<()> {
-        if !self.interfaz_web {
-            return abrir_en_qbittorrent(url_torrent, carpeta).await;
+    /// Añade un torrent ya revisado para guardarlo en `carpeta`, sin descargar lo que sobra
+    /// (ver `seguridad`).
+    pub async fn añadir(
+        &self,
+        torrent: &[u8],
+        revisado: &Revisado,
+        carpeta: &Path,
+        seguridad: &ConfigSeguridad,
+    ) -> Result<()> {
+        for hash in &revisado.hashes {
+            if self.torrent(hash).await?.is_some() {
+                bail!("ese torrent ya está en qBittorrent");
+            }
         }
         // Crear la categoría si no existe (si ya existe, qBittorrent responde 409; da igual).
         let url_cat = format!("{}/api/v2/torrents/createCategory", self.url);
         let _ = self
             .peticion(|h| h.post(&url_cat).form(&[("category", CATEGORIA)]))
             .await;
-        let url = format!("{}/api/v2/torrents/add", self.url);
-        let carpeta = carpeta.to_string_lossy().to_string();
-        let resp = self
-            .peticion(|h| {
-                h.post(&url).form(&[
-                    ("urls", url_torrent),
-                    ("savepath", carpeta.as_str()),
-                    ("category", CATEGORIA),
-                ])
-            })
-            .await?;
-        let texto = resp.text().await.unwrap_or_default();
-        if texto.trim() == "Fails." {
-            bail!("qBittorrent no pudo añadir el torrent (¿ya estaba añadido?)");
+        if revisado.completo() {
+            return self
+                .subir(torrent, carpeta, &[("category", CATEGORIA)])
+                .await;
+        }
+        // En pausa hasta quitar lo que sobra: que no llegue a bajar nada de eso.
+        let opciones = [
+            ("category", CATEGORIA),
+            ("paused", "true"),
+            ("stopped", "true"),
+        ];
+        self.subir(torrent, carpeta, &opciones).await?;
+        let r = match tokio::time::timeout(
+            ESPERA_ARCHIVOS,
+            self.elegir_y_reanudar(&revisado.hashes, seguridad),
+        )
+        .await
+        {
+            Ok(r) => r,
+            Err(_) => Err(anyhow::anyhow!("qBittorrent no responde con los archivos")),
+        };
+        if let Err(e) = r {
+            // Sin borrar archivos: en esa carpeta podría haber episodios de antes.
+            for hash in &revisado.hashes {
+                let _ = self.quitar(std::slice::from_ref(hash)).await;
+            }
+            return Err(e.context("no se pudo elegir qué archivos descargar"));
         }
         Ok(())
+    }
+
+    /// Espera a que qBittorrent tenga el torrent, le quita los archivos que sobran y lo reanuda.
+    async fn elegir_y_reanudar(
+        &self,
+        hashes: &[String],
+        seguridad: &ConfigSeguridad,
+    ) -> Result<()> {
+        loop {
+            for hash in hashes {
+                let Some(archivos) = self.archivos(hash).await? else {
+                    continue;
+                };
+                // Por posición en la lista de qBittorrent, que no siempre es la del .torrent
+                // (no cuenta los archivos de relleno).
+                let sobran: Vec<usize> = archivos
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, a)| !seguridad.se_descarga(&a.name, a.size))
+                    .map(|(i, _)| i)
+                    .collect();
+                self.prioridad(hash, &sobran, 0).await?;
+                return self.reanudar(hash).await;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
     }
 }
 
 /// Sin interfaz web: le pasa el torrent al qBittorrent de escritorio (al que esté abierto, o
 /// lo abre), sin el diálogo de «Añadir torrent».
-async fn abrir_en_qbittorrent(url_torrent: &str, carpeta: &Path) -> Result<()> {
+pub async fn abrir_en_qbittorrent(url_torrent: &str, carpeta: &Path) -> Result<()> {
     let programa = aw_comun::qbittorrent::buscar()
         .context("no encuentro qBittorrent en este equipo; ¿está instalado?")?;
     let mut orden = programa.orden();
-    // url_torrent_valida: nyaa o magnet, así que no puede pasar por una opción.
+    // url_torrent_valida: es de nyaa, así que no puede pasar por una opción.
     orden
         .arg(format!("--save-path={}", carpeta.display()))
         .arg(format!("--category={CATEGORIA}"))
@@ -375,18 +439,12 @@ async fn abrir_en_qbittorrent(url_torrent: &str, carpeta: &Path) -> Result<()> {
 }
 
 /// ¿Es un torrent que se puede pedir a qBittorrent? Solo el `.torrent` de un torrent de nyaa
-/// (`https://nyaa.si/download/<número>.torrent`) o un enlace magnet. Sin espacios ni saltos
-/// de línea: qBittorrent separa varias URL por líneas, y así se colaría cualquier otra.
+/// (`https://nyaa.si/download/<número>.torrent`). Los magnet no: no se sabe qué llevan hasta
+/// que qBittorrent los empieza a bajar, así que no se pueden revisar antes.
 pub fn url_torrent_valida(url: &str) -> bool {
-    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return false;
-    }
-    if let Some(resto) = url.strip_prefix("https://nyaa.si/download/") {
-        let id = resto.strip_suffix(".torrent").unwrap_or(resto);
-        return !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
-    }
-    url.strip_prefix("magnet:?")
-        .is_some_and(|q| q.split('&').any(|p| p.starts_with("xt=urn:bt")))
+    url.strip_prefix("https://nyaa.si/download/")
+        .map(|resto| resto.strip_suffix(".torrent").unwrap_or(resto))
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Nombre de carpeta seguro a partir del título de un anime.
@@ -414,7 +472,7 @@ mod tests {
             "https://nyaa.si/download/1234567.torrent"
         ));
         assert!(url_torrent_valida("https://nyaa.si/download/1234567"));
-        assert!(url_torrent_valida(
+        assert!(!url_torrent_valida(
             "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=x"
         ));
         assert!(!url_torrent_valida(
@@ -426,7 +484,6 @@ mod tests {
         ));
         assert!(!url_torrent_valida("http://nyaa.si/download/1.torrent"));
         assert!(!url_torrent_valida("https://nyaa.si/download/.torrent"));
-        assert!(!url_torrent_valida("magnet:?dn=solo-nombre"));
         assert!(!url_torrent_valida("file:///etc/passwd"));
         // Los enlaces reales del RSS de nyaa pasan.
         let rs =

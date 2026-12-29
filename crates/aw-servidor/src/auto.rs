@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use aw_comun::api::{Archivo, EstadoRevision, PeticionDescarga, Seguimiento};
+use aw_comun::api::{Archivo, EstadoRevision, PeticionDescarga, Rechazo, Seguimiento};
 use aw_comun::nombre::{self, normalizar};
 use aw_comun::nyaa::{self, Resultado};
 use aw_comun::subs::Subs;
@@ -157,66 +157,49 @@ async fn revisar(
     torrents: &[Torrent],
 ) -> Result<EstadoRevision> {
     let ya = episodios_que_hay(s, biblioteca, torrents);
-    let resultados = estado
+    let mut resultados = estado
         .buscador
         .buscar(&format!("{} {}", s.grupo, s.consulta), nyaa::CAT_ANIME)
         .await?;
+    if estado.config.seguridad.solo_confiables {
+        resultados.retain(|r| r.trusted);
+    }
     let mut descargados = Vec::new();
     let mut sin_castellano = Vec::new();
+    let mut rechazados = Vec::new();
     let mut cabeceras = 0;
-    for (ep, opciones) in candidatos(s, &resultados, &ya) {
+    for (ep, mut opciones) in candidatos(s, &resultados, &ya) {
         if descargados.len() >= MAXIMO_POR_REVISION {
             break;
         }
-        let mut elegido = None;
-        let mut mejor_rechazo = None;
-        let mut por_cabecera = Vec::new();
-        for r in opciones {
-            let c = estado
-                .buscador
-                .comprobar(&estado.bd, r.id, false)
-                .await?
-                .map_or_else(|| r.comprobacion.clone(), |c| c.con_titulo(&r.comprobacion));
-            // Solo con los subtítulos exigidos confirmados en la página del torrent…
-            if s.subs.acepta(&c) {
-                elegido = Some(r);
-                break;
-            }
-            mejor_rechazo.get_or_insert(rechazo(s.subs, &c));
-            // …o en la cabecera del vídeo, si la página no deja claro que no los hay.
-            let descartado = c.confirmado && s.subs.descarta(&c);
-            if !descartado && cabecera::hash_valido(&r.info_hash) {
-                por_cabecera.push(r);
-            }
-        }
-        if elegido.is_none() {
-            for r in por_cabecera {
-                if cabeceras >= MAXIMO_CABECERAS {
-                    break;
-                }
-                cabeceras += 1;
-                match cabecera::comprobar(estado, r.id, &r.info_hash, false).await {
-                    Ok(c) if s.subs.cumple(&c) => {
-                        elegido = Some(r);
-                        break;
-                    }
-                    Ok(c) => mejor_rechazo = Some(rechazo(s.subs, &c)),
-                    Err(e) => warn!("cabecera de «{}»: {e:#}", r.titulo),
-                }
-            }
-        }
-        let Some(r) = elegido else {
-            sin_castellano.push((ep, mejor_rechazo.unwrap_or(Subs::Desconocido)));
-            continue;
-        };
-        estado
-            .descargar(&PeticionDescarga {
+        let mut descartes = Descartes::default();
+        // Si uno se rechaza por seguridad, se prueba con el siguiente.
+        let descargado = loop {
+            let elegido = elegir(estado, s, &opciones, &mut cabeceras, &mut descartes).await?;
+            let Some(r) = elegido else { break None };
+            let peticion = PeticionDescarga {
                 url_torrent: r.url_torrent.clone(),
                 carpeta: Some(s.titulo_anime.clone()),
                 media_id: Some(s.media_id),
                 titulo_anime: Some(s.titulo_anime.clone()),
-            })
-            .await?;
+            };
+            match estado.descargar(&peticion).await {
+                Ok(()) => break Some(r),
+                Err(e) => {
+                    let motivo = e.downcast::<Rechazo>()?;
+                    warn!("torrent rechazado: «{}»: {motivo}", r.titulo);
+                    descartes.seguridad.get_or_insert(motivo);
+                    opciones.retain(|o| o.id != r.id);
+                }
+            }
+        };
+        let Some(r) = descargado else {
+            match descartes.seguridad {
+                Some(motivo) => rechazados.push((ep, motivo)),
+                None => sin_castellano.push((ep, descartes.subs.unwrap_or(Subs::Desconocido))),
+            }
+            continue;
+        };
         estado.bd.anotar_auto_descarga(s.media_id, ep, r.id)?;
         info!(
             "descarga automática: «{}» ep {ep} ({})",
@@ -227,7 +210,60 @@ async fn revisar(
     Ok(EstadoRevision::Revisado {
         descargando: descargados,
         sin_castellano,
+        rechazados,
     })
+}
+
+/// Por qué se han descartado los torrents de un episodio.
+#[derive(Default)]
+struct Descartes {
+    subs: Option<Subs>,
+    seguridad: Option<Rechazo>,
+}
+
+/// El primero de `opciones` con los subtítulos exigidos confirmados.
+async fn elegir<'a>(
+    estado: &Estado,
+    s: &Seguimiento,
+    opciones: &[&'a Resultado],
+    cabeceras: &mut usize,
+    descartes: &mut Descartes,
+) -> Result<Option<&'a Resultado>> {
+    let mut por_cabecera = Vec::new();
+    for &r in opciones {
+        let c = estado
+            .buscador
+            .comprobar(&estado.bd, r.id, false)
+            .await?
+            .map_or_else(|| r.comprobacion.clone(), |c| c.con_titulo(&r.comprobacion));
+        // Solo con los subtítulos exigidos confirmados en la página del torrent…
+        if s.subs.acepta(&c) {
+            return Ok(Some(r));
+        }
+        descartes.subs.get_or_insert(rechazo(s.subs, &c));
+        // …o en la cabecera del vídeo, si la página no deja claro que no los hay.
+        let descartado = c.confirmado && s.subs.descarta(&c);
+        if !descartado && cabecera::hash_valido(&r.info_hash) {
+            por_cabecera.push(r);
+        }
+    }
+    for r in por_cabecera {
+        if *cabeceras >= MAXIMO_CABECERAS {
+            break;
+        }
+        *cabeceras += 1;
+        match cabecera::comprobar(estado, r.id, &r.info_hash, false).await {
+            Ok(c) if s.subs.cumple(&c) => return Ok(Some(r)),
+            Ok(c) => descartes.subs = Some(rechazo(s.subs, &c)),
+            Err(e) => {
+                warn!("cabecera de «{}»: {e:#}", r.titulo);
+                if let Ok(motivo) = e.downcast::<Rechazo>() {
+                    descartes.seguridad.get_or_insert(motivo);
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Lo que se cuenta de un torrent rechazado (en `Subs`, que es como viaja): con inglés
@@ -407,7 +443,7 @@ mod tests {
     #[ignore]
     async fn nyaa_real() {
         let bd = crate::bd::Bd::en_memoria().unwrap();
-        let buscador = crate::buscador::Buscador::new();
+        let buscador = crate::buscador::Buscador::new(None);
         let s = Seguimiento {
             desde_episodio: 1,
             ..seguimiento()

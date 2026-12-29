@@ -9,6 +9,7 @@ use aw_comun::nyaa::{self, Resultado};
 use aw_comun::subs::Comprobacion;
 
 use crate::bd::Bd;
+use crate::seguridad::MAXIMO_TORRENT;
 
 /// Segundos durante los que se reutiliza «la página no dice nada».
 const CADUCIDAD_SIN_DATOS: i64 = 3600;
@@ -19,10 +20,12 @@ const CADUCIDAD_BUSQUEDA: Duration = Duration::from_secs(120);
 pub struct Buscador {
     http: reqwest::Client,
     cache: Mutex<HashMap<String, (Instant, Vec<Resultado>)>>,
+    /// De dónde se bajan los `.torrent` (nyaa.si, salvo en las pruebas).
+    base: String,
 }
 
 impl Buscador {
-    pub fn new() -> Self {
+    pub fn new(base: Option<String>) -> Self {
         let http = reqwest::Client::builder()
             .user_agent(concat!("aw-servidor/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(5))
@@ -32,6 +35,7 @@ impl Buscador {
         Self {
             http,
             cache: Mutex::new(HashMap::new()),
+            base: base.unwrap_or_else(|| nyaa::BASE.into()),
         }
     }
 
@@ -46,6 +50,30 @@ impl Buscador {
             bail!("nyaa.si respondió {}", resp.status());
         }
         Ok(resp.text().await?)
+    }
+
+    /// Baja el `.torrent` de `url` (ya comprobada con `url_torrent_valida`).
+    pub async fn torrent(&self, url: &str) -> Result<Vec<u8>> {
+        let ruta = url
+            .strip_prefix(nyaa::BASE)
+            .context("solo se pueden descargar torrents de nyaa.si")?;
+        let mut resp = self
+            .http
+            .get(format!("{}{ruta}", self.base))
+            .send()
+            .await
+            .context("no se pudo conectar con nyaa.si")?;
+        if !resp.status().is_success() {
+            bail!("nyaa.si respondió {}", resp.status());
+        }
+        let mut datos = Vec::new();
+        while let Some(trozo) = resp.chunk().await? {
+            if datos.len() + trozo.len() > MAXIMO_TORRENT {
+                bail!("el .torrent es demasiado grande");
+            }
+            datos.extend_from_slice(&trozo);
+        }
+        Ok(datos)
     }
 
     pub async fn buscar(&self, consulta: &str, categoria: &str) -> Result<Vec<Resultado>> {

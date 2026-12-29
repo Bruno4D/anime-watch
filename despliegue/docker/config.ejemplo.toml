@@ -18,3 +18,10 @@ url = "http://qbittorrent:8080"
 # Las credenciales de la interfaz web de qBittorrent (ver LEEME.md).
 usuario = "admin"
 "contraseña" = "CAMBIAME"
+
+# Protección contra torrents maliciosos (los programas y nombres sospechosos se rechazan siempre).
+[seguridad]
+# Los vídeos más pequeños, en MiB, no se descargan (0 = sin mínimo).
+# minimo_video_mb = 5
+# Descargas automáticas solo de los usuarios que nyaa marca como «trusted».
+# solo_confiables = false

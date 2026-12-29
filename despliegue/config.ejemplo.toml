@@ -23,3 +23,10 @@ token = "CAMBIAME"
 # "contraseña" = "…"        # con comillas: TOML no admite la «ñ» en claves sin ellas
 # Carpeta de descargas; por defecto la «biblioteca». Cada serie va a su propia subcarpeta.
 # carpeta = "/srv/anime"
+
+# Protección contra torrents maliciosos (los programas y nombres sospechosos se rechazan siempre).
+[seguridad]
+# Los vídeos más pequeños, en MiB, no se descargan (0 = sin mínimo).
+# minimo_video_mb = 5
+# Descargas automáticas solo de los usuarios que nyaa marca como «trusted».
+# solo_confiables = false

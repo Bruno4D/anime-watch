@@ -57,7 +57,9 @@ async fn sesion_y_episodios_vistos() {
             url: "http://127.0.0.1:9".into(),
             ..ConfigQbit::default()
         },
+        seguridad: Default::default(),
         api_anilist: Some(api_anilist),
+        nyaa: None,
     })
     .unwrap();
     let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

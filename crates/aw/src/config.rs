@@ -144,6 +144,9 @@ pub struct ConfigLocal {
     pub bd: Option<String>,
     #[serde(default)]
     pub qbittorrent: ConfigQbitLocal,
+    /// Qué torrents se aceptan (ver `aw_servidor::ConfigSeguridad`).
+    #[serde(default)]
+    pub seguridad: aw_servidor::ConfigSeguridad,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

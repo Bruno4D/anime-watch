@@ -1,7 +1,8 @@
 //! Escaneo de la carpeta de anime y vigilancia de cambios con inotify.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::Result;
@@ -47,6 +48,10 @@ pub fn recorrer(raiz: &Path) -> Vec<EnDisco> {
                 .duration_since(UNIX_EPOCH)
                 .ok()?
                 .as_secs() as i64;
+            if crate::seguridad::video_falso(e.path()) {
+                avisar_falso(&ruta);
+                return None;
+            }
             Some(EnDisco {
                 ruta,
                 tamaño: meta.len(),
@@ -54,6 +59,15 @@ pub fn recorrer(raiz: &Path) -> Vec<EnDisco> {
             })
         })
         .collect()
+}
+
+/// Avisa en el registro una sola vez por archivo (se escanea a menudo).
+fn avisar_falso(ruta: &str) {
+    static AVISADOS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let mut avisados = AVISADOS.lock().unwrap_or_else(|e| e.into_inner());
+    if avisados.insert(ruta.to_string()) {
+        warn!("{ruta:?} se llama como un vídeo pero no lo es: no se añade a la biblioteca");
+    }
 }
 
 /// Escanea y encola para emparejar las series nuevas.
@@ -118,6 +132,7 @@ mod tests {
         std::fs::create_dir_all(p.join(".Trash")).unwrap();
         std::fs::write(p.join("Frieren/ep 01.mkv"), b"x").unwrap();
         std::fs::write(p.join("Frieren/ep 02.mkv.!qB"), b"x").unwrap();
+        std::fs::write(p.join("Frieren/ep 03.mkv"), b"MZ\x90\0falso").unwrap();
         std::fs::write(p.join("Frieren/subs.ass"), b"x").unwrap();
         std::fs::write(p.join(".Trash/borrado.mkv"), b"x").unwrap();
         let mut rutas: Vec<String> = recorrer(p).into_iter().map(|e| e.ruta).collect();

@@ -28,7 +28,9 @@ impl Prueba {
                 url: "http://127.0.0.1:9".into(),
                 ..ConfigQbit::default()
             },
+            seguridad: Default::default(),
             api_anilist: None,
+            nyaa: None,
         })
         .unwrap();
         let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

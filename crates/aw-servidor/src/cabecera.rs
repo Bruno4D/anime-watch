@@ -15,7 +15,7 @@ use aw_comun::subs::Comprobacion;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tracing::{info, warn};
 
-use crate::Estado;
+use crate::{Estado, seguridad};
 
 /// Categoría de qBittorrent de estos torrents de prueba.
 pub const CATEGORIA: &str = "aw-comprobar";
@@ -61,7 +61,17 @@ pub async fn comprobar(
     let carpeta = carpeta_base(estado).join(CARPETA).join(&hash);
     let url = format!("{}/download/{nyaa_id}.torrent", aw_comun::nyaa::BASE);
     info!("comprobando la cabecera del vídeo de {url}");
-    let resultado = match estado.qbit.añadir_en_pausa(&url, &carpeta, CATEGORIA).await {
+    // Un torrent sospechoso no llega ni a probarse.
+    let datos = estado.buscador.torrent(&url).await?;
+    let revisado = seguridad::revisar(&datos, &estado.config.seguridad)?;
+    if !revisado.hashes.contains(&hash) {
+        bail!("el infohash no es el de ese torrent");
+    }
+    let resultado = match estado
+        .qbit
+        .añadir_en_pausa(&datos, &carpeta, CATEGORIA)
+        .await
+    {
         Ok(()) => tokio::time::timeout(LIMITE, probar(estado, &hash, &carpeta))
             .await
             .unwrap_or_else(|_| {
@@ -407,7 +417,8 @@ mod tests {
             }))
         }
 
-        async fn add(State(s): E, Form(f): F) -> &'static str {
+        async fn add(State(s): E, cuerpo: axum::body::Bytes) -> &'static str {
+            let f = crate::seguridad::pruebas::campos(&cuerpo);
             let destino = PathBuf::from(&f["savepath"]).join("Serie");
             std::fs::create_dir_all(&destino).unwrap();
             std::fs::copy(&s.mkv, destino.join("[G] Serie - 01.mkv")).unwrap();
@@ -502,6 +513,18 @@ mod tests {
         let url = format!("http://{}", escucha.local_addr().unwrap());
         tokio::spawn(axum::serve(escucha, simulado::rutas(sim.clone())).into_future());
 
+        let torrent = seguridad::pruebas::torrent(
+            "Serie",
+            &[("NCOP.mkv", 1000), ("[G] Serie - 01.mkv", 300 << 20)],
+        );
+        let hash = seguridad::revisar(&torrent, &Default::default())
+            .unwrap()
+            .hashes
+            .remove(0)
+            .to_uppercase();
+        let hash = hash.as_str();
+        let nyaa = seguridad::pruebas::nyaa(torrent.clone()).await;
+
         let biblioteca = dir.path().join("anime");
         std::fs::create_dir_all(&biblioteca).unwrap();
         let servicio = crate::Servicio::abrir(crate::Config {
@@ -513,11 +536,19 @@ mod tests {
                 url,
                 ..Default::default()
             },
+            seguridad: Default::default(),
             api_anilist: None,
+            nyaa: Some(nyaa),
         })
         .unwrap();
         let estado = servicio.estado.clone();
-        let hash = "0123456789ABCDEF0123456789abcdef01234567";
+        // Con el hash de otro torrent no se llega a añadir nada.
+        assert!(
+            comprobar(&estado, 42, &"0".repeat(40), false)
+                .await
+                .is_err()
+        );
+        assert_eq!(sim.registro.lock().unwrap().añadidos, 0);
         let c = comprobar(&estado, 42, hash, false).await.unwrap();
         assert_eq!(c.subs, aw_comun::subs::Subs::Castellano, "{c:?}");
         assert!(c.confirmado);
@@ -525,7 +556,8 @@ mod tests {
         {
             let r = sim.registro.lock().unwrap();
             let a = r.añadido.as_ref().unwrap();
-            assert_eq!(a["urls"], "https://nyaa.si/download/42.torrent");
+            assert!(!a.contains_key("urls"));
+            assert_eq!(a["torrents"].as_bytes(), torrent);
             assert_eq!(a["category"], CATEGORIA);
             assert_eq!(a["sequentialDownload"], "true");
             assert_eq!(a["paused"], "true");

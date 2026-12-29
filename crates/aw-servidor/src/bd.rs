@@ -1219,6 +1219,7 @@ mod tests {
         let al_dia = EstadoRevision::Revisado {
             descargando: vec![],
             sin_castellano: vec![],
+            rechazados: vec![],
         };
         bd.estado_seguimiento(9, &al_dia).unwrap();
         let v = bd.seguimientos().unwrap();

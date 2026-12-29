@@ -423,6 +423,37 @@ resolucion = "1080p"
 El servidor necesita acceso a la web de qBittorrent: ver `[qbittorrent]` en
 `despliegue/config.ejemplo.toml`.
 
+### Protección contra torrents maliciosos
+
+El servidor baja el `.torrent` y lo revisa **antes** de dárselo a qBittorrent, tanto si descargas a
+mano como en las descargas automáticas y al comprobar la cabecera:
+
+- **Se rechaza entero** si lleva un programa, script, instalador o acceso directo (`.exe`, `.scr`,
+  `.lnk`, `.bat`, `.sh`… también `Episodio.mkv.exe`), un nombre con caracteres invisibles que lo
+  disfrazan, una ruta que se sale de su carpeta (`../`), un enlace simbólico, ningún vídeo, solo
+  vídeos demasiado pequeños (menos de 5 MiB) o si no cabe en el disco.
+- De los demás **solo se descargan** los vídeos (`mkv`, `mp4`, `avi`, `webm`, `m4v`, `mov`) desde
+  ese tamaño y los subtítulos y pistas sueltas; imágenes, textos, fuentes o comprimidos no se bajan.
+  Los discos (`BDMV`, `ISO`) se rechazan: no llevan vídeos que aw reconozca.
+- Solo se admiten torrents de nyaa.si; los enlaces magnet no, porque no se sabe qué llevan hasta
+  que empiezan a bajar.
+- En las descargas automáticas, si un torrent se rechaza se prueba con el siguiente del episodio;
+  si no queda ninguno, el panel dice por qué.
+- Un archivo que se llama como un vídeo pero por dentro es un programa, un comprimido o una lista
+  de reproducción **no entra en la biblioteca** (se avisa en el registro; no se borra).
+
+Sin la interfaz web de qBittorrent no se puede elegir qué archivos bajar: textos, imágenes y
+fuentes se bajan con el vídeo, y con cualquier otra cosa el torrent se rechaza.
+
+Esto no es un antivirus: un vídeo manipulado para atacar al reproductor pasaría. Ten mpv/VLC y
+ffmpeg al día. Se ajusta en la configuración del servidor (en el PC, `[local.seguridad]`):
+
+```toml
+[seguridad]
+minimo_video_mb = 5       # 0 = sin mínimo
+solo_confiables = false   # true: automáticas solo de usuarios «trusted» de nyaa
+```
+
 ### Comprobación de subtítulos antes de descargar (cabecera del vídeo)
 
 Hay grupos que no dicen en la página de nyaa qué subtítulos llevan. Para salir de dudas, el

@@ -180,8 +180,56 @@ pub enum EstadoRevision {
         /// Episodios que han salido pero no se descargan por no tener los subtítulos exigidos,
         /// con lo que se sabe de ellos. (El nombre es de cuando solo se exigía castellano.)
         sin_castellano: Vec<(u32, crate::subs::Subs)>,
+        /// Episodios cuyos torrents se han rechazado por seguridad.
+        #[serde(default)]
+        rechazados: Vec<(u32, Rechazo)>,
     },
 }
+
+/// Por qué no se descarga un torrent que parece malicioso. Viaja como datos, como [`Motivo`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rechazo {
+    /// El `.torrent` está dañado o no se entiende.
+    Ilegible,
+    /// Lleva un programa, script o acceso directo (el archivo).
+    Peligroso(String),
+    /// Un nombre con caracteres que lo disfrazan o que se sale de su carpeta.
+    NombreSospechoso(String),
+    /// Lleva un enlace simbólico.
+    Enlace(String),
+    SinVideo,
+    /// Ningún vídeo llega al mínimo (en MiB).
+    VideoMuyPequeño(u64),
+    /// Sobra un archivo y, sin interfaz web, no se puede dejar sin descargar.
+    NoSePuedeOmitir(String),
+    /// No cabe en el disco.
+    SinEspacio,
+}
+
+impl std::fmt::Display for Rechazo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&match self {
+            Rechazo::Ilegible => t!("el .torrent está dañado o no se entiende"),
+            Rechazo::Peligroso(n) => t!("lleva un programa o script: «%{n}»", n = n),
+            Rechazo::NombreSospechoso(n) => {
+                t!("lleva un archivo con un nombre sospechoso: «%{n}»", n = n)
+            }
+            Rechazo::Enlace(n) => t!("lleva un enlace simbólico: «%{n}»", n = n),
+            Rechazo::SinVideo => t!("no lleva ningún vídeo (mkv, mp4…)"),
+            Rechazo::VideoMuyPequeño(mb) => {
+                t!("sus vídeos no llegan a %{mb} MiB: parecen falsos", mb = mb)
+            }
+            Rechazo::NoSePuedeOmitir(n) => t!(
+                "lleva «%{n}» y sin la interfaz web de qBittorrent no se puede dejar sin descargar",
+                n = n
+            ),
+            Rechazo::SinEspacio => t!("no cabe en el disco"),
+        })
+    }
+}
+
+impl std::error::Error for Rechazo {}
 
 /// Cómo de bien va un seguimiento, para elegir el color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,9 +243,11 @@ impl EstadoRevision {
     pub fn gravedad(&self) -> Gravedad {
         match self {
             EstadoRevision::QbitNoResponde(_) | EstadoRevision::Error(_) => Gravedad::Error,
-            EstadoRevision::Revisado { sin_castellano, .. } if !sin_castellano.is_empty() => {
-                Gravedad::Aviso
-            }
+            EstadoRevision::Revisado {
+                sin_castellano,
+                rechazados,
+                ..
+            } if !sin_castellano.is_empty() || !rechazados.is_empty() => Gravedad::Aviso,
             EstadoRevision::Revisado { .. } => Gravedad::Bien,
         }
     }
@@ -212,6 +262,7 @@ impl EstadoRevision {
             EstadoRevision::Revisado {
                 descargando,
                 sin_castellano,
+                rechazados,
             } => {
                 let mut partes: Vec<String> = Vec::new();
                 if !descargando.is_empty() {
@@ -230,6 +281,16 @@ impl EstadoRevision {
                     partes.push(
                         t!(
                             "ep %{ep} salido pero %{motivo}: no se descarga",
+                            ep = ep,
+                            motivo = motivo
+                        )
+                        .into(),
+                    );
+                }
+                for (ep, motivo) in rechazados {
+                    partes.push(
+                        t!(
+                            "ep %{ep} rechazado por seguridad: %{motivo}",
                             ep = ep,
                             motivo = motivo
                         )
@@ -554,6 +615,7 @@ mod tests {
         let r = |descargando: Vec<u32>, sin_castellano| EstadoRevision::Revisado {
             descargando,
             sin_castellano,
+            rechazados: vec![],
         };
         let cast = crate::subs::Exigencia::Castellano;
         assert_eq!(r(vec![], vec![]).texto(cast), "al día");
@@ -567,6 +629,22 @@ mod tests {
         assert_eq!(
             v.texto(crate::subs::Exigencia::Ingles),
             "ep 6 salido pero sin inglés: no se descarga"
+        );
+        assert_eq!(v.gravedad(), Gravedad::Aviso);
+        // Lo guardado antes de que hubiera rechazos se sigue leyendo.
+        let viejo = r#"{"revisado":{"descargando":[],"sin_castellano":[]}}"#;
+        assert_eq!(
+            serde_json::from_str::<EstadoRevision>(viejo).unwrap(),
+            r(vec![], vec![])
+        );
+        let v = EstadoRevision::Revisado {
+            descargando: vec![],
+            sin_castellano: vec![],
+            rechazados: vec![(7, Rechazo::Peligroso("a.mkv.exe".into()))],
+        };
+        assert_eq!(
+            v.texto(cast),
+            "ep 7 rechazado por seguridad: lleva un programa o script: «a.mkv.exe»"
         );
         assert_eq!(v.gravedad(), Gravedad::Aviso);
         // Así viaja (y se guarda en la base de datos del servidor).

@@ -17,6 +17,7 @@ mod firmas;
 mod organizar;
 mod pistas;
 mod qbit;
+mod seguridad;
 mod vistos;
 mod web;
 
@@ -27,8 +28,10 @@ use anyhow::{Context, Result};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::{info, warn};
 
+use aw_comun::api::Rechazo;
 use bd::Bd;
 pub use config::{Config, ConfigQbit, generar_token};
+pub use seguridad::ConfigSeguridad;
 
 pub struct Estado {
     pub config: Config,
@@ -88,12 +91,13 @@ impl Estado {
         self.encolar(emparejar::Tarea::Buscar(clave, texto));
     }
 
-    /// Añade un torrent a qBittorrent, en `biblioteca/<carpeta>`, y vincula esa carpeta al
+    /// Revisa un torrent (ver `seguridad`; si no pasa, el error es un [`Rechazo`]) y lo añade
+    /// a qBittorrent, en `biblioteca/<carpeta>`, y vincula esa carpeta al
     /// anime para que los episodios se reconozcan al llegar.
     pub async fn descargar(&self, p: &aw_comun::api::PeticionDescarga) -> Result<()> {
         let url = p.url_torrent.trim();
         if !qbit::url_torrent_valida(url) {
-            anyhow::bail!("solo se pueden descargar torrents de nyaa.si o enlaces magnet: {url}");
+            anyhow::bail!("solo se pueden descargar torrents de nyaa.si: {url}");
         }
         let base = self
             .config
@@ -106,11 +110,24 @@ impl Estado {
             .as_deref()
             .map(qbit::nombre_carpeta)
             .filter(|s| !s.is_empty());
+        let datos = self.buscador.torrent(url).await?;
+        let revisado = seguridad::revisar(&datos, &self.config.seguridad)?;
+        // Si no se puede saber lo que queda libre, lo dirá qBittorrent.
+        if fs4::available_space(&base).is_ok_and(|libre| revisado.tamaño > libre) {
+            return Err(Rechazo::SinEspacio.into());
+        }
         let destino = match &sub {
             Some(s) => base.join(s),
             None => base,
         };
-        self.qbit.añadir(url, &destino).await?;
+        if self.qbit.interfaz_web() {
+            self.qbit
+                .añadir(&datos, &revisado, &destino, &self.config.seguridad)
+                .await?;
+        } else {
+            revisado.exigir_inofensivo()?;
+            qbit::abrir_en_qbittorrent(url, &destino).await?;
+        }
         info!("descargando {} en {}", p.url_torrent, destino.display());
         if let (Some(id), Some(_)) = (p.media_id, &sub)
             && let Ok(rel) = destino.strip_prefix(&self.config.biblioteca)
@@ -155,13 +172,14 @@ impl Servicio {
         let firmador = firmas::Firmador::new(bd.clave_firmas(firmas::Firmador::clave_nueva)?);
         let (tx, rx) = unbounded_channel();
         let qbit = qbit::Qbit::new(&config.qbittorrent);
+        let nyaa = config.nyaa.clone();
         let estado = Arc::new(Estado {
             config,
             bd,
             emparejar_tx: tx,
             emparejando: AtomicUsize::new(0),
             qbit,
-            buscador: buscador::Buscador::new(),
+            buscador: buscador::Buscador::new(nyaa),
             aviso_pistas: tokio::sync::Notify::new(),
             ffprobe: std::sync::atomic::AtomicU8::new(pistas::FFPROBE_DESCONOCIDO),
             aviso_auto: tokio::sync::Notify::new(),
@@ -227,5 +245,124 @@ impl Servicio {
         }
         axum::serve(escucha, api::rutas(estado)).await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use aw_comun::api::PeticionDescarga;
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use serde_json::json;
+
+    use super::*;
+    use crate::seguridad::pruebas;
+
+    const MB: u64 = 1 << 20;
+
+    /// Descarga `torrent` con un nyaa y un qBittorrent simulados: el resultado y lo que se le
+    /// pidió a qBittorrent.
+    async fn descargar(torrent: Vec<u8>, en_qbit: serde_json::Value) -> (Result<()>, Vec<String>) {
+        let pedido: Arc<Mutex<Vec<String>>> = Default::default();
+        let anotar = |que: &'static str| {
+            let pedido = pedido.clone();
+            post(move |cuerpo: axum::body::Bytes| async move {
+                let mut linea = que.to_string();
+                if que == "add" {
+                    let c = pruebas::campos(&cuerpo);
+                    linea += if c.contains_key("paused") {
+                        " en pausa"
+                    } else {
+                        ""
+                    };
+                } else {
+                    let c = String::from_utf8_lossy(&cuerpo).into_owned();
+                    linea += &c
+                        .split_once("&id=")
+                        .map_or(String::new(), |c| format!(" {}", c.1));
+                }
+                pedido.lock().unwrap().push(linea);
+                "Ok."
+            })
+        };
+        let rutas = Router::new()
+            .route("/api/v2/torrents/info", get(|| async { Json(json!([])) }))
+            .route(
+                "/api/v2/torrents/files",
+                get(move || async move { Json(en_qbit) }),
+            )
+            .route("/api/v2/torrents/add", anotar("add"))
+            .route("/api/v2/torrents/filePrio", anotar("prio"))
+            .route("/api/v2/torrents/start", anotar("start"))
+            .route("/api/v2/torrents/delete", anotar("delete"));
+        let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", escucha.local_addr().unwrap());
+        tokio::spawn(axum::serve(escucha, rutas).into_future());
+
+        let dir = tempfile::tempdir().unwrap();
+        let servicio = Servicio::abrir(Config {
+            biblioteca: dir.path().into(),
+            escuchar: String::new(),
+            token: "t".into(),
+            bd: dir.path().join("bd.sqlite"),
+            qbittorrent: ConfigQbit {
+                url,
+                ..Default::default()
+            },
+            seguridad: Default::default(),
+            api_anilist: None,
+            nyaa: Some(pruebas::nyaa(torrent).await),
+        })
+        .unwrap();
+        let r = servicio
+            .estado
+            .descargar(&PeticionDescarga {
+                url_torrent: "https://nyaa.si/download/1.torrent".into(),
+                carpeta: Some("Serie".into()),
+                media_id: None,
+                titulo_anime: None,
+            })
+            .await;
+        let pedido = pedido.lock().unwrap().clone();
+        (r, pedido)
+    }
+
+    #[tokio::test]
+    async fn descarga_solo_lo_seguro() {
+        // Un episodio suelto se añade tal cual.
+        let (r, pedido) = descargar(pruebas::suelto("01.mkv", 9 * MB), json!([])).await;
+        r.unwrap();
+        assert_eq!(pedido, ["add"]);
+
+        // En un lote se quita lo que sobra antes de empezar a bajar.
+        let t = pruebas::torrent("L", &[("a.txt", 9), ("01.mkv", 9 * MB), ("b.zip", 9)]);
+        let archivos = json!([
+            {"name": "L/a.txt", "size": 9, "piece_range": [0, 0]},
+            {"name": "L/01.mkv", "size": 9 * MB, "piece_range": [0, 9]},
+            {"name": "L/b.zip", "size": 9, "piece_range": [9, 9]},
+        ]);
+        let (r, pedido) = descargar(t, archivos).await;
+        r.unwrap();
+        assert_eq!(pedido, ["add en pausa", "prio 0%7C2&priority=0", "start"]);
+    }
+
+    #[tokio::test]
+    async fn lo_malicioso_no_llega_a_qbittorrent() {
+        let t = pruebas::torrent("L", &[("01.mkv", 9 * MB), ("01.mkv.exe", 9)]);
+        let (r, pedido) = descargar(t, json!([])).await;
+        assert_eq!(
+            r.unwrap_err().downcast::<Rechazo>().unwrap(),
+            Rechazo::Peligroso("01.mkv.exe".into())
+        );
+        assert!(pedido.is_empty());
+
+        let (r, pedido) = descargar(pruebas::suelto("01.mkv", 1 << 60), json!([])).await;
+        assert_eq!(
+            r.unwrap_err().downcast::<Rechazo>().unwrap(),
+            Rechazo::SinEspacio
+        );
+        assert!(pedido.is_empty());
     }
 }
