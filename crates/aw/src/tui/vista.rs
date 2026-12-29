@@ -399,9 +399,11 @@ fn dibujar_pestañas(f: &mut Frame, app: &App, area: Rect) {
 
 // ---------- tablas ----------
 
-/// La tabla de una sección y, debajo, el detalle de la fila elegida.
+/// La tabla de una sección y, debajo, el detalle de la fila elegida. En una terminal tan baja
+/// que no se leería, solo la tabla.
 fn tabla_y_detalle(area: Rect) -> [Rect; 2] {
-    Layout::vertical([Constraint::Min(5), Constraint::Length(5)]).areas(area)
+    let alto = if area.height < 5 + 3 { 0 } else { 5 };
+    Layout::vertical([Constraint::Min(5), Constraint::Length(alto)]).areas(area)
 }
 
 /// Marco de la tabla de una sección: qué se ve y los filtros puestos, arriba; abajo, qué
@@ -497,6 +499,8 @@ struct Columna {
 const MINIMO_ELASTICA: u16 = 28;
 /// Espacio entre columnas.
 const ESPACIO: u16 = 2;
+/// Con menos ancho, lo que tiene un texto corto o puede ir sin algo, va así.
+const ESTRECHO: u16 = 80;
 
 impl Columna {
     fn fija(titulo: impl Into<Line<'static>>, ancho: u16) -> Self {

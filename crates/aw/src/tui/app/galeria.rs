@@ -675,15 +675,54 @@ async fn todo_se_dibuja_a_cualquier_tamaño() {
         rust_i18n::set_locale("en");
     }
     for (nombre, mut app) in escenas() {
-        for (ancho, alto) in [(160, 45), (120, 30), (80, 24), (40, 12), (12, 4), (1, 1)] {
+        for (ancho, alto) in [
+            (160, 45),
+            (120, 30),
+            (80, 24),
+            (60, 20),
+            (40, 12),
+            (12, 4),
+            (1, 1),
+        ] {
             let mut t =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(ancho, alto)).unwrap();
             t.draw(|f| crate::tui::vista::dibujar(f, &mut app)).unwrap();
             if let Some(carpeta) = &ver
-                && ancho >= 80
+                && ancho >= 40
             {
                 guardar(carpeta, &format!("{nombre}-{ancho}"), t.backend().buffer());
             }
         }
     }
+}
+
+/// En una terminal estrecha se van las columnas que menos importan, no el título ni el valor.
+#[tokio::test]
+async fn en_estrecho_queda_lo_importante() {
+    let mut escenas: HashMap<_, _> = escenas().into_iter().collect();
+    let mut se_ve = |escena: &str, ancho, alto, textos: &[&str]| {
+        let app = escenas.get_mut(escena).unwrap();
+        let p = super::pruebas::pantalla(app, ancho, alto);
+        for t in textos {
+            assert!(p.contains(t), "{escena} a {ancho}×{alto}, sin «{t}»:\n{p}");
+        }
+    };
+    let torrent = "[Erai-raws] Dandadan 3rd";
+    let bajando = ["[Erai-raws] One Piece", "42%", "descargando"];
+    let automatica = ["Dandadan 3rd Season", "ep 10 salido"];
+    se_ve("torrents", 60, 24, &[torrent, "912"]);
+    se_ve("torrents", 60, 24, &bajando);
+    se_ve("torrents", 60, 24, &automatica);
+    se_ve("torrents", 40, 12, &["[Erai-raws] Dandad"]);
+    se_ve(
+        "calendario",
+        60,
+        20,
+        &["mañana", "18:30", "Kusuriya no Hitorigoto"],
+    );
+    se_ve("calendario", 40, 12, &["mañana", "Kusuriya no"]);
+    se_ve("buscar", 40, 12, &["Yano-kun no Futsuu"]);
+    se_ve("lista", 40, 12, &["Cowboy Bebop", "3/26"]);
+    se_ve("opciones", 40, 12, &["Sección al abrir aw", "Lista ›"]);
+    se_ve("ayuda-lista", 40, 12, &["Inicio/Fin", "cambiar de pestaña"]);
 }

@@ -653,18 +653,24 @@ fn apartados(app: &App) -> Vec<Apartado> {
 /// línea que se ve.
 pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App, scroll: &mut u16) {
     let apartados = apartados(app);
-    // La primera columna, tan ancha como la tecla más larga.
+    // La primera columna, tan ancha como la tecla más larga o, en una terminal estrecha, solo
+    // una parte: las que no quepan van en su propia línea.
+    let interior = usize::from(f.area().width).saturating_sub(4);
     let columna = apartados
         .iter()
         .flat_map(|(_, filas)| filas)
         .map(|(tecla, _)| tecla.width())
         .max()
         .unwrap_or(0);
-    // Lo que hace cada una, en las columnas que quedan: dentro del marco, con su margen, detrás
-    // de la tecla y un hueco. Con un mínimo, aunque se corte.
+    let columna = if interior < 2 * columna {
+        interior / 3
+    } else {
+        columna
+    };
+    // Lo que hace cada una, en las columnas que quedan: detrás de la tecla y un hueco. Con un
+    // mínimo, aunque se corte.
     let sangria = 2 + columna + 2;
-    let libre = usize::from(f.area().width).saturating_sub(4 + sangria);
-    let libre = libre.max(12);
+    let libre = interior.saturating_sub(sangria).max(12);
     let mut lineas: Vec<Line> = Vec::new();
     for (titulo, filas) in apartados {
         if !lineas.is_empty() {
@@ -672,14 +678,13 @@ pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App, scroll: &mut u16) {
         }
         lineas.push(Line::from(titulo).fg(ACENTO).bold());
         for (tecla, que) in filas {
-            let hueco = " ".repeat(columna - tecla.width() + 2);
             let mut que = en_lineas(&que, libre).into_iter().map(Span::raw);
-            lineas.push(Line::from(vec![
-                Span::raw("  "),
-                tecla,
-                Span::raw(hueco),
-                que.next().unwrap_or_default(),
-            ]));
+            let mut linea = Line::from(vec![Span::raw("  "), tecla]);
+            if let Some(hueco) = (sangria - 2).checked_sub(linea.width()) {
+                linea.push_span(" ".repeat(hueco + 2));
+                linea.push_span(que.next().unwrap_or_default());
+            }
+            lineas.push(linea);
             let sangria = Span::raw(" ".repeat(sangria));
             lineas.extend(que.map(|resto| Line::from(vec![sangria.clone(), resto])));
         }

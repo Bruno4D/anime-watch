@@ -54,7 +54,8 @@ impl Ajustes<'_> {
         let mut estado = TableState::new()
             .with_offset(*desde)
             .with_selected(Some(self.elegida));
-        let ancho = self.ancho as u16;
+        // En una terminal estrecha se recorta el nombre, para que se vea también el valor.
+        let ancho = (self.ancho as u16).min(interior.width * 3 / 5);
         let libre = usize::from(interior.width.saturating_sub(ancho + ESPACIO));
         let filas = self
             .filas
@@ -68,7 +69,7 @@ impl Ajustes<'_> {
                     }
                     _ => linea_recortada(valor, libre),
                 };
-                Row::new([nombre, valor])
+                Row::new([linea_recortada(nombre, ancho.into()), valor])
             });
         let tabla = Table::new(filas, [Constraint::Length(ancho), Constraint::Fill(1)])
             .column_spacing(ESPACIO)

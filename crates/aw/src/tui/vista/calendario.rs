@@ -16,6 +16,7 @@ fn dibujar_emisiones(f: &mut Frame, app: &mut App, area: Rect) {
     let c = &app.calendario;
     let ahora = aw_comun::ahora();
     let seleccion = c.tabla.selected();
+    let estrecho = area.width < ESTRECHO;
     let mut dia_anterior = None;
     let filas: Vec<_> = app
         .programados_visibles()
@@ -27,6 +28,8 @@ fn dibujar_emisiones(f: &mut Frame, app: &mut App, area: Rect) {
             let dia = c.reloj.dia(p.emision);
             let texto_dia = if dia_anterior == Some(dia) {
                 String::new()
+            } else if estrecho {
+                c.reloj.dia_corto(p.emision, ahora)
             } else {
                 c.reloj.nombre_dia(p.emision, ahora)
             };
@@ -90,8 +93,8 @@ fn dibujar_emisiones(f: &mut Frame, app: &mut App, area: Rect) {
     };
     let columnas = [
         // «mañana · miércoles 31» o «tomorrow · Wednesday 31», con la marca de la elegida.
-        Columna::fija(t!("Día"), 26),
-        Columna::fija(t!("Hora"), 5),
+        Columna::fija(t!("Día"), if estrecho { 11 } else { 26 }),
+        Columna::fija(t!("Hora"), 5).sobra(2),
         Columna::elastica(t!("Anime"), 1),
         Columna::fija(a_la_derecha("Ep"), 4),
         Columna::fija(t!("Estado"), 13).sobra(1),

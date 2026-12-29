@@ -116,6 +116,21 @@ impl Reloj {
         }
     }
 
+    /// Lo mismo con poco sitio: «hoy», «mañana», «vie 5».
+    pub fn dia_corto(&self, ts: i64, ahora: i64) -> String {
+        match self.dia(ts) - self.dia(ahora) {
+            0 => t!("hoy").into(),
+            1 => t!("mañana").into(),
+            -1 => t!("ayer").into(),
+            _ => {
+                let d = self.fecha(ts);
+                let nombre = dia(d.weekday().to_monday_zero_offset() as usize);
+                let nombre: String = nombre.chars().take(3).collect();
+                format!("{nombre} {}", d.day())
+            }
+        }
+    }
+
     /// «17:30».
     pub fn hora(&self, ts: i64) -> String {
         let z = self.local(ts);
@@ -174,6 +189,9 @@ mod tests {
         assert_eq!(r.nombre_dia(AHORA + 86400, AHORA), "mañana · jueves 3");
         assert_eq!(r.nombre_dia(AHORA - 86400, AHORA), "ayer · martes 1");
         assert_eq!(r.nombre_dia(AHORA + 3 * 86400, AHORA), "sábado 5");
+        assert_eq!(r.dia_corto(AHORA, AHORA), "hoy");
+        assert_eq!(r.dia_corto(AHORA + 86400, AHORA), "mañana");
+        assert_eq!(r.dia_corto(AHORA + 3 * 86400, AHORA), "sáb 5");
         assert_eq!(r.hora(AHORA), "18:00");
         // Las 23:30 de Madrid ya son otro día en UTC, pero no aquí.
         assert_eq!(r.dia(AHORA + 5 * 3600 + 1800), r.dia(AHORA));

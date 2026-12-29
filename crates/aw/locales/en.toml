@@ -34,9 +34,11 @@ _version = 1
 "diciembre" = "December"
 "hoy · %{nombre}" = "today · %{nombre}"
 "mañana · %{nombre}" = "tomorrow · %{nombre}"
+"mañana" = "tomorrow"
 "del %{day} al %{day2} de %{valor}" = "%{valor} %{day} to %{day2}"
 "del %{day} de %{valor} al %{day2} de %{valor2}" = "%{valor} %{day} to %{valor2} %{day2}"
 "ayer · %{nombre}" = "yesterday · %{nombre}"
+"ayer" = "yesterday"
 
 # config.rs
 "no se pudo determinar el directorio personal" = "could not determine the home directory"
@@ -571,7 +573,7 @@ _version = 1
 
 # tui/vista/calendario.rs
 "sin descargar" = "not downloaded"
-"  pendiente" = "  pending"
+"  pendiente" = "  planning"
 "Hora" = "Time"
 "semana" = "week"
 "Cargando el calendario de AniList…" = "Loading the AniList calendar…"

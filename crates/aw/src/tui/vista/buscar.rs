@@ -68,7 +68,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
         Columna::fija(a_la_derecha(t!("Eps")), 4).sobra(3),
         Columna::fija(t!("Año"), 4).sobra(1),
         Columna::fija(a_la_derecha(t!("Media")), 5).sobra(4),
-        Columna::fija(t!("En tu lista"), 18),
+        Columna::fija(t!("En tu lista"), 18).sobra(5),
     ];
     let marco = marco_tabla(app, &titulo, area.width);
     dibujar_tabla(f, area, marco, columnas, filas, &mut app.buscar.tabla);

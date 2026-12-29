@@ -65,10 +65,10 @@ fn estado_qbit(e: &str) -> Cow<'static, str> {
 
 pub(super) fn dibujar_torrents(f: &mut Frame, app: &mut App, area: Rect) {
     let num_descargas = app.torrents.descargas.len().min(5) as u16;
-    let alto_descargas = if !app.qbit_interfaz_web {
+    let nada = num_descargas == 0 && app.torrents.error_descargas.is_none();
+    // Sin sitio, que no lo ocupe un «No hay torrents».
+    let alto_descargas = if !app.qbit_interfaz_web || (nada && area.height < 24) {
         0
-    } else if num_descargas == 0 && app.torrents.error_descargas.is_none() {
-        3
     } else {
         num_descargas.max(1) + 2
     };
@@ -300,6 +300,8 @@ fn dibujar_automaticas(f: &mut Frame, app: &App, area: Rect) {
     let marco = bloque(titulo);
     let interior = marco.inner(area);
     f.render_widget(marco, area);
+    // Con poco ancho, solo de cuál es y cómo va; lo demás está en la ventana (`S`).
+    let estrecho = area.width < ESTRECHO;
     // Si no caben todas, primero las que tienen algún problema.
     let mut seguimientos: Vec<&Seguimiento> = app.seguimientos.iter().collect();
     seguimientos.sort_by_key(|s| urgencia(s));
@@ -314,19 +316,28 @@ fn dibujar_automaticas(f: &mut Frame, app: &App, area: Rect) {
                 t!("bajados: %{valor}", valor = rangos.replace(", ", ",")).into()
             };
             let (estado, color) = estado_seguimiento(s);
-            vec![
+            let mut celdas = vec![
                 format!(" {}", app.titulo_seguido(s)).into(),
                 Line::from(texto_seguimiento(s)).fg(ACENTO),
                 descargados.into(),
                 Line::from(estado).fg(color),
-            ]
+            ];
+            if estrecho {
+                celdas.drain(1..3);
+            }
+            celdas
         });
-    let medidas = [
-        Constraint::Fill(2),
-        Constraint::Length(28),
-        Constraint::Length(16),
-        Constraint::Fill(3),
-    ];
+    let (titulo, estado) = (Constraint::Fill(2), Constraint::Fill(3));
+    let medidas = if estrecho {
+        vec![titulo, estado]
+    } else {
+        vec![
+            titulo,
+            Constraint::Length(28),
+            Constraint::Length(16),
+            estado,
+        ]
+    };
     f.render_widget(tabla_a_medida(filas, &medidas, interior.width), interior);
 }
 
@@ -555,9 +566,9 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
         Columna::fija("Subs", 9),
         Columna::elastica(t!("Título"), 1),
         Columna::fija(t!("Web"), 6).sobra(1),
-        Columna::fija(a_la_derecha(t!("Tamaño")), 8),
-        Columna::fija(a_la_derecha(t!("Semillas")), 8),
-        Columna::fija(a_la_derecha(t!("Hace")), 6),
+        Columna::fija(a_la_derecha(t!("Tamaño")), 8).sobra(3),
+        Columna::fija(a_la_derecha(t!("Semillas")), 8).sobra(4),
+        Columna::fija(a_la_derecha(t!("Hace")), 6).sobra(2),
     ];
     let marco = marco_tabla(app, &titulo, area.width);
     dibujar_tabla(f, area, marco, columnas, filas, &mut app.torrents.tabla);
@@ -711,6 +722,8 @@ fn dibujar_descargas(f: &mut Frame, app: &App, area: Rect) {
         f.render_widget(Line::from(t!(" No hay torrents.")).dark_gray(), interior);
         return;
     }
+    // Con poco ancho, sin la barra: basta el tanto por ciento.
+    let estrecho = area.width < ESTRECHO;
     let filas = t.descargas.iter().take(interior.height as usize).map(|d| {
         let pct = (d.progreso * 100.0).round() as u16;
         let ancho = 16usize;
@@ -732,19 +745,23 @@ fn dibujar_descargas(f: &mut Frame, app: &App, area: Rect) {
                 t!("%{n} min", n = (eta / 60).max(1)).to_string()
             });
         }
-        vec![
+        let mut celdas = vec![
             format!(" {}", d.nombre).into(),
             Line::from(barra).fg(color),
             a_la_derecha(format!("{pct}%")),
             Line::from(info.join(" · ")).gray(),
-        ]
+        ];
+        if estrecho {
+            celdas.remove(1);
+        }
+        celdas
     });
-    let medidas = [
-        Constraint::Fill(1),
-        Constraint::Length(16),
-        Constraint::Length(4),
-        Constraint::Length(30),
-    ];
+    let (nombre, pct) = (Constraint::Fill(1), Constraint::Length(4));
+    let medidas = if estrecho {
+        vec![nombre, pct, Constraint::Length(area.width / 3)]
+    } else {
+        vec![nombre, Constraint::Length(16), pct, Constraint::Length(30)]
+    };
     f.render_widget(tabla_a_medida(filas, &medidas, interior.width), interior);
 }
 
