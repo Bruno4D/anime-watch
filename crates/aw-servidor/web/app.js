@@ -94,10 +94,12 @@ function filaAnime(a) {
   const progreso = elemento("span", { class: "progreso", textContent: `${a.progreso} / ${total}` });
   const cambiar = (delta) =>
     accion(async () => {
-      const nuevo = await api("POST", "/api/web/progreso", {
-        media_id: a.media_id,
-        progreso: a.progreso + delta,
-      });
+      const [desde, progreso] = [a.progreso, a.progreso + delta];
+      const nuevo = await api("POST", "/api/web/progreso", { media_id: a.media_id, progreso, desde });
+      // Visto en otro sitio con esta página abierta: no se ha cambiado nada.
+      if (![desde, progreso].includes(nuevo.progreso)) {
+        avisar(`«${a.titulo}» había cambiado en otro sitio: vas por el ${nuevo.progreso}.`);
+      }
       a.progreso = nuevo.progreso;
       a.estado = nuevo.estado;
       // Terminado y sin nota: ponérsela ahí mismo.

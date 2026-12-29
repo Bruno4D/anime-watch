@@ -326,9 +326,12 @@ async fn viendo(State(estado): State<Arc<Estado>>) -> Result<Response, ErrorApi>
 struct CambioProgreso {
     media_id: u64,
     progreso: i64,
+    /// El que enseñaba la página, que puede llevar rato abierta.
+    desde: Option<u32>,
 }
 
-/// Cambia el progreso de un anime de tu lista (con los cambios de estado del TUI).
+/// Cambia el progreso de un anime de tu lista (con los cambios de estado del TUI). Si había
+/// cambiado en otro sitio, solo dice cómo está: lo que se pide se contó desde un número viejo.
 async fn progreso(
     State(estado): State<Arc<Estado>>,
     Json(p): Json<CambioProgreso>,
@@ -345,7 +348,9 @@ async fn progreso(
         Ok(None) => return Ok((StatusCode::NOT_FOUND, "no está en tu lista").into_response()),
         Err(e) => return Ok(error_anilist(e)),
     };
-    if let Some(cambios) = entrada.cambiar_progreso(p.progreso) {
+    if p.desde.is_none_or(|d| d == entrada.progreso)
+        && let Some(cambios) = entrada.cambiar_progreso(p.progreso)
+    {
         entrada = match cliente.guardar(p.media_id, &cambios).await {
             Ok(e) => e,
             Err(e) => return Ok(error_anilist(e)),

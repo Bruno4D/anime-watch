@@ -224,6 +224,16 @@ async fn entrar_y_usar_la_web() {
         .unwrap();
     assert_eq!(r["progreso"], 4);
     assert_eq!(*p.progreso.lock().unwrap(), 4);
+    // Una página vieja: ya no va por el 3, así que no se toca nada y se dice por dónde va.
+    let r: Value = mismo(reqwest::Method::POST, "/api/web/progreso")
+        .json(&json!({ "media_id": 7, "progreso": 2, "desde": 3 }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r["progreso"], 4);
     let r = mismo(reqwest::Method::POST, "/api/web/progreso")
         .json(&json!({ "media_id": 7, "progreso": -1 }))
         .send()
