@@ -107,7 +107,10 @@ pub async fn ejecutar() -> Result<()> {
 async fn configurar_servidor(actual: &Config) -> Result<Modo> {
     println!(
         "{}",
-        t!("\nLa URL y el token están en /etc/aw-servidor/config.toml del servidor.")
+        t!(
+            "\nPara conectar este equipo, pide un código de vinculación en uno que ya esté conectado \
+            (`aw dispositivos codigo`). También vale el token de /etc/aw-servidor/config.toml."
+        )
     );
     let (url_actual, token_actual) = actual
         .servidor
@@ -134,9 +137,25 @@ async fn configurar_servidor(actual: &Config) -> Result<Modo> {
         } else {
             t!(" [el guardado]")
         };
-        let token = preguntar_o(&format!("Token{pista}: "), &token_actual)?;
-        if !token.is_empty() {
-            break token;
+        let escrito = preguntar_o(
+            &t!("Código de vinculación o token%{pista}: ", pista = pista),
+            &token_actual,
+        )?;
+        if escrito.is_empty() {
+            continue;
+        }
+        if !crate::servidor::es_codigo_vinculacion(&escrito) {
+            break escrito;
+        }
+        avance(&t!("Vinculando… "));
+        match Servidor::vincular_dispositivo(&url, &escrito, &crate::servidor::nombre_equipo())
+            .await
+        {
+            Ok(v) => {
+                println!("✔");
+                break v.token;
+            }
+            Err(e) => println!("✘ {e:#}"),
         }
     };
     avance(&t!("Comprobando la conexión… "));

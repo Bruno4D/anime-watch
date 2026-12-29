@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use anyhow::{Context, Result};
 use aw_comun::ahora;
 use aw_comun::anilist::InfoMedio;
-use aw_comun::api::{Alcance, Archivo, EstadoRevision, Origen, Seguimiento};
+use aw_comun::api::{Alcance, Archivo, Dispositivo, EstadoRevision, Origen, Seguimiento};
 use aw_comun::nombre::{self, Analisis};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -150,6 +150,13 @@ impl Bd {
                  nyaa_id INTEGER NOT NULL,
                  fecha INTEGER NOT NULL,
                  PRIMARY KEY (media_id, episodio)
+             );
+             CREATE TABLE IF NOT EXISTS dispositivos (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 nombre TEXT NOT NULL,
+                 huella BLOB NOT NULL UNIQUE,
+                 creado INTEGER NOT NULL,
+                 usado INTEGER
              );",
         )?;
         // Migración: título de la carpeta como alternativa al del archivo.
@@ -682,6 +689,59 @@ impl Bd {
             params![media_id, episodio, nyaa_id, ahora()],
         )?;
         Ok(())
+    }
+
+    /// Da de alta un dispositivo con la huella de su token. Devuelve su id.
+    pub fn crear_dispositivo(&self, nombre: &str, huella: &[u8]) -> Result<u64> {
+        let con = self.con();
+        con.execute(
+            "INSERT INTO dispositivos (nombre, huella, creado, usado) VALUES (?1, ?2, ?3, ?3)",
+            params![nombre, huella, ahora()],
+        )?;
+        Ok(con.last_insert_rowid() as u64)
+    }
+
+    /// Dispositivo con esa huella de token: su id y cuándo se usó por última vez.
+    pub fn dispositivo_por_huella(&self, huella: &[u8]) -> Result<Option<(u64, Option<i64>)>> {
+        Ok(self
+            .con()
+            .query_row(
+                "SELECT id, usado FROM dispositivos WHERE huella = ?1",
+                [huella],
+                |f| Ok((f.get(0)?, f.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    pub fn anotar_uso_dispositivo(&self, id: u64) -> Result<()> {
+        self.con().execute(
+            "UPDATE dispositivos SET usado = ?2 WHERE id = ?1",
+            params![id, ahora()],
+        )?;
+        Ok(())
+    }
+
+    pub fn dispositivos(&self) -> Result<Vec<Dispositivo>> {
+        let con = self.con();
+        let mut st =
+            con.prepare("SELECT id, nombre, creado, usado FROM dispositivos ORDER BY id")?;
+        let filas = st.query_map([], |f| {
+            Ok(Dispositivo {
+                id: f.get(0)?,
+                nombre: f.get(1)?,
+                creado: f.get(2)?,
+                usado: f.get(3)?,
+                actual: false,
+            })
+        })?;
+        Ok(filas.collect::<Result<_, _>>()?)
+    }
+
+    pub fn borrar_dispositivo(&self, id: u64) -> Result<bool> {
+        Ok(self
+            .con()
+            .execute("DELETE FROM dispositivos WHERE id = ?1", [id])?
+            > 0)
     }
 
     pub fn clave_de(&self, ruta: &str) -> Result<Option<String>> {

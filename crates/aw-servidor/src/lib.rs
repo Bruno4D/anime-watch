@@ -10,6 +10,7 @@ mod buscador;
 mod cabecera;
 mod config;
 mod disco;
+mod dispositivos;
 mod emparejar;
 mod escaner;
 mod organizar;
@@ -42,6 +43,8 @@ pub struct Estado {
     pub aviso_auto: tokio::sync::Notify,
     /// Turno para comprobar cabeceras de vídeo (de una en una).
     pub cabeceras: tokio::sync::Mutex<()>,
+    /// Códigos para vincular dispositivos nuevos.
+    pub codigos: dispositivos::Codigos,
 }
 
 impl Estado {
@@ -133,6 +136,7 @@ impl Servicio {
             ffprobe: std::sync::atomic::AtomicU8::new(pistas::FFPROBE_DESCONOCIDO),
             aviso_auto: tokio::sync::Notify::new(),
             cabeceras: tokio::sync::Mutex::new(()),
+            codigos: dispositivos::Codigos::default(),
         });
         Ok(Servicio {
             estado,

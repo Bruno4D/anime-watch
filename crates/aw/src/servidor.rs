@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use aw_comun::api::{
-    Archivo, Biblioteca, Borrar, Descarga, PREFIJO_API, PREFIJO_VER, PeticionDescarga,
-    PeticionOrganizar, PlanOrganizar, ResultadoBorrar, ResultadoOrganizar, Seguimiento, Vincular,
-    codificar_ruta,
+    Archivo, Biblioteca, Borrar, CodigoVinculacion, Descarga, Dispositivo, PREFIJO_API,
+    PREFIJO_VER, PeticionDescarga, PeticionOrganizar, PeticionVinculacion, PlanOrganizar,
+    ResultadoBorrar, ResultadoOrganizar, Seguimiento, Vinculado, Vincular, codificar_ruta,
 };
 use aw_comun::nyaa::Resultado;
 use aw_comun::subs::Comprobacion;
@@ -223,6 +223,85 @@ impl Servidor {
     pub async fn vincular(&self, v: &Vincular) -> Result<()> {
         self.post_vacio("/vincular", v).await
     }
+
+    pub async fn dispositivos(&self) -> Result<Vec<Dispositivo>> {
+        self.get("/dispositivos", None).await
+    }
+
+    /// Código para vincular otro dispositivo (vale una vez y caduca).
+    pub async fn codigo_vinculacion(&self) -> Result<CodigoVinculacion> {
+        self.post("/dispositivos/codigo", &(), None).await
+    }
+
+    /// Revoca un dispositivo: su token deja de valer.
+    pub async fn quitar_dispositivo(&self, id: u64) -> Result<()> {
+        self.enviar(
+            reqwest::Method::DELETE,
+            &format!("/dispositivos/{id}"),
+            None::<&()>,
+            None,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Da de alta este equipo en el servidor de `url` con un código de vinculación y devuelve
+    /// su token (no hace falta ninguno para esto).
+    pub async fn vincular_dispositivo(url: &str, codigo: &str, nombre: &str) -> Result<Vinculado> {
+        let s = Servidor::new(url, "");
+        let peticion = PeticionVinculacion {
+            codigo: codigo.to_string(),
+            nombre: nombre.to_string(),
+        };
+        let resp = s
+            .http
+            .post(format!("{}{PREFIJO_API}/dispositivos/vincular", s.url))
+            .json(&peticion)
+            .send()
+            .await
+            .context(t!("no se pudo conectar con el servidor"))?;
+        let status = resp.status();
+        if status == reqwest::StatusCode::FORBIDDEN {
+            bail!("{}", t!("el código no es válido o ha caducado; pide otro"));
+        }
+        if !status.is_success() {
+            let cuerpo = resp.text().await.unwrap_or_default();
+            bail!(
+                "{}",
+                t!(
+                    "el servidor respondió %{status}: %{cuerpo}",
+                    status = status,
+                    cuerpo = cuerpo
+                )
+            );
+        }
+        Ok(resp.json().await?)
+    }
+}
+
+/// ¿Es un código de vinculación («K7QP-3MXD») y no un token? Los tokens son mucho más largos.
+pub fn es_codigo_vinculacion(texto: &str) -> bool {
+    let texto = texto.trim();
+    let letras = texto.chars().filter(char::is_ascii_alphanumeric).count();
+    letras == 8
+        && texto.len() <= 10
+        && texto
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == ' ')
+}
+
+/// Nombre de este equipo, para la lista de dispositivos del servidor.
+pub fn nombre_equipo() -> String {
+    let equipo = std::env::var("COMPUTERNAME")
+        .ok()
+        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    match equipo {
+        Some(e) => t!("aw en %{equipo}", equipo = e).into(),
+        None => "aw".into(),
+    }
 }
 
 /// Episodios disponibles por anime: id → (episodio → archivo).
@@ -324,6 +403,15 @@ mod tests {
         assert_eq!(d[&1].len(), 2);
         assert_eq!(d[&1][&2].ruta, "[A] Frieren - 02v2 [1080p].mkv");
         assert_eq!(d[&2].keys().copied().collect::<Vec<_>>(), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn codigo_o_token() {
+        assert!(es_codigo_vinculacion("K7QP-3MXD"));
+        assert!(es_codigo_vinculacion(" k7qp3mxd "));
+        assert!(!es_codigo_vinculacion("K7QP-3MX"));
+        assert!(!es_codigo_vinculacion(&"a".repeat(48)));
+        assert!(!es_codigo_vinculacion("awd_0123"));
     }
 
     #[test]

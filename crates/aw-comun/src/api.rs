@@ -375,6 +375,43 @@ pub struct ResultadoBorrar {
     pub bytes_liberados: u64,
 }
 
+/// Un dispositivo vinculado al servidor, con su propio token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dispositivo {
+    pub id: u64,
+    pub nombre: String,
+    /// Cuándo se vinculó y cuándo se usó por última vez (segundos Unix; el uso, aproximado).
+    pub creado: i64,
+    pub usado: Option<i64>,
+    /// Es el que hace la petición.
+    #[serde(default)]
+    pub actual: bool,
+}
+
+/// Código para vincular un dispositivo nuevo: vale una vez y caduca.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodigoVinculacion {
+    /// «K7QP-3MXD».
+    pub codigo: String,
+    /// Segundos que vale.
+    pub caduca_en: u64,
+}
+
+/// Petición de un dispositivo nuevo: cambiar el código por un token suyo.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PeticionVinculacion {
+    pub codigo: String,
+    /// Para reconocerlo en la lista de dispositivos («PC del salón», «Firefox en Windows»).
+    pub nombre: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Vinculado {
+    pub id: u64,
+    /// Token del dispositivo: se enseña solo esta vez.
+    pub token: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Estado {
     pub version: String,

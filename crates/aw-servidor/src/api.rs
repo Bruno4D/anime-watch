@@ -4,11 +4,11 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use aw_comun::api::{
-    Alcance, Biblioteca, Borrar, Estado as EstadoApi, PREFIJO_API, PREFIJO_VER, ResultadoBorrar,
-    Seguimiento, Vincular,
+    Alcance, Biblioteca, Borrar, CodigoVinculacion, Dispositivo, Estado as EstadoApi, PREFIJO_API,
+    PREFIJO_VER, PeticionVinculacion, ResultadoBorrar, Seguimiento, Vinculado, Vincular,
 };
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Path, Query, Request, State},
     http::{StatusCode, header},
     middleware::{self, Next},
@@ -21,6 +21,7 @@ use tower_http::trace::TraceLayer;
 use crate::Estado;
 use crate::bd::Regla;
 use crate::cabecera;
+use crate::dispositivos::{self, Identidad};
 
 pub fn rutas(estado: Arc<Estado>) -> Router {
     let api = Router::new()
@@ -36,30 +37,115 @@ pub fn rutas(estado: Arc<Estado>) -> Router {
         .route("/seguimientos", get(seguimientos).post(seguir))
         .route("/organizar/plan", post(organizar_plan))
         .route("/organizar", post(organizar))
-        .route("/seguimientos/{id}", delete(dejar_de_seguir));
-    Router::new()
+        .route("/seguimientos/{id}", delete(dejar_de_seguir))
+        .route("/dispositivos", get(dispositivos))
+        .route("/dispositivos/codigo", post(codigo_vinculacion))
+        .route("/dispositivos/{id}", delete(quitar_dispositivo));
+    let protegido = Router::new()
         .nest(PREFIJO_API, api)
         .nest_service(PREFIJO_VER, ServeDir::new(&estado.config.biblioteca))
-        .layer(middleware::from_fn_with_state(estado.clone(), autenticar))
+        .layer(middleware::from_fn_with_state(estado.clone(), autenticar));
+    // Lo único sin token: cambiar un código de vinculación por uno.
+    let publico = Router::new().route(
+        &format!("{PREFIJO_API}/dispositivos/vincular"),
+        post(vincular_dispositivo),
+    );
+    publico
+        .merge(protegido)
         .layer(TraceLayer::new_for_http())
         .with_state(estado)
 }
 
-/// Comparación en tiempo constante para no filtrar el token por tiempos de respuesta.
-fn iguales(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
-async fn autenticar(State(estado): State<Arc<Estado>>, req: Request, next: Next) -> Response {
+async fn autenticar(State(estado): State<Arc<Estado>>, mut req: Request, next: Next) -> Response {
     let token = req
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
-    match token {
-        Some(t) if iguales(t.as_bytes(), estado.config.token.as_bytes()) => next.run(req).await,
+    match token.map(|t| identificar(&estado, t)) {
+        Some(Ok(Some(quien))) => {
+            req.extensions_mut().insert(quien);
+            next.run(req).await
+        }
+        Some(Err(e)) => ErrorApi(e).into_response(),
         _ => (StatusCode::UNAUTHORIZED, "token no válido").into_response(),
     }
+}
+
+/// De quién es un token: el maestro de la configuración o el de un dispositivo vinculado.
+fn identificar(estado: &Estado, token: &str) -> anyhow::Result<Option<Identidad>> {
+    if dispositivos::iguales(token.as_bytes(), estado.config.token.as_bytes()) {
+        return Ok(Some(Identidad::Maestro));
+    }
+    if !dispositivos::parece_token(token) {
+        return Ok(None);
+    }
+    let Some((id, usado)) = estado
+        .bd
+        .dispositivo_por_huella(&dispositivos::huella(token))?
+    else {
+        return Ok(None);
+    };
+    // El último uso, con precisión de minutos: no escribir en cada petición.
+    if usado.is_none_or(|u| aw_comun::ahora() - u >= 60) {
+        estado.bd.anotar_uso_dispositivo(id)?;
+    }
+    Ok(Some(Identidad::Dispositivo(id)))
+}
+
+async fn vincular_dispositivo(
+    State(estado): State<Arc<Estado>>,
+    Json(p): Json<PeticionVinculacion>,
+) -> Result<Response, ErrorApi> {
+    // El nombre antes que el código, para no gastarlo por un nombre mal escrito.
+    let Some(nombre) = dispositivos::limpiar_nombre(&p.nombre) else {
+        return Ok((StatusCode::BAD_REQUEST, "falta el nombre del dispositivo").into_response());
+    };
+    if !estado.codigos.canjear(&p.codigo) {
+        tracing::warn!("intento de vincular «{nombre}» con un código no válido");
+        return Ok((StatusCode::FORBIDDEN, "código no válido o caducado").into_response());
+    }
+    let token = dispositivos::nuevo_token()?;
+    let id = estado
+        .bd
+        .crear_dispositivo(&nombre, &dispositivos::huella(&token))?;
+    tracing::info!("dispositivo vinculado: «{nombre}» ({id})");
+    Ok(Json(Vinculado { id, token }).into_response())
+}
+
+async fn codigo_vinculacion(
+    State(estado): State<Arc<Estado>>,
+    Extension(quien): Extension<Identidad>,
+) -> Result<Json<CodigoVinculacion>, ErrorApi> {
+    let codigo = estado.codigos.nuevo()?;
+    tracing::info!("código de vinculación pedido por {quien:?}");
+    Ok(Json(CodigoVinculacion {
+        codigo,
+        caduca_en: dispositivos::DURACION_CODIGO.as_secs(),
+    }))
+}
+
+async fn dispositivos(
+    State(estado): State<Arc<Estado>>,
+    Extension(quien): Extension<Identidad>,
+) -> Result<Json<Vec<Dispositivo>>, ErrorApi> {
+    let mut v = estado.bd.dispositivos()?;
+    for d in &mut v {
+        d.actual = quien == Identidad::Dispositivo(d.id);
+    }
+    Ok(Json(v))
+}
+
+async fn quitar_dispositivo(
+    State(estado): State<Arc<Estado>>,
+    Path(id): Path<u64>,
+) -> Result<StatusCode, ErrorApi> {
+    Ok(if estado.bd.borrar_dispositivo(id)? {
+        tracing::info!("dispositivo {id} revocado");
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    })
 }
 
 struct ErrorApi(anyhow::Error);

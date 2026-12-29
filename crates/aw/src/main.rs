@@ -58,6 +58,12 @@ enum Orden {
         #[arg(allow_hyphen_values = true)]
         episodio: String,
     },
+    /// Dispositivos vinculados al servidor: los lista, crea un código para vincular otro o
+    /// quita uno.
+    Dispositivos {
+        #[command(subcommand)]
+        orden: Option<OrdenDispositivos>,
+    },
     /// Sirve la biblioteca sin interfaz: como servidor aparte con `--config`, o el del modo
     /// local (`[local]`) para dejarlo en segundo plano.
     Servidor {
@@ -66,6 +72,17 @@ enum Orden {
         config: Option<PathBuf>,
         #[command(subcommand)]
         orden: Option<OrdenServidor>,
+    },
+}
+
+#[derive(Subcommand)]
+enum OrdenDispositivos {
+    /// Crea un código para vincular otro dispositivo (vale 10 minutos y una sola vez).
+    Codigo,
+    /// Quita un dispositivo: su token deja de valer.
+    Quitar {
+        /// Su número en la lista (`aw dispositivos`).
+        id: u64,
     },
 }
 
@@ -122,6 +139,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Some(Orden::Servidor { config, orden }) => servidor(config, orden).await,
+        Some(Orden::Dispositivos { orden }) => dispositivos(orden).await,
         Some(Orden::Login) => login().await,
         Some(Orden::Logout) => {
             if Sesion::borrar()? {
@@ -159,6 +177,65 @@ async fn conexion(mut config: Config) -> Result<Config> {
     }
     config.servidor = Some(local::conectar(&local).await?);
     Ok(config)
+}
+
+/// `aw dispositivos`: los dispositivos vinculados al servidor configurado.
+async fn dispositivos(orden: Option<OrdenDispositivos>) -> Result<()> {
+    let config = conexion(Config::cargar()?).await?;
+    let Some(s) = config.servidor else {
+        bail!(
+            "{}",
+            t!("no hay ningún servidor configurado; ejecuta `aw configurar`")
+        );
+    };
+    let servidor = servidor::Servidor::new(&s.url, &s.token);
+    match orden {
+        Some(OrdenDispositivos::Codigo) => {
+            let c = servidor.codigo_vinculacion().await?;
+            println!(
+                "{}",
+                t!(
+                    "Código de vinculación: %{codigo}\nVale %{minutos} minutos y una sola vez. Escríbelo en el \
+                     dispositivo nuevo (`aw configurar` o la web).",
+                    codigo = c.codigo,
+                    minutos = c.caduca_en / 60
+                )
+            );
+        }
+        Some(OrdenDispositivos::Quitar { id }) => {
+            servidor.quitar_dispositivo(id).await?;
+            println!(
+                "{}",
+                t!("Dispositivo %{id} quitado: su token ya no vale.", id = id)
+            );
+        }
+        None => {
+            let lista = servidor.dispositivos().await?;
+            if lista.is_empty() {
+                println!(
+                    "{}",
+                    t!(
+                        "No hay dispositivos vinculados. Crea un código con `aw dispositivos codigo`."
+                    )
+                );
+            }
+            for d in lista {
+                let usado = d.usado.map_or_else(|| "—".to_string(), textos::fecha_hora);
+                let este = if d.actual { t!(" (este)") } else { "".into() };
+                println!(
+                    "{:>4}  {}{este}\n      {}",
+                    d.id,
+                    d.nombre,
+                    t!(
+                        "vinculado el %{creado} · último uso %{usado}",
+                        creado = textos::fecha_hora(d.creado),
+                        usado = usado
+                    )
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `aw servidor`: sirve la biblioteca hasta que lo paren.

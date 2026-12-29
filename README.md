@@ -164,6 +164,20 @@ token = "el token de /etc/aw-servidor/config.toml"
 # umbral_visto = 0.85        # a partir del 85 % el episodio cuenta como visto
 ```
 
+### Dispositivos
+
+Cada equipo o navegador conectado al servidor puede tener su propio token, que se quita sin
+tocar los demás. Para conectar uno nuevo:
+
+1. En un equipo ya conectado: `aw dispositivos codigo`. Da un código como `K7QP-3MXD`, que
+   vale 10 minutos y una sola vez.
+2. En el nuevo: `aw configurar`, la URL del servidor y ese código (en lugar del token).
+
+`aw dispositivos` los lista y `aw dispositivos quitar <número>` revoca uno al momento. El
+servidor solo guarda la huella (SHA-256) de cada token, y diez códigos erróneos seguidos anulan
+los que haya activos. El token de `/etc/aw-servidor/config.toml` sigue valiendo para todo: es el
+maestro y no se puede revocar salvo cambiándolo ahí.
+
 ## Órdenes
 
 | Orden | Qué hace |
@@ -174,6 +188,7 @@ token = "el token de /etc/aw-servidor/config.toml"
 | `aw servidor` | Modo local: el servidor sin interfaz (lo usa `aw-local.service`) |
 | `aw servidor -c <config>` | Servidor aparte (lo usa `aw-servidor.service` en el servidor) |
 | `aw servidor token` | Genera un token para la configuración del servidor |
+| `aw dispositivos [codigo \| quitar <n>]` | Dispositivos vinculados al servidor (ver [Dispositivos](#dispositivos)) |
 | `aw lista [-e pendiente]` | Lista por terminal (por defecto «viendo») |
 | `aw progreso frieren +1` | Cambia el progreso (`+N`, `-N` o número exacto) |
 
