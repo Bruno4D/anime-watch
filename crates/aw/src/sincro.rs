@@ -11,6 +11,10 @@
 //! Si AniList no responde, se vuelve a intentar cada vez más de tarde en tarde: cargar la lista,
 //! si es lo que falló, y enviar lo pendiente.
 //!
+//! La lista se vuelve a leer cada poco: con aw abierto puede cambiar en otro sitio (la web, otro
+//! equipo, la página de AniList), y sumar un episodio a un progreso viejo lo haría retroceder. Lo
+//! que se cambie mientras llega es más nuevo que lo que llega, y manda.
+//!
 //! También recuerda cómo estaba cada anime antes de los últimos cambios de esta sesión, para
 //! deshacerlos: deshacer es un cambio más, que se envía igual.
 
@@ -27,6 +31,8 @@ const ESPERA_ENVIO: Duration = Duration::from_millis(1200);
 const ESPERA_REINTENTO: Duration = Duration::from_secs(15);
 /// …hasta esta.
 const ESPERA_MAXIMA: Duration = Duration::from_secs(300);
+/// Cada cuánto se vuelve a leer la lista, en segundos.
+const VALIDEZ: i64 = 10 * 60;
 /// Cuántos cambios se pueden deshacer.
 const MAX_DESHACER: usize = 20;
 
@@ -106,6 +112,11 @@ pub struct MiLista {
     en_disco: Option<HashMap<u64, Cambios>>,
     /// Cargando la lista entera.
     pub cargando: bool,
+    /// Lo que AniList ha confirmado mientras se carga: más nuevo que lo que va a llegar. None: ya
+    /// no está en la lista.
+    durante_la_carga: HashMap<u64, Option<Entrada>>,
+    /// Cuándo se leyó de AniList (marca Unix, que cuenta también lo que el equipo duerma).
+    leida: Option<i64>,
     /// No se pudo cargar la última vez: hay que volver a intentarlo.
     sin_cargar: bool,
     caida: Option<Caida>,
@@ -132,7 +143,7 @@ impl MiLista {
             en_disco: Some(guardados),
             ..Default::default()
         };
-        l.aplicar_pendientes_locales();
+        l.aplicar_sin_confirmar();
         l
     }
 
@@ -303,6 +314,10 @@ impl MiLista {
                 return Guardado::Quitar(entrada.id);
             }
             Ok(entrada) => {
+                if self.cargando {
+                    self.durante_la_carga
+                        .insert(media_id, Some(entrada.clone()));
+                }
                 // Si mientras tanto hubo más cambios locales, se conserva la versión local.
                 if !self.pendientes.contains_key(&media_id) {
                     match self.entrada_mut(media_id) {
@@ -338,10 +353,22 @@ impl MiLista {
 
     // ---------- la lista entera ----------
 
-    /// ¿Toca volver a cargar la lista, porque la última vez no se pudo?
+    /// ¿Toca volver a cargar la lista, porque la última vez no se pudo o ya es vieja?
     pub fn por_cargar(&self, ahora: Instant) -> bool {
         let esperando = self.caida.as_ref().is_some_and(|c| ahora < c.hasta);
-        self.sin_cargar && !self.cargando && !esperando
+        (self.sin_cargar || self.mas_vieja_que(VALIDEZ)) && !self.cargando && !esperando
+    }
+
+    /// ¿Se leyó de AniList hace tantos segundos o más? (No, si aún no se ha leído.)
+    pub fn mas_vieja_que(&self, segundos: i64) -> bool {
+        self.leida
+            .is_some_and(|l| aw_comun::ahora() - l >= segundos)
+    }
+
+    /// Como si se hubiera leído hace tantos segundos.
+    #[cfg(test)]
+    pub fn envejecer(&mut self, segundos: i64) {
+        self.leida = Some(aw_comun::ahora() - segundos);
     }
 
     /// No se ha podido cargar: se sigue viendo la que había. ¿Es nuevo (hasta ahora AniList
@@ -349,29 +376,37 @@ impl MiLista {
     pub fn no_recibida(&mut self, e: &anilist::Error) -> bool {
         self.cargando = false;
         self.sin_cargar = true;
+        self.durante_la_carga.clear();
         self.ha_fallado(e).1
     }
 
-    /// La lista recién descargada, con los cambios aún no enviados aplicados encima.
+    /// La lista recién descargada, con los cambios de aquí que aún no tenga aplicados encima.
     pub fn recibida(&mut self, entradas: Vec<Entrada>) {
         self.cargando = false;
         self.sin_cargar = false;
+        self.leida = Some(aw_comun::ahora());
         self.responde();
         self.entradas = entradas;
-        self.aplicar_pendientes_locales();
+        for (id, entrada) in std::mem::take(&mut self.durante_la_carga) {
+            self.entradas.retain(|e| e.media.id != id);
+            self.entradas.extend(entrada);
+        }
+        self.aplicar_sin_confirmar();
         let _ = config::guardar_cache_lista(&self.entradas);
     }
 
-    fn aplicar_pendientes_locales(&mut self) {
+    /// Pone encima de la lista los cambios que AniList aún no ha confirmado.
+    fn aplicar_sin_confirmar(&mut self) {
+        let cambios = self.sin_confirmar();
         for e in &mut self.entradas {
-            if let Some(p) = self.pendientes.get(&e.media.id) {
-                if let Some(v) = p.cambios.progreso {
+            if let Some(c) = cambios.get(&e.media.id) {
+                if let Some(v) = c.progreso {
                     e.progreso = v;
                 }
-                if let Some(v) = p.cambios.estado {
+                if let Some(v) = c.estado {
                     e.estado = v;
                 }
-                if let Some(v) = p.cambios.puntuacion {
+                if let Some(v) = c.puntuacion {
                     e.puntuacion = f64::from(v);
                 }
             }
@@ -419,6 +454,9 @@ impl MiLista {
                 // No estaba: se quita.
                 self.pendientes.remove(&id);
                 self.por_quitar.insert(id);
+                if self.cargando {
+                    self.durante_la_carga.insert(id, None);
+                }
                 let (titulo, borrar) = match self.entradas.iter().position(|e| e.media.id == id) {
                     Some(i) => {
                         let e = self.entradas.remove(i);
@@ -596,6 +634,69 @@ mod tests {
         let r = l.guardado(1, juntos, Err(anilist::Error::Api("no".into())));
         assert!(matches!(r, Guardado::Rechazado(_)));
         assert!(l.al_dia());
+    }
+
+    #[test]
+    fn se_vuelve_a_leer_cada_poco() {
+        let mut l = mi_lista();
+        let toca = |l: &MiLista| l.por_cargar(Instant::now());
+        assert!(!toca(&l), "la primera vez la pide quien la usa");
+        l.recibida(mi_lista().entradas);
+        assert!(!toca(&l));
+        l.envejecer(VALIDEZ);
+        assert!(toca(&l));
+        l.cargando = true;
+        assert!(!toca(&l), "ya se está cargando");
+        l.recibida(mi_lista().entradas);
+        assert!(!toca(&l));
+    }
+
+    #[test]
+    fn lo_cambiado_mientras_se_carga_es_mas_nuevo() {
+        let de = |id, progreso| Entrada {
+            progreso,
+            ..entrada(id, "X")
+        };
+        let mut l = MiLista {
+            entradas: vec![de(1, 5), de(2, 5), de(3, 5)],
+            cargando: true,
+            ..Default::default()
+        };
+        // Confirmado antes de que llegue la lista, y uno nuevo.
+        l.sumar_progreso(1, 1).unwrap();
+        l.cambiar_estado(9, Estado::Current, None).unwrap();
+        for (id, c) in l.por_enviar(mas_tarde(), true) {
+            let progreso = c.progreso.unwrap_or(0);
+            l.guardado(id, c, Ok(de(id, progreso)));
+        }
+        // En camino, y sin enviar.
+        l.sumar_progreso(2, 1).unwrap();
+        let (_, en_camino) = l.por_enviar(mas_tarde(), true).remove(0);
+        l.sumar_progreso(3, 1).unwrap();
+        // La lista se leyó antes que todo eso, pero trae algo cambiado en otro sitio.
+        l.recibida(vec![de(1, 5), de(2, 5), de(3, 5), de(4, 7)]);
+        let progreso = |l: &MiLista, id| l.entrada(id).map(|e| e.progreso);
+        for (id, p) in [(1, 6), (2, 6), (3, 6), (4, 7), (9, 0)] {
+            assert_eq!(progreso(&l, id), Some(p), "el {id}");
+        }
+        l.guardado(2, en_camino, Ok(de(2, 6)));
+        // La siguiente ya lo trae todo: no se guarda nada de antes.
+        l.recibida(vec![de(1, 8), de(2, 6), de(3, 5)]);
+        assert_eq!(progreso(&l, 1), Some(8));
+        assert_eq!(progreso(&l, 3), Some(6), "sigue sin enviarse");
+        assert_eq!(progreso(&l, 9), None);
+    }
+
+    #[test]
+    fn lo_que_se_quita_mientras_se_carga_no_vuelve() {
+        let mut l = mi_lista();
+        l.cambiar_estado(9, Estado::Current, None).unwrap();
+        let (id, c) = l.por_enviar(mas_tarde(), true).remove(0);
+        l.guardado(id, c, Ok(entrada(9, "Nuevo")));
+        l.cargando = true;
+        assert!(matches!(l.deshacer(), Some(Deshecho::Quitado { .. })));
+        l.recibida(vec![entrada(1, "Uno"), entrada(9, "Nuevo")]);
+        assert!(l.entrada(1).is_some() && l.entrada(9).is_none());
     }
 
     #[test]

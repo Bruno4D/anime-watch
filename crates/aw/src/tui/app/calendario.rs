@@ -180,6 +180,16 @@ impl App {
         }
     }
 
+    /// Ha llegado tu lista: se pide la semana si esperaba a tenerla o no se pudo cargar y, si se
+    /// está viendo, se pone al día (con aw abierto se queda vieja, o empieza otra).
+    pub(super) fn poner_al_dia_calendario(&mut self) {
+        if let Some(Carga::Cargando | Carga::Error(_)) = self.calendario.datos {
+            self.pedir_calendario();
+        } else if self.seccion == Seccion::Calendario {
+            self.entrar_en_calendario();
+        }
+    }
+
     pub(super) fn pedir_calendario(&mut self) {
         self.calendario.pedir_en = None;
         let ids: Vec<u64> = self
@@ -438,6 +448,29 @@ mod tests_dibujo {
         pulsar(&mut app, KeyCode::Enter);
         assert_eq!(app.ficha().map(|f| f.media_id), Some(1));
         pantalla(&mut app, 40, 10);
+    }
+
+    #[tokio::test]
+    async fn se_pone_al_dia_con_la_lista() {
+        let mut app = app_con(Default::default());
+        app.mi_lista.entradas = vec![entrada(1, "Frieren")];
+        pulsar(&mut app, KeyCode::F(5));
+        let n = app.calendario.peticion;
+        app.calendario_recibido(n, Ok(vec![]));
+        let llega_la_lista = |app: &mut App| {
+            app.recibir(Mensaje::Lista(Ok(vec![entrada(1, "Frieren")])));
+            app.calendario.peticion
+        };
+        assert_eq!(llega_la_lista(&mut app), n, "recién pedida");
+        // Empieza otra semana (o ya es vieja).
+        app.calendario.cache.clear();
+        assert!(llega_la_lista(&mut app) > n);
+        // En otra sección, no hace falta.
+        app.calendario_recibido(app.calendario.peticion, Ok(vec![]));
+        app.calendario.cache.clear();
+        pulsar(&mut app, KeyCode::F(1));
+        let n = app.calendario.peticion;
+        assert_eq!(llega_la_lista(&mut app), n);
     }
 
     #[tokio::test]

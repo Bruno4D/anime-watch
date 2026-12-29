@@ -68,6 +68,8 @@ pub use torrents::{
 
 /// Tiempo máximo esperando a que terminen los envíos al salir.
 const ESPERA_SALIDA: Duration = Duration::from_secs(8);
+/// Sin pulsar nada durante estos segundos, al volver se relee tu lista.
+const AUSENCIA: i64 = 2 * 60;
 
 pub enum Mensaje {
     Lista(Result<Vec<Entrada>, anilist::Error>),
@@ -356,6 +358,8 @@ pub struct App {
 
     /// Se ha pedido volver a cargar la lista: si falla, hay que decirlo.
     recarga_pedida: bool,
+    /// Cuándo se pulsó la última tecla (marca Unix).
+    ultima_tecla: i64,
     /// Cuántos se están quitando de tu lista en AniList.
     quitando: usize,
 
@@ -432,6 +436,7 @@ impl App {
             guardar_config: false,
             aviso: None,
             recarga_pedida: false,
+            ultima_tecla: aw_comun::ahora(),
             quitando: 0,
             saliendo: None,
             forzar_salida: false,
@@ -750,9 +755,7 @@ impl App {
     /// Ha llegado la lista: AniList responde. Se pide lo que esperaba a tenerla o no se pudo
     /// cargar.
     fn repetir_lo_que_fallo(&mut self) {
-        if let Some(Carga::Cargando | Carga::Error(_)) = self.calendario.datos {
-            self.pedir_calendario();
-        }
+        self.poner_al_dia_calendario();
         if self.buscar.error.is_some() {
             self.repetir_busqueda();
         }
@@ -1074,6 +1077,11 @@ impl App {
             self.salir();
             return;
         }
+        // Mientras no estabas puede haber cambiado en otro sitio.
+        let antes = std::mem::replace(&mut self.ultima_tecla, aw_comun::ahora());
+        if self.ultima_tecla - antes >= AUSENCIA && self.mi_lista.mas_vieja_que(AUSENCIA) {
+            self.refrescar();
+        }
         // Al seguir a lo tuyo, vuelven las teclas.
         let ahora = Instant::now();
         if self.aviso.as_ref().is_some_and(|a| a.leido <= ahora) {
@@ -1349,6 +1357,25 @@ mod tests {
 
     fn caido() -> Mensaje {
         Mensaje::Lista(Err(anilist::Error::Caido(503)))
+    }
+
+    #[tokio::test]
+    async fn al_volver_se_relee_la_lista() {
+        let mut app = app();
+        app.recibir(Mensaje::Lista(Ok(vec![
+            entrada(1, "Alfa"),
+            entrada(3, "Gamma"),
+        ])));
+        let mut releida = |ausente: i64, vieja: i64| {
+            app.mi_lista.cargando = false;
+            app.ultima_tecla = aw_comun::ahora() - ausente;
+            app.mi_lista.envejecer(vieja);
+            pulsar(&mut app, KeyCode::Down);
+            app.mi_lista.cargando
+        };
+        assert!(!releida(0, 5 * AUSENCIA), "sin haberse ido");
+        assert!(!releida(5 * AUSENCIA, 10), "recién leída");
+        assert!(releida(AUSENCIA, AUSENCIA));
     }
 
     #[tokio::test]

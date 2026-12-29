@@ -397,6 +397,9 @@ Los cambios se agrupan y se envían a AniList al cabo de ~1 s. Si no responde, s
 cuántos cambios quedan sin guardar. Los que falten al salir, aunque sea cerrando la ventana, se
 guardan en `~/.cache/aw/pendientes.json` y se envían la próxima vez.
 
+La lista se vuelve a leer sola cada 10 minutos, y al volver a aw después de un rato, por si ha cambiado
+en otro sitio: la web de aw, otro equipo o la página de AniList.
+
 ### Biblioteca
 
 Los archivos del servidor, en dos pestañas: **Sin identificar** (si queda alguno, es la que se ve al
