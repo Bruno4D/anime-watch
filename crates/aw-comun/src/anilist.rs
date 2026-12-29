@@ -70,22 +70,30 @@ impl Estado {
     ];
 
     pub fn nombre(self) -> Cow<'static, str> {
+        self.nombre_en(&rust_i18n::locale())
+    }
+
+    fn nombre_en(self, idioma: &str) -> Cow<'static, str> {
         match self {
-            Estado::Current => t!("Viendo"),
-            Estado::Planning => t!("Pendiente"),
-            Estado::Completed => t!("Completado"),
-            Estado::Paused => t!("En pausa"),
-            Estado::Dropped => t!("Abandonado"),
-            Estado::Repeating => t!("Reviendo"),
+            Estado::Current => t!("Viendo", locale = idioma),
+            Estado::Planning => t!("Pendiente", locale = idioma),
+            Estado::Completed => t!("Completado", locale = idioma),
+            Estado::Paused => t!("En pausa", locale = idioma),
+            Estado::Dropped => t!("Abandonado", locale = idioma),
+            Estado::Repeating => t!("Reviendo", locale = idioma),
         }
     }
 
-    /// Nombre aceptado en la línea de comandos.
+    /// El que se escribe en la línea de comandos: en español o en inglés, esté como esté aw, o
+    /// como lo llama AniList («current»).
     pub fn desde_texto(s: &str) -> Option<Estado> {
-        let s = s.to_lowercase();
-        Self::TODOS
-            .into_iter()
-            .find(|e| e.nombre().to_lowercase() == s || format!("{e:?}").to_lowercase() == s)
+        let s = s.trim().to_lowercase();
+        Self::TODOS.into_iter().find(|e| {
+            ["es", "en"]
+                .iter()
+                .any(|idioma| e.nombre_en(idioma).to_lowercase() == s)
+                || format!("{e:?}").to_lowercase() == s
+        })
     }
 }
 
@@ -1185,6 +1193,16 @@ mod tests {
                 ..Default::default()
             },
         }
+    }
+
+    #[test]
+    fn estados_por_su_nombre_en_los_dos_idiomas() {
+        for texto in ["viendo", "Watching", "current"] {
+            assert_eq!(Estado::desde_texto(texto), Some(Estado::Current), "{texto}");
+        }
+        assert_eq!(Estado::desde_texto("En pausa"), Some(Estado::Paused));
+        assert_eq!(Estado::desde_texto("paused"), Some(Estado::Paused));
+        assert_eq!(Estado::desde_texto("visto"), None);
     }
 
     #[test]

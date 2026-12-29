@@ -174,7 +174,7 @@ async fn comprobar_servidor(
     }
     if estado.sin_identificar > 0 {
         i.aviso(t!(
-            "%{n} archivo(s) sin identificar: míralos en la Biblioteca del TUI",
+            "%{n} archivo(s) sin identificar: míralos en la Biblioteca (`aw`)",
             n = estado.sin_identificar
         ));
     }

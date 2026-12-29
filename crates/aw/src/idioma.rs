@@ -134,9 +134,9 @@ mod traducciones {
 
     /// Cada texto del código tiene traducción al inglés (con los mismos huecos) y no sobra
     /// ninguna: al cambiar un texto en español hay que cambiar su clave en `en.toml`.
-    fn comprobar(crate_dir: &str) {
+    fn comprobar(crate_dir: &str, otros: Vec<String>) {
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join(crate_dir);
-        let mut codigo = BTreeSet::new();
+        let mut codigo = BTreeSet::from_iter(otros);
         claves(&base.join("src"), &mut codigo);
         let en: BTreeMap<String, toml::Value> =
             toml::from_str(&std::fs::read_to_string(base.join("locales/en.toml")).unwrap())
@@ -165,8 +165,10 @@ mod traducciones {
 
     #[test]
     fn todo_traducido_al_ingles() {
-        comprobar(".");
-        comprobar("../aw-comun");
+        use clap::CommandFactory;
+        let ayuda = crate::textos_de_la_ayuda(&crate::Cli::command());
+        comprobar(".", ayuda);
+        comprobar("../aw-comun", Vec::new());
     }
 
     #[test]

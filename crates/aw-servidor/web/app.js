@@ -147,14 +147,14 @@ function filaAnime(a) {
 }
 
 function textoNota(a) {
-  return a.puntuacion ? `nota ${(a.puntuacion / 10).toLocaleString("es")}` : null;
+  return a.puntuacion ? `nota ${a.puntuacion / 10}` : null;
 }
 
 // Fila de un anime recién terminado: pedir la nota.
 function filaNota(a) {
   const campo = elemento("input", {
-    type: "number", min: "0", max: "10", step: "0.5", required: true,
-    placeholder: "0-10", ariaLabel: "Nota de 0 a 10", class: "campo-nota",
+    type: "number", min: "0", max: "10", step: "any", required: true,
+    placeholder: "0–10", ariaLabel: "Nota de 0 a 10", class: "campo-nota",
   });
   const fila = elemento(
     "li",
@@ -163,7 +163,7 @@ function filaNota(a) {
       "div",
       { class: "cabecera" },
       elemento("span", { class: "nombre", textContent: a.titulo }),
-      elemento("span", { class: "etiqueta", textContent: "Completado · Puntuar" }),
+      elemento("span", { class: "etiqueta", textContent: "completado" }),
     ),
     elemento(
       "form",
@@ -344,7 +344,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }),
   );
 
-  // Al volver de mpv, el progreso puede haber cambiado.
+  // Al volver del reproductor, el progreso puede haber cambiado.
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && actual === "viendo" && $("entrar").hidden) {
       ir("viendo");

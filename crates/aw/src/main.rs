@@ -68,15 +68,15 @@ enum Orden {
     Vincular,
     /// Abre la web del servidor en el navegador, ya dentro.
     Web,
-    /// Comprueba que todo está listo (AniList, servidor, mpv, enlaces) y dice cómo arreglar
-    /// lo que falle.
+    /// Comprueba que todo está listo (AniList, servidor, reproductor, enlaces) y dice cómo
+    /// arreglar lo que falle.
     #[command(display_order = 100)]
     Diagnostico,
     /// Reproduce un episodio desde un enlace `aw://ver/<anime>/<episodio>` (lo usa el
     /// navegador, no hace falta escribirla).
     #[command(hide = true)]
     Abrir { enlace: String },
-    /// Hace que los enlaces `aw://` de la web abran los episodios en mpv con este aw.
+    /// Hace que los enlaces `aw://` de la web abran los episodios con este aw.
     Enlaces {
         #[command(subcommand)]
         orden: Option<OrdenEnlaces>,
@@ -125,9 +125,9 @@ enum OrdenServidor {
     Escanear,
 }
 
-/// La ayuda de clap viene en inglés («Usage», «Commands», «Print help»): se traduce en todas
-/// las órdenes.
-fn en_castellano(orden: clap::Command) -> clap::Command {
+/// La ayuda, en el idioma de aw: lo que pone clap viene en inglés («Usage», «Print help») y lo
+/// de las órdenes, en español. `ruta` es la orden con las que lleva delante («aw enlaces»).
+fn traducida(orden: clap::Command, ruta: &str) -> clap::Command {
     let tiene_ordenes = orden.has_subcommands();
     let mut orden = orden
         .help_template(format!(
@@ -136,14 +136,14 @@ fn en_castellano(orden: clap::Command) -> clap::Command {
         ))
         .subcommand_help_heading(t!("Órdenes").to_string())
         .disable_help_subcommand(true)
-        .mut_args(
-            |a| match (a.get_help_heading().is_some(), a.is_positional()) {
-                (true, _) => a,
-                (false, true) => a.help_heading(t!("Argumentos").to_string()),
-                (false, false) => a.help_heading(t!("Opciones").to_string()),
-            },
-        )
-        .mut_subcommands(en_castellano);
+        .mut_args(argumento_traducido)
+        .mut_subcommands(|o| {
+            let ruta = format!("{ruta} {}", o.get_name());
+            traducida(o, &ruta)
+        });
+    if let Some(texto) = orden.get_about().map(ToString::to_string) {
+        orden = orden.about(t!(texto).into_owned());
+    }
     if tiene_ordenes {
         orden = orden.subcommand_value_name(t!("ORDEN").to_string());
     }
@@ -166,7 +166,43 @@ fn en_castellano(orden: clap::Command) -> clap::Command {
                 .help_heading(t!("Opciones").to_string()),
         );
     }
-    orden
+    // Clap no deja cambiar su «[OPTIONS]»: se cambia en la línea ya hecha.
+    let uso = orden.clone().bin_name(ruta).render_usage();
+    let uso = uso.ansi().to_string();
+    let uso = uso.split_once(' ').map_or("", |(_usage, uso)| uso);
+    let uso = uso.replace("[OPTIONS]", &t!("[OPCIONES]"));
+    orden.override_usage(uso)
+}
+
+fn argumento_traducido(a: clap::Arg) -> clap::Arg {
+    let apartado = if a.is_positional() {
+        t!("Argumentos")
+    } else {
+        t!("Opciones")
+    };
+    let texto = a.get_help().map(ToString::to_string);
+    let valor = a.get_value_names().map(|v| v[0].to_string());
+    let mut a = a.help_heading(apartado.to_string());
+    if let Some(texto) = texto {
+        a = a.help(t!(texto).into_owned());
+    }
+    if let Some(valor) = valor {
+        a = a.value_name(t!(valor).into_owned());
+    }
+    a
+}
+
+/// Los textos de la ayuda que no están en un `t!("…")`, para comprobar que se traducen.
+#[cfg(test)]
+fn textos_de_la_ayuda(orden: &clap::Command) -> Vec<String> {
+    let mut v = Vec::from_iter(orden.get_about().map(ToString::to_string));
+    for a in orden.get_arguments() {
+        v.extend(a.get_help().map(ToString::to_string));
+        let valores = a.get_value_names().into_iter().flatten();
+        v.extend(valores.map(ToString::to_string));
+    }
+    v.extend(orden.get_subcommands().flat_map(textos_de_la_ayuda));
+    v
 }
 
 #[tokio::main]
@@ -177,7 +213,7 @@ async fn main() -> Result<()> {
         idioma::aplicar(c.interfaz.idioma);
         aw_comun::anilist::fijar_estilo_titulo(c.interfaz.titulos);
     }
-    let cli = Cli::from_arg_matches(&en_castellano(Cli::command()).get_matches())
+    let cli = Cli::from_arg_matches(&traducida(Cli::command(), "aw").get_matches())
         .unwrap_or_else(|e| e.exit());
     // Windows abre una consola nueva para aw si se lanza con doble clic o desde el navegador.
     let consola_propia = consola::propia();
