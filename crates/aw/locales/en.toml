@@ -206,9 +206,6 @@ _version = 1
 "el servidor" = "the server"
 "infohash no válido" = "invalid infohash"
 
-# sincro.rs
-"No se pudieron guardar los cambios pendientes: %{e}" = "Could not save the pending changes: %{e}"
-
 # textos.rs
 "Acción" = "Action"
 "Aventura" = "Adventure"
@@ -468,6 +465,10 @@ _version = 1
 "Se borra del disco del servidor, con los subtítulos externos. No se puede deshacer." = "Deleted from the server's disk, along with any external subtitles. This cannot be undone."
 "Se borra del disco del servidor, con los subtítulos externos, y los torrents que se queden sin vídeos se quitan de qBittorrent. No se puede deshacer." = "Deleted from the server's disk, along with any external subtitles, and torrents left without videos are removed from qBittorrent. This cannot be undone."
 " Borrar del servidor " = " Delete from the server "
+"«%{titulo}», episodio %{ep}, sigue abierto en %{programa}." = "«%{titulo}», episode %{ep}, is still open in %{programa}."
+"aw se cerrará cuando cierres %{programa}, para apuntar hasta dónde lo has visto." = "aw will quit when you close %{programa}, so it can record how far you got."
+"salir ya" = "quit now"
+" Salir " = " Quit "
 "añadir a tu lista" = "add to your list"
 "buscar en toda tu lista" = "search your whole list"
 "buscar en toda la biblioteca" = "search the whole library"
@@ -872,6 +873,7 @@ _version = 1
 
 # tui/mod.rs
 "%{n} cambio(s) sin enviar a AniList: se reintentará al abrir aw." = "%{n} change(s) not sent to AniList: retrying the next time aw opens."
+"No se pudieron guardar los cambios pendientes: %{e}" = "Could not save the pending changes: %{e}"
 
 # tui/teclado.rs
 "Un anime (en las tablas y en su ficha)" = "An anime (in the tables and its details)"
@@ -930,7 +932,7 @@ _version = 1
 "Al escribir texto" = "When typing text"
 "Aquí se escribe: elige una tecla que no escriba (Ctrl/Alt+…, F1–F12, Intro, flechas…)" = "Text is typed here: pick a key that doesn't type (Ctrl/Alt+…, F1–F12, Enter, arrows…)"
 "Cambia cualquier tecla salvo Esc (siempre cancela o vuelve), Ctrl+C (salir) y los números. Por defecto vuelve todas a las de fábrica." = "Change any key except Esc (always cancels or goes back), Ctrl+C (quit) and the numbers. Default puts them all back to factory."
-"Confirmar borrar u organizar" = "Confirm delete or organize"
+"Confirmar borrar, organizar o salir" = "Confirm delete, organize or quit"
 "Confirmar la descarga automática" = "Confirm automatic download"
 "Confirmar una descarga" = "Confirm a download"
 "Ctrl+C siempre sale; no se puede asignar" = "Ctrl+C always quits; it can't be assigned"

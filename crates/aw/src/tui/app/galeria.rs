@@ -617,6 +617,10 @@ fn escenas() -> Vec<(&'static str, App)> {
         ..Puntuando::new(2, String::new())
     });
     v.push(("lista-terminado", a));
+    let mut a = app(Lista);
+    a.reproduciendo = Some((2, 9));
+    pulsar(&mut a, Char('q'));
+    v.push(("lista-salir", a));
     let mut a = con(Lista, &[Down, Char('s')]);
     escribir(&mut a, "85");
     pulsar(&mut a, Enter);

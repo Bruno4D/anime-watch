@@ -43,7 +43,7 @@ pub enum Contexto {
     Selector,
     /// Vincular un archivo a un anime.
     Vincular,
-    /// Confirmar un borrado u organizar la biblioteca.
+    /// Confirmar un borrado, organizar la biblioteca o salir con un episodio abierto.
     Confirmar,
     /// Confirmar una descarga.
     Descargar,
@@ -105,7 +105,7 @@ impl Contexto {
             Contexto::Filtros => t!("Panel de filtros"),
             Contexto::Selector => t!("Opciones de un filtro"),
             Contexto::Vincular => t!("Vincular un archivo"),
-            Contexto::Confirmar => t!("Confirmar borrar u organizar"),
+            Contexto::Confirmar => t!("Confirmar borrar, organizar o salir"),
             Contexto::Descargar => t!("Confirmar una descarga"),
             Contexto::Seguir => t!("Confirmar la descarga automática"),
             Contexto::Automaticas => t!("Descargas automáticas"),

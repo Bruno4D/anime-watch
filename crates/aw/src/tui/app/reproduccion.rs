@@ -167,6 +167,10 @@ impl App {
         self.reproducir_lista(archivo, media_id, ep, titulo, seguidos);
     }
 
+    pub fn nombre_reproductor(&self) -> &str {
+        self.reproductor.nombre()
+    }
+
     /// ¿Te falta por ver ese episodio?
     pub(super) fn sin_ver(&self, media_id: u64, ep: u32) -> bool {
         self.entrada(media_id).is_none_or(|e| ep > e.progreso)
@@ -282,6 +286,10 @@ impl App {
             Evento::Posicion(s) => self.posiciones.apuntar(media_id, episodio, s),
             Evento::Cerrado => {
                 self.reproduciendo = None;
+                if matches!(self.modo, Modo::SalirTrasVer) {
+                    self.modo = Modo::Normal;
+                    return self.salir();
+                }
                 if !self.reproductor.sigue_la_posicion() && media_id != 0 {
                     self.avisar(
                         t!(
@@ -483,6 +491,51 @@ mod tests {
         assert_eq!(app.entrada(7).unwrap().progreso, 4);
         app.evento_reproductor(7, 4, Evento::Cerrado);
         assert_eq!(app.reproduciendo, None);
+    }
+
+    #[test]
+    fn salir_con_un_episodio_abierto() {
+        let mut app = app();
+        app.reproduciendo = Some((7, 3));
+        pulsar(&mut app, KeyCode::Char('q'));
+        assert!(!app.saliendo());
+        let p = pantalla(&mut app, 120, 30);
+        assert!(
+            p.contains("«Dandadan», episodio 3") && p.contains("mpv"),
+            "{p}"
+        );
+        // Cualquier tecla que no sea «sí», seguir en aw.
+        pulsar(&mut app, KeyCode::Char('q'));
+        assert!(matches!(app.modo, Modo::Normal) && !app.saliendo());
+        // Al cerrarse el reproductor se sale, con lo que se haya visto apuntado.
+        pulsar(&mut app, KeyCode::Char('q'));
+        app.evento_reproductor(7, 3, Evento::Visto);
+        assert!(!app.saliendo());
+        app.evento_reproductor(7, 3, Evento::Cerrado);
+        assert!(app.saliendo() && !app.terminado());
+        assert_eq!(app.entrada(7).unwrap().progreso, 3);
+    }
+
+    #[test]
+    fn salir_sin_esperar_al_reproductor() {
+        let mut app_ = app();
+        app_.reproduciendo = Some((7, 3));
+        pulsar(&mut app_, KeyCode::Char('q'));
+        pulsar(&mut app_, KeyCode::Char('s'));
+        assert!(app_.terminado());
+        // Un archivo sin anime, o un reproductor que no dice por dónde va: no se pierde nada.
+        let mut app_ = app();
+        app_.reproduciendo = Some((0, 0));
+        pulsar(&mut app_, KeyCode::Char('q'));
+        assert!(app_.terminado());
+        let mut app_ = app();
+        app_.reproduciendo = Some((7, 3));
+        app_.reproductor = reproductor::desde_config(&config::ConfigReproductor {
+            programa: "celluloid".into(),
+            ..Default::default()
+        });
+        pulsar(&mut app_, KeyCode::Char('q'));
+        assert!(app_.terminado());
     }
 
     #[test]

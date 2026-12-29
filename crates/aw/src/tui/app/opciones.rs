@@ -389,7 +389,7 @@ impl App {
         }
         let o = self.opciones.seleccionada();
         match self.teclado.accion(Contexto::Opciones, &t) {
-            Some(Accion::Salir) => self.salir(),
+            Some(Accion::Salir) => self.pedir_salir(),
             Some(Accion::Anterior) => self.cambiar_opcion(o, -1),
             Some(Accion::Siguiente) => self.cambiar_opcion(o, 1),
             Some(Accion::Elegir) => match o {

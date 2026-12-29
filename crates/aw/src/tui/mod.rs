@@ -12,12 +12,13 @@ pub(crate) use app::{Grupo, Orden, Seccion};
 use std::time::Duration;
 
 use anyhow::Result;
-use crossterm::event::EventStream;
-use futures::StreamExt;
+use crossterm::event::Event;
 use ratatui_image::picker::Picker;
+use rust_i18n::t;
 use tokio::sync::mpsc;
 
 use crate::config::{Config, Sesion};
+use crate::textos::plural;
 use app::App;
 
 pub async fn ejecutar(sesion: Sesion, config: Config) -> Result<()> {
@@ -30,8 +31,10 @@ pub async fn ejecutar(sesion: Sesion, config: Config) -> Result<()> {
     let mut app = App::new(sesion, config, tx, picker).con_datos_guardados();
     app.refrescar();
     app.refrescar_biblioteca();
-    let mut eventos = EventStream::new();
+    let mut eventos = eventos();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
+    let cierre = cierre();
+    tokio::pin!(cierre);
 
     let resultado: Result<()> = async {
         loop {
@@ -40,24 +43,97 @@ pub async fn ejecutar(sesion: Sesion, config: Config) -> Result<()> {
                 return Ok(());
             }
             tokio::select! {
-                Some(ev) = eventos.next() => app.evento(ev?),
+                Some(ev) = eventos.recv() => app.evento(ev?),
                 Some(msg) = rx.recv() => app.recibir(msg),
                 _ = tick.tick() => app.tick(),
+                () = &mut cierre => return Ok(()),
             }
         }
     }
     .await;
 
-    ratatui::restore();
-    let sin_guardar = app.cerrar();
-    if sin_guardar > 0 {
-        eprintln!(
+    // Cerrar la ventana es como salir: lo que falte por enviar a AniList se envía igual, ya sin
+    // dibujar nada.
+    app.salir();
+    while !app.terminado() {
+        tokio::select! {
+            Some(msg) = rx.recv() => app.recibir(msg),
+            _ = tick.tick() => app.tick(),
+        }
+    }
+    let sin_enviar = app.cerrar();
+
+    if ratatui::try_restore().is_err() {
+        // Ya no hay ventana, ni dónde contar nada. Al soltarlo, `terminal` querría enseñar el
+        // cursor y se quejaría de no poder.
+        std::mem::forget(terminal);
+        return Ok(());
+    }
+    match sin_enviar {
+        Ok(0) => {}
+        Ok(n) => eprintln!(
             "{}",
-            crate::textos::plural!(
+            plural!(
                 "%{n} cambio(s) sin enviar a AniList: se reintentará al abrir aw.",
-                n = sin_guardar
+                n = n
             )
-        );
+        ),
+        Err(e) => eprintln!(
+            "{}",
+            t!(
+                "No se pudieron guardar los cambios pendientes: %{e}",
+                e = e : {:#}
+            )
+        ),
     }
     resultado
+}
+
+/// Las teclas y demás eventos del terminal. Se leen en un hilo aparte porque, si la ventana
+/// desaparece, crossterm sigue intentándolo sin fin y no devuelve nunca el control.
+fn eventos() -> mpsc::UnboundedReceiver<std::io::Result<Event>> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        loop {
+            let evento = crossterm::event::read();
+            let ultimo = evento.is_err();
+            if tx.send(evento).is_err() || ultimo {
+                return;
+            }
+        }
+    });
+    rx
+}
+
+/// Termina cuando el sistema pide/// Termina cuando el sistema pide a aw que se cierre: se ha cerrado la ventana del terminal o la
+/// sesión, o alguien lo ha matado. Sin atenderlo, aw moriría en el acto con cambios sin enviar.
+#[cfg(unix)]
+async fn cierre() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let (Ok(mut ventana), Ok(mut fin)) = (
+        signal(SignalKind::hangup()),
+        signal(SignalKind::terminate()),
+    ) else {
+        return std::future::pending().await;
+    };
+    tokio::select! {
+        _ = ventana.recv() => {}
+        _ = fin.recv() => {}
+    }
+}
+
+/// Como en Unix. Windows deja unos segundos desde que avisa.
+#[cfg(windows)]
+async fn cierre() {
+    use tokio::signal::windows::{ctrl_close, ctrl_logoff, ctrl_shutdown};
+    let (Ok(mut ventana), Ok(mut sesion), Ok(mut equipo)) =
+        (ctrl_close(), ctrl_logoff(), ctrl_shutdown())
+    else {
+        return std::future::pending().await;
+    };
+    tokio::select! {
+        _ = ventana.recv() => {}
+        _ = sesion.recv() => {}
+        _ = equipo.recv() => {}
+    }
 }

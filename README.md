@@ -369,6 +369,9 @@ hasta el primero que falte (como mucho 24 en total): se ven seguidos y cada uno 
 pasar su 85 %. Lo mismo al reproducir cualquier episodio sin ver desde otra sección; uno ya visto
 se abre solo. Con reproductores que no dicen por dónde van (ni mpv ni VLC) se abre solo uno.
 
+Si sales con un episodio abierto, aw espera a que cierres el reproductor para apuntar hasta dónde lo
+has visto; `s` sale ya, sin apuntarlo.
+
 `v` abre **gestionar episodios**: los episodios de ese anime que hay en el servidor (vistos, sin
 ver y a medias). `Intro` ve el seleccionado (ver uno antiguo no baja tu progreso); `espacio` marca
 y `*` marca todos; `d` borra los marcados (o el seleccionado) y `x` los ya vistos, siempre con
@@ -388,8 +391,8 @@ en Opciones → «Pedir nota al terminar un anime» (`nota_al_terminar = false` 
 
 Los cambios se agrupan y se envían a AniList al cabo de ~1 s. Si no responde, se ve la lista de la
 última vez y se vuelve a intentar solo, cada vez con más calma; abajo a la derecha dice qué pasa y
-cuántos cambios quedan sin guardar. Al salir, esos se guardan en `~/.cache/aw/pendientes.json` para
-enviarlos la próxima vez.
+cuántos cambios quedan sin guardar. Los que falten al salir, aunque sea cerrando la ventana, se
+guardan en `~/.cache/aw/pendientes.json` y se envían la próxima vez.
 
 ### Biblioteca
 

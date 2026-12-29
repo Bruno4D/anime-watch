@@ -1,9 +1,12 @@
 //! Tu lista de AniList y los cambios aún no enviados, sin nada de la interfaz.
 //!
 //! Los cambios se aplican al momento en local y se encolan; se envían tras una pequeña espera
-//! (para agrupar pulsaciones seguidas de `+`) y, si fallan, se reintentan. Lo que quede sin
-//! enviar al salir se guarda en disco y se envía la próxima vez. `MiLista` decide qué enviar y
-//! cuándo; quien la usa hace las peticiones y le devuelve las respuestas.
+//! (para agrupar pulsaciones seguidas de `+`) y, si fallan, se reintentan. `MiLista` decide qué
+//! enviar y cuándo; quien la usa hace las peticiones y le devuelve las respuestas.
+//!
+//! Lo que sale hacia AniList está en disco hasta que lo confirma y, al salir, también lo que no
+//! haya dado tiempo a enviar: se envía la próxima vez que se abre aw. Una vez confirmado no puede
+//! quedarse ahí, porque volvería a enviarse encima de lo que se haya cambiado después.
 //!
 //! Si AniList no responde, se vuelve a intentar cada vez más de tarde en tarde: cargar la lista,
 //! si es lo que falló, y enviar lo pendiente.
@@ -96,8 +99,11 @@ pub struct Cambio {
 pub struct MiLista {
     pub entradas: Vec<Entrada>,
     pendientes: HashMap<u64, Pendiente>,
-    /// Envíos en curso.
-    pub enviando: usize,
+    /// Envíos en curso, en el orden en que salieron.
+    en_camino: Vec<(u64, Cambios)>,
+    /// Lo que hay en disco de lo que AniList no ha confirmado. None: no se guarda nada (así las
+    /// pruebas no tocan el disco).
+    en_disco: Option<HashMap<u64, Cambios>>,
     /// Cargando la lista entera.
     pub cargando: bool,
     /// No se pudo cargar la última vez: hay que volver a intentarlo.
@@ -115,12 +121,15 @@ impl MiLista {
     /// cambios que quedaron sin enviar, que se envían enseguida.
     pub fn guardada() -> Self {
         let enviar_en = Instant::now();
+        let guardados = config::cargar_pendientes();
         let mut l = Self {
             entradas: config::cargar_cache_lista().unwrap_or_default(),
-            pendientes: config::cargar_pendientes()
-                .into_iter()
+            pendientes: guardados
+                .iter()
+                .map(|(id, c)| (*id, c.clone()))
                 .map(|(id, cambios)| (id, Pendiente { cambios, enviar_en }))
                 .collect(),
+            en_disco: Some(guardados),
             ..Default::default()
         };
         l.aplicar_pendientes_locales();
@@ -129,20 +138,37 @@ impl MiLista {
 
     /// Guarda en disco la lista y lo que no se haya podido enviar. Devuelve cuántos cambios
     /// quedan.
-    pub fn guardar(&self) -> usize {
-        let pendientes: HashMap<u64, Cambios> = self
-            .pendientes
-            .iter()
-            .map(|(id, p)| (*id, p.cambios.clone()))
-            .collect();
-        if let Err(e) = config::guardar_pendientes(&pendientes) {
-            eprintln!(
-                "{}",
-                t!("No se pudieron guardar los cambios pendientes: %{e}", e = e : {:#})
-            );
+    pub fn guardar(&mut self) -> anyhow::Result<usize> {
+        if self.en_disco.is_some() {
+            let _ = config::guardar_cache_lista(&self.entradas);
         }
-        let _ = config::guardar_cache_lista(&self.entradas);
-        pendientes.len()
+        self.dejar_en_disco()?;
+        Ok(self.sin_confirmar().len())
+    }
+
+    /// Deja en disco lo que AniList aún no ha confirmado, si no es lo que ya hay.
+    fn dejar_en_disco(&mut self) -> anyhow::Result<()> {
+        let sin_confirmar = self.sin_confirmar();
+        if self.en_disco.as_ref().is_some_and(|d| *d != sin_confirmar) {
+            config::guardar_pendientes(&sin_confirmar)?;
+            self.en_disco = Some(sin_confirmar);
+        }
+        Ok(())
+    }
+
+    /// Los cambios que AniList aún no ha confirmado: los que esperan y los que van en camino.
+    fn sin_confirmar(&self) -> HashMap<u64, Cambios> {
+        let en_camino = self.en_camino.iter().map(|(id, c)| (*id, c));
+        let pendientes = self.pendientes.iter().map(|(id, p)| (*id, &p.cambios));
+        let mut todos: HashMap<u64, Cambios> = HashMap::new();
+        for (id, cambios) in en_camino.chain(pendientes) {
+            // Añadirlo a la lista se deshizo.
+            if !self.por_quitar.contains(&id) {
+                let previos = todos.remove(&id).unwrap_or_default();
+                todos.insert(id, entradas::combinar(previos, cambios.clone()));
+            }
+        }
+        todos
     }
 
     pub fn entrada(&self, media_id: u64) -> Option<&Entrada> {
@@ -166,9 +192,14 @@ impl MiLista {
         self.caida.as_ref()
     }
 
+    /// ¿Hay algún envío en curso?
+    pub fn enviando(&self) -> bool {
+        !self.en_camino.is_empty()
+    }
+
     /// ¿No queda nada por enviar ni en camino?
     pub fn al_dia(&self) -> bool {
-        self.pendientes.is_empty() && self.enviando == 0
+        self.pendientes.is_empty() && !self.enviando()
     }
 
     // ---------- si AniList no responde ----------
@@ -231,7 +262,11 @@ impl MiLista {
             .into_iter()
             .filter_map(|id| Some((id, self.pendientes.remove(&id)?.cambios)))
             .collect();
-        self.enviando += envios.len();
+        if !envios.is_empty() {
+            self.en_camino.extend(envios.iter().cloned());
+            // Por si se cierra aw antes de saber si han llegado. Si no se puede, se dirá al salir.
+            let _ = self.dejar_en_disco();
+        }
         envios
     }
 
@@ -242,7 +277,21 @@ impl MiLista {
         cambios: Cambios,
         r: Result<Entrada, anilist::Error>,
     ) -> Guardado {
-        self.enviando = self.enviando.saturating_sub(1);
+        let g = self.respuesta(media_id, cambios, r);
+        let _ = self.dejar_en_disco();
+        g
+    }
+
+    fn respuesta(
+        &mut self,
+        media_id: u64,
+        cambios: Cambios,
+        r: Result<Entrada, anilist::Error>,
+    ) -> Guardado {
+        let este = |(id, c): &(u64, Cambios)| *id == media_id && *c == cambios;
+        if let Some(i) = self.en_camino.iter().position(este) {
+            self.en_camino.remove(i);
+        }
         // Con un rechazo también ha respondido.
         let rechazo =
             |e: &anilist::Error| matches!(e, anilist::Error::Api(_) | anilist::Error::NoEncontrado);
@@ -377,6 +426,7 @@ impl MiLista {
                     }
                     None => (None, None),
                 };
+                let _ = self.dejar_en_disco();
                 return Some(Deshecho::Quitado {
                     media_id: id,
                     titulo,
@@ -515,7 +565,7 @@ mod tests {
         let envios = l.por_enviar(mas_tarde(), false);
         assert_eq!(envios.len(), 1);
         assert_eq!(envios[0].1.progreso, Some(2));
-        assert_eq!(l.enviando, 1);
+        assert!(l.enviando());
         assert!(!l.al_dia());
     }
 
@@ -537,7 +587,7 @@ mod tests {
         l.puntuar(1, 80).unwrap();
         let r = l.guardado(id, cambios, Err(anilist::Error::Limite(5)));
         assert!(matches!(r, Guardado::Reintento { .. }));
-        assert_eq!(l.enviando, 0);
+        assert!(!l.enviando());
         let (_, juntos) = l.por_enviar(mas_tarde(), false).remove(0);
         assert_eq!(juntos.progreso, Some(1));
         assert_eq!(juntos.puntuacion, Some(80));
@@ -546,6 +596,41 @@ mod tests {
         let r = l.guardado(1, juntos, Err(anilist::Error::Api("no".into())));
         assert!(matches!(r, Guardado::Rechazado(_)));
         assert!(l.al_dia());
+    }
+
+    #[test]
+    fn en_disco_solo_lo_que_anilist_no_ha_confirmado() {
+        // (En las pruebas, el disco es una carpeta aparte.)
+        let progreso = |p| Cambios {
+            progreso: Some(p),
+            ..Default::default()
+        };
+        let nota = Cambios {
+            puntuacion: Some(80),
+            ..Default::default()
+        };
+        let mut l = mi_lista();
+        l.en_disco = Some(HashMap::new());
+        l.sumar_progreso(1, 1).unwrap();
+        let (id, primero) = l.por_enviar(mas_tarde(), true).remove(0);
+        // En camino: si aw se cierra ahora, no se sabe si ha llegado.
+        assert_eq!(config::cargar_pendientes(), [(1, progreso(1))].into());
+        l.puntuar(1, 80).unwrap();
+        let (_, segundo) = l.por_enviar(mas_tarde(), true).remove(0);
+        let juntos = entradas::combinar(progreso(1), nota.clone());
+        assert_eq!(config::cargar_pendientes(), [(1, juntos)].into());
+        // Llega el primero y el segundo no.
+        l.guardado(id, primero, Ok(entrada(1, "Uno")));
+        assert_eq!(config::cargar_pendientes(), [(1, nota.clone())].into());
+        l.guardado(id, segundo, Err(anilist::Error::Limite(5)));
+        assert_eq!(config::cargar_pendientes(), [(1, nota.clone())].into());
+        assert_eq!(l.guardar().unwrap(), 1);
+        // Una vez confirmado no queda nada que pueda volver a enviarse otro día.
+        let (_, otra_vez) = l.por_enviar(mas_tarde(), true).remove(0);
+        assert_eq!(otra_vez, nota);
+        l.guardado(id, otra_vez, Ok(entrada(1, "Uno")));
+        assert!(config::cargar_pendientes().is_empty());
+        assert_eq!(l.guardar().unwrap(), 0);
     }
 
     #[test]

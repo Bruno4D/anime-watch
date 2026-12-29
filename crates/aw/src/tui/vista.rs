@@ -144,6 +144,7 @@ fn dibujar_ventana(f: &mut Frame, app: &mut App, modo: &mut Modo) {
         Modo::Filtros(ed) => filtros::dibujar_filtros(f, app, ed),
         Modo::Episodios(m) => dibujar_episodios(f, &app.teclado, m),
         Modo::Ayuda(scroll) => teclas::dibujar_ayuda(f, app, scroll),
+        Modo::SalirTrasVer => dibujar_salir_tras_ver(f, app),
     }
 }
 
@@ -1187,6 +1188,34 @@ fn dibujar_confirmacion(f: &mut Frame, app: &App, c: &Confirmacion) {
     dibujar_dialogo(f, marco, lineas, ancho);
 }
 
+/// Al salir con un episodio abierto.
+fn dibujar_salir_tras_ver(f: &mut Frame, app: &App) {
+    let Some((media_id, ep)) = app.reproduciendo else {
+        return;
+    };
+    let programa = app.nombre_reproductor();
+    let lineas = vec![
+        Line::from(t!(
+            "«%{titulo}», episodio %{ep}, sigue abierto en %{programa}.",
+            titulo = app.titulo_visible(media_id),
+            ep = ep,
+            programa = programa
+        ))
+        .bold(),
+        Line::default(),
+        Line::from(t!(
+            "aw se cerrará cuando cierres %{programa}, para apuntar hasta dónde lo has visto.",
+            programa = programa
+        ))
+        .gray(),
+    ];
+    let pistas = Pistas::new(&app.teclado)
+        .una(C::Confirmar, A::Si, t!("salir ya"))
+        .otra_tecla(t!("cancelar"));
+    let ancho = ancho_dialogo(f);
+    dibujar_dialogo(f, ventana(t!(" Salir "), pistas, ancho), lineas, ancho);
+}
+
 // ---------- barra inferior ----------
 
 /// Abajo: el último aviso o, si no hay, lo que se puede hacer ahora; y cómo va la
@@ -1242,7 +1271,7 @@ fn estado_sincronizacion(app: &App, ancho: u16) -> Line<'static> {
             t!("▶ reproduciendo ep %{ep} ", ep = ep)
         };
         Span::raw(texto).fg(ACENTO)
-    } else if app.mi_lista.cargando || app.mi_lista.enviando > 0 {
+    } else if app.mi_lista.cargando || app.mi_lista.enviando() {
         Span::raw(t!("⟳ sincronizando ")).fg(ACENTO)
     } else if let Some(c) = app.mi_lista.caida() {
         let que = match c.fallo {

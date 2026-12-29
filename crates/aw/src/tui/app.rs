@@ -243,6 +243,8 @@ pub enum Modo {
     Episodios(Box<ElegirEpisodio>),
     /// La ayuda, desde qué línea.
     Ayuda(u16),
+    /// Salir en cuanto se cierre el reproductor.
+    SalirTrasVer,
 }
 
 pub enum Carga<T> {
@@ -354,6 +356,8 @@ pub struct App {
 
     /// Se ha pedido volver a cargar la lista: si falla, hay que decirlo.
     recarga_pedida: bool,
+    /// Cuántos se están quitando de tu lista en AniList.
+    quitando: usize,
 
     saliendo: Option<Instant>,
     forzar_salida: bool,
@@ -428,6 +432,7 @@ impl App {
             guardar_config: false,
             aviso: None,
             recarga_pedida: false,
+            quitando: 0,
             saliendo: None,
             forzar_salida: false,
         };
@@ -519,13 +524,18 @@ impl App {
         match self.saliendo {
             None => false,
             Some(desde) => {
-                self.forzar_salida || self.mi_lista.al_dia() || desde.elapsed() > ESPERA_SALIDA
+                self.forzar_salida || self.todo_enviado() || desde.elapsed() > ESPERA_SALIDA
             }
         }
     }
 
+    /// ¿Sabe ya AniList todo lo que has cambiado?
+    fn todo_enviado(&self) -> bool {
+        self.mi_lista.al_dia() && self.quitando == 0
+    }
+
     /// Guarda en disco lo que no se haya podido enviar. Devuelve cuántos cambios quedan.
-    pub fn cerrar(&self) -> usize {
+    pub fn cerrar(&mut self) -> anyhow::Result<usize> {
         self.mi_lista.guardar()
     }
 
@@ -566,6 +576,7 @@ impl App {
 
     /// Quita una entrada de tu lista en AniList.
     fn quitar_entrada(&mut self, entrada_id: u64) {
+        self.quitando += 1;
         let cliente = self.cliente.clone();
         self.lanzar(async move { Mensaje::Quitado(cliente.borrar_entrada(entrada_id).await) });
     }
@@ -681,12 +692,14 @@ impl App {
                 }
             }
             Mensaje::Guardado(id, cambios, r) => self.guardado(id, cambios, *r),
-            Mensaje::Quitado(Ok(())) => {}
-            Mensaje::Quitado(Err(e)) => {
-                self.avisar_error(
-                    t!("No se pudo quitar de tu lista en AniList: %{e}", e = e).into(),
-                );
-                self.refrescar();
+            Mensaje::Quitado(r) => {
+                self.quitando = self.quitando.saturating_sub(1);
+                if let Err(e) = r {
+                    self.avisar_error(
+                        t!("No se pudo quitar de tu lista en AniList: %{e}", e = e).into(),
+                    );
+                    self.refrescar();
+                }
             }
             Mensaje::Ficha(id, r) => match *r {
                 Ok(ficha) => {
@@ -761,7 +774,7 @@ impl App {
             Guardado::Reintento { error: e, nuevo } => {
                 if self.saliendo.is_some() {
                     // No esperar al reintento: se guardará en disco.
-                    self.forzar_salida = self.mi_lista.enviando == 0;
+                    self.forzar_salida = !self.mi_lista.enviando();
                 }
                 if nuevo {
                     self.avisar_error(t!("No se pudo guardar: %{e}; se reintentará", e = e).into());
@@ -1087,13 +1100,29 @@ impl App {
             Modo::Automaticas(g) => self.tecla_automaticas(tecla, g),
             Modo::Filtros(ed) => self.tecla_filtros(tecla, ed),
             Modo::Episodios(m) => self.tecla_episodios(tecla, m),
+            // Sin esperar a que se cierre el reproductor; cualquier otra, seguir aquí.
+            Modo::SalirTrasVer => {
+                if self.teclado.accion(Contexto::Confirmar, &tecla) == Some(Accion::Si) {
+                    self.salir();
+                }
+            }
         }
     }
 
-    fn salir(&mut self) {
+    /// Salir o, con un episodio abierto, preguntar: sin aw nadie apuntaría hasta dónde se ve.
+    fn pedir_salir(&mut self) {
+        let viendo = self.reproduciendo.is_some_and(|(id, _)| id != 0);
+        if viendo && self.reproductor.sigue_la_posicion() {
+            self.modo = Modo::SalirTrasVer;
+        } else {
+            self.salir();
+        }
+    }
+
+    pub fn salir(&mut self) {
         if self.saliendo.is_none() {
             self.saliendo = Some(Instant::now());
-            if !self.mi_lista.al_dia() {
+            if !self.todo_enviado() {
                 self.avisar(t!("Guardando cambios en AniList…").into());
             }
         }
@@ -1145,7 +1174,7 @@ impl App {
             _ => {}
         }
         match self.teclado.accion(self.seccion.contexto(), &t) {
-            Some(Accion::Salir) => self.salir(),
+            Some(Accion::Salir) => self.pedir_salir(),
             Some(Accion::Buscar) => self.empezar_busqueda(),
             Some(Accion::Orden) => self.abrir_ordenes(),
             Some(a) => match self.seccion {
