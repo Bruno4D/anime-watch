@@ -265,9 +265,36 @@ pub(crate) mod tests {
 
     const MB: u64 = 1 << 20;
 
+    /// Configuración de un servidor con su base de datos y su biblioteca en `dir`, y sin nada con
+    /// lo que hablar.
+    pub fn config(dir: &std::path::Path) -> Config {
+        Config {
+            biblioteca: dir.into(),
+            escuchar: String::new(),
+            token: "t".into(),
+            bd: dir.join("bd.sqlite"),
+            qbittorrent: ConfigQbit {
+                url: "http://127.0.0.1:9".into(),
+                ..Default::default()
+            },
+            nekobt: Default::default(),
+            seguridad: Default::default(),
+            api_anilist: Some("http://127.0.0.1:9".into()),
+            nyaa: Some("http://127.0.0.1:9".into()),
+        }
+    }
+
     /// Un qBittorrent de mentira, vacío, que da `archivos` como los de cualquier torrent.
     /// Devuelve su dirección y lo que se le va pidiendo.
     pub async fn qbit_simulado(archivos: serde_json::Value) -> (String, Arc<Mutex<Vec<String>>>) {
+        qbit_con(json!([]), archivos).await
+    }
+
+    /// Lo mismo, con esos torrents.
+    pub async fn qbit_con(
+        torrents: serde_json::Value,
+        archivos: serde_json::Value,
+    ) -> (String, Arc<Mutex<Vec<String>>>) {
         let pedido: Arc<Mutex<Vec<String>>> = Default::default();
         let anotar = |que: &'static str| {
             let pedido = pedido.clone();
@@ -282,16 +309,21 @@ pub(crate) mod tests {
                     };
                 } else {
                     let c = String::from_utf8_lossy(&cuerpo).into_owned();
-                    linea += &c
-                        .split_once("&id=")
-                        .map_or(String::new(), |c| format!(" {}", c.1));
+                    linea += &match (que, c.split_once("&id=")) {
+                        ("delete", _) => format!(" {c}"),
+                        (_, Some((_, c))) => format!(" {c}"),
+                        _ => String::new(),
+                    };
                 }
                 pedido.lock().unwrap().push(linea);
                 "Ok."
             })
         };
         let rutas = Router::new()
-            .route("/api/v2/torrents/info", get(|| async { Json(json!([])) }))
+            .route(
+                "/api/v2/torrents/info",
+                get(move || async move { Json(torrents) }),
+            )
             .route(
                 "/api/v2/torrents/files",
                 get(move || async move { Json(archivos) }),
@@ -311,21 +343,10 @@ pub(crate) mod tests {
     async fn descargar(torrent: Vec<u8>, en_qbit: serde_json::Value) -> (Result<()>, Vec<String>) {
         let (url, pedido) = qbit_simulado(en_qbit).await;
         let dir = tempfile::tempdir().unwrap();
-        let servicio = Servicio::abrir(Config {
-            biblioteca: dir.path().into(),
-            escuchar: String::new(),
-            token: "t".into(),
-            bd: dir.path().join("bd.sqlite"),
-            qbittorrent: ConfigQbit {
-                url,
-                ..Default::default()
-            },
-            nekobt: Default::default(),
-            seguridad: Default::default(),
-            api_anilist: None,
-            nyaa: Some(pruebas::nyaa(torrent).await),
-        })
-        .unwrap();
+        let mut c = config(dir.path());
+        c.qbittorrent.url = url;
+        c.nyaa = Some(pruebas::nyaa(torrent).await);
+        let servicio = Servicio::abrir(c).unwrap();
         let r = servicio
             .estado
             .descargar(&PeticionDescarga {

@@ -596,17 +596,7 @@ async fn borrar(
     State(estado): State<Arc<Estado>>,
     Json(b): Json<Borrar>,
 ) -> Result<Json<ResultadoBorrar>, ErrorApi> {
-    let est = estado.clone();
-    let resultado = tokio::task::spawn_blocking(move || {
-        let indexados: std::collections::HashSet<String> =
-            est.bd.biblioteca()?.into_iter().map(|a| a.ruta).collect();
-        anyhow::Ok(crate::borrado::borrar(
-            &est.config.biblioteca,
-            &indexados,
-            &b.rutas,
-        ))
-    })
-    .await??;
+    let resultado = crate::borrado::ejecutar(&estado, b.rutas).await?;
     tracing::info!(
         "borrados {} archivo(s), {} error(es)",
         resultado.borrados.len(),

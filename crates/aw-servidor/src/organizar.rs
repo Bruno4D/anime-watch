@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use aw_comun::api::{
     Archivo, Motivo, Movimiento, PlanOrganizar, ResultadoOrganizar, carpeta_de, nombre_de,
 };
@@ -164,9 +164,9 @@ pub async fn plan(
 ) -> Result<PlanOrganizar> {
     let est = estado.clone();
     let archivos = tokio::task::spawn_blocking(move || est.bd.biblioteca()).await??;
-    let archivos = marcar_descargas(estado, archivos).await;
+    let torrents = torrents(estado).await?;
+    let archivos = marcar_descargas(estado, archivos, &torrents);
     let (movimientos, omitidos) = planificar(&archivos, &base_relativa(estado), titulos);
-    let torrents = estado.qbit.torrents().await.unwrap_or_default();
     let n = torrents_afectados(&estado.config.biblioteca, &movimientos, &torrents).len();
     Ok(PlanOrganizar {
         movimientos,
@@ -175,17 +175,26 @@ pub async fn plan(
     })
 }
 
+/// Los torrents de qBittorrent. Si no contesta no se organiza nada: se moverían archivos a medio
+/// descargar sin saberlo.
+async fn torrents(estado: &Estado) -> Result<Vec<Torrent>> {
+    let torrents = estado.qbit.torrents().await;
+    torrents.context("sin saber qué se está descargando no se mueve nada")
+}
+
 /// Marca lo que qBittorrent aún descarga (no se mueve).
-async fn marcar_descargas(estado: &Estado, mut archivos: Vec<Archivo>) -> Vec<Archivo> {
-    if let Ok(ts) = estado.qbit.torrents().await {
-        for a in &mut archivos {
-            let ruta = estado.config.biblioteca.join(&a.ruta);
-            a.descargando = ts
-                .iter()
-                .filter(|t| !t.completo() && !t.content_path.is_empty())
-                .find(|t| ruta.starts_with(&t.content_path))
-                .map(|t| t.progress);
-        }
+fn marcar_descargas(
+    estado: &Estado,
+    mut archivos: Vec<Archivo>,
+    torrents: &[Torrent],
+) -> Vec<Archivo> {
+    for a in &mut archivos {
+        let ruta = estado.config.biblioteca.join(&a.ruta);
+        a.descargando = torrents
+            .iter()
+            .filter(|t| !t.completo() && !t.content_path.is_empty())
+            .find(|t| ruta.starts_with(&t.content_path))
+            .map(|t| t.progress);
     }
     archivos
 }
@@ -200,21 +209,26 @@ pub async fn ejecutar(
         .iter()
         .map(|(a, b)| (a.ruta.clone(), b.clone()))
         .collect();
-    let archivos = marcar_descargas(estado, con_base.into_iter().map(|(a, _)| a).collect()).await;
+    let torrents = torrents(estado).await?;
+    let archivos = con_base.into_iter().map(|(a, _)| a).collect();
+    let archivos = marcar_descargas(estado, archivos, &torrents);
     let base = base_relativa(estado);
     let (movs, _) = planificar(&archivos, &base, titulos);
     let raiz = estado.config.biblioteca.clone();
-    let torrents = estado.qbit.torrents().await.unwrap_or_default();
     let quitar: Vec<String> = torrents_afectados(&raiz, &movs, &torrents)
         .iter()
         .map(|t| t.hash.clone())
         .collect();
     // Quitar primero de qBittorrent, para que no los toque mientras se mueven.
-    let mut r = ResultadoOrganizar::default();
-    match estado.qbit.quitar(&quitar).await {
-        Ok(()) => r.torrents_quitados = quitar.len(),
-        Err(e) => warn!("no se pudieron quitar torrents de qBittorrent: {e:#}"),
-    }
+    estado
+        .qbit
+        .quitar(&quitar)
+        .await
+        .context("no se han podido quitar los torrents: no se mueve nada")?;
+    let mut r = ResultadoOrganizar {
+        torrents_quitados: quitar.len(),
+        ..Default::default()
+    };
 
     let medio_de: HashMap<String, (Option<u64>, Option<String>)> = archivos
         .iter()
@@ -410,6 +424,53 @@ mod tests {
         // Con carpeta base para las series (la de descargas).
         let (movs, _) = planificar(&archivos[..3], "Anime", &titulos);
         assert!(movs.iter().all(|m| m.hasta.starts_with("Anime/Bien/")));
+    }
+
+    /// Sin saber qué está descargando qBittorrent, o si no suelta los torrents, no se mueve nada.
+    #[tokio::test]
+    async fn sin_qbittorrent_no_se_mueve_nada() {
+        use axum::routing::{get, post};
+        use axum::{Json, Router, http::StatusCode};
+
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("[G] Serie - 01.mkv");
+        fs::write(&video, b"x").unwrap();
+        let abrir = |url: &str| {
+            let mut c = crate::tests::config(dir.path());
+            c.qbittorrent.url = url.into();
+            let estado = crate::Servicio::abrir(c).unwrap().estado;
+            let en_disco = crate::escaner::recorrer(dir.path());
+            estado.bd.sincronizar(&en_disco).unwrap();
+            estado
+                .bd
+                .guardar_busqueda("serie", Some(7), Some("Serie"))
+                .unwrap();
+            estado
+        };
+        let titulos = HashMap::new();
+
+        let estado = abrir("http://127.0.0.1:9");
+        assert!(super::plan(&estado, &titulos).await.is_err());
+        assert!(ejecutar(&estado, &titulos).await.is_err());
+        assert!(video.exists());
+
+        // Contesta, pero no quita los torrents.
+        let torrent = serde_json::json!([{"hash": "h", "name": "n", "progress": 1.0, "dlspeed": 0,
+            "eta": 0, "state": "stalledUP", "size": 1, "added_on": 0, "content_path": video}]);
+        let rutas = Router::new()
+            .route("/api/v2/torrents/info", get(|| async { Json(torrent) }))
+            .route(
+                "/api/v2/torrents/delete",
+                post(|| async { StatusCode::INTERNAL_SERVER_ERROR }),
+            );
+        let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let estado = abrir(&format!("http://{}", escucha.local_addr().unwrap()));
+        tokio::spawn(axum::serve(escucha, rutas).into_future());
+        let plan = super::plan(&estado, &titulos).await.unwrap();
+        assert_eq!((plan.movimientos.len(), plan.torrents), (1, 1));
+        let e = ejecutar(&estado, &titulos).await.unwrap_err();
+        assert!(format!("{e:#}").contains("no se mueve nada"), "{e:#}");
+        assert!(video.exists());
     }
 
     #[test]
