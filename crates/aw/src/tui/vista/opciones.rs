@@ -8,22 +8,25 @@ use ratatui::widgets::TableState;
 
 /// Ajustes y sus valores, agrupados por apartados.
 #[derive(Default)]
-struct Ajustes {
-    filas: Vec<Row<'static>>,
+struct Ajustes<'a> {
+    /// Nombre y valor.
+    filas: Vec<[Line<'static>; 2]>,
     /// Fila del elegido.
     elegida: usize,
+    /// Su valor, si se está escribiendo.
+    campo: Option<&'a Campo>,
     /// Ancho de la columna de los nombres.
     ancho: usize,
 }
 
-impl Ajustes {
+impl Ajustes<'_> {
     fn apartado(&mut self, nombre: Cow<'static, str>) {
         if !self.filas.is_empty() {
-            self.filas.push(Row::default());
+            self.filas.push(Default::default());
         }
         let nombre = Line::from(format!(" {nombre}")).fg(ACENTO).bold();
         self.ancho = self.ancho.max(nombre.width());
-        self.filas.push(Row::new([nombre]));
+        self.filas.push([nombre, Line::default()]);
     }
 
     fn ajuste(&mut self, nombre: Cow<'static, str>, valor: Line<'static>, elegido: bool) {
@@ -33,12 +36,14 @@ impl Ajustes {
         let apertura = if elegido { " › " } else { "   " };
         let nombre = Line::from(vec![Span::raw(apertura).fg(ACENTO), Span::raw(nombre)]);
         self.ancho = self.ancho.max(nombre.width());
-        self.filas.push(Row::new([nombre, valor]));
+        self.filas.push([nombre, valor]);
     }
 
     /// `desde`: la primera fila que se ve. Al moverse solo cambia si hace falta.
     fn dibujar(self, f: &mut Frame, marco: Block, desde: &mut usize, area: Rect) {
-        let alto = usize::from(marco.inner(area).height);
+        const ESPACIO: u16 = 2;
+        let interior = marco.inner(area);
+        let alto = usize::from(interior.height);
         // Que se vea también lo de encima, que puede ser el título del apartado, y lo que haya
         // debajo del último.
         let n = self.filas.len();
@@ -50,8 +55,23 @@ impl Ajustes {
             .with_offset(*desde)
             .with_selected(Some(self.elegida));
         let ancho = self.ancho as u16;
-        let tabla = Table::new(self.filas, [Constraint::Length(ancho), Constraint::Fill(1)])
-            .column_spacing(2)
+        let libre = usize::from(interior.width.saturating_sub(ancho + ESPACIO));
+        let filas = self
+            .filas
+            .into_iter()
+            .enumerate()
+            .map(|(i, [nombre, valor])| {
+                let valor = match self.campo {
+                    Some(campo) if i == self.elegida => {
+                        let cursor = Some(Style::new().fg(ACENTO));
+                        campo.spans(Style::new().bold(), cursor, libre).into()
+                    }
+                    _ => linea_recortada(valor, libre),
+                };
+                Row::new([nombre, valor])
+            });
+        let tabla = Table::new(filas, [Constraint::Length(ancho), Constraint::Fill(1)])
+            .column_spacing(ESPACIO)
             .block(marco)
             .row_highlight_style(estilo_seleccion());
         f.render_stateful_widget(tabla, area, &mut estado);
@@ -83,7 +103,10 @@ pub(super) fn dibujar_opciones(f: &mut Frame, app: &mut App, area: Rect) {
     }
     let [arriba, detalle] = tabla_y_detalle(area);
     let elegida = app.opciones.seleccionada();
-    let mut ajustes = Ajustes::default();
+    let mut ajustes = Ajustes {
+        campo: app.opciones.editando.as_ref(),
+        ..Default::default()
+    };
     let mut apartado = None;
     for o in Opcion::TODAS {
         if apartado != Some(o.apartado()) {
@@ -92,20 +115,16 @@ pub(super) fn dibujar_opciones(f: &mut Frame, app: &mut App, area: Rect) {
         }
         let sel = o == elegida;
         let valor = Span::styled(app.valor_opcion(o), estilo_valor(app.opcion_por_defecto(o)));
-        let valor = match &app.opciones.editando {
-            Some(campo) if sel => {
-                Line::from(campo.spans(Style::new().bold(), Some(Style::new().fg(ACENTO))))
-            }
-            // Con ← y → se pasa de un valor a otro.
-            _ if sel && !o.se_abre() => {
-                let tenue = tenue(true);
-                Line::from(vec![
-                    Span::styled("‹ ", tenue),
-                    valor,
-                    Span::styled(" ›", tenue),
-                ])
-            }
-            _ => valor.into(),
+        // Con ← y → se pasa de un valor a otro.
+        let valor = if sel && !o.se_abre() {
+            let tenue = tenue(true);
+            Line::from(vec![
+                Span::styled("‹ ", tenue),
+                valor,
+                Span::styled(" ›", tenue),
+            ])
+        } else {
+            valor.into()
         };
         ajustes.ajuste(o.nombre(), valor, sel);
     }

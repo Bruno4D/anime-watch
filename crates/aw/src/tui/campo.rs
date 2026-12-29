@@ -8,6 +8,8 @@
 //! palabra anterior, Ctrl+U hasta el principio y Ctrl+K hasta el final (en las búsquedas,
 //! Ctrl+J/K mueven la lista antes de llegar aquí).
 
+use std::ops::Range;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
@@ -198,31 +200,62 @@ impl Campo {
         }
     }
 
-    /// El texto con el cursor dibujado (o sin él si no se está editando). Seleccionado, en vídeo
-    /// inverso.
-    pub fn spans(&self, estilo: Style, cursor: Option<Style>) -> Vec<Span<'static>> {
-        let Some(estilo_cursor) = cursor else {
-            return vec![Span::styled(self.texto.clone(), estilo)];
+    /// El texto con el cursor dibujado (o sin él si no se está editando) en `ancho` columnas: si
+    /// no cabe, lo que hay alrededor del cursor, con «…» por donde sigue. Seleccionado, en
+    /// vídeo inverso.
+    pub fn spans(&self, estilo: Style, cursor: Option<Style>, ancho: usize) -> Vec<Span<'static>> {
+        let invertido = estilo.add_modifier(Modifier::REVERSED);
+        let mut letras: Vec<char> = self.texto.chars().collect();
+        let (n, i) = (letras.len(), self.cursor);
+        let tramos = match cursor {
+            None => vec![(0..n, estilo)],
+            // Al final, una raya; en medio, el carácter en vídeo inverso.
+            Some(raya) if i == n => {
+                letras.push('▏');
+                let texto = if self.seleccionado { invertido } else { estilo };
+                vec![(0..n, texto), (n..n + 1, raya)]
+            }
+            Some(_) => vec![(0..i, estilo), (i..i + 1, invertido), (i + 1..n, estilo)],
         };
-        if self.seleccionado {
-            return vec![
-                Span::styled(self.texto.clone(), estilo.add_modifier(Modifier::REVERSED)),
-                Span::styled("▏", estilo_cursor),
-            ];
+        let vista = ventana(&letras, if cursor.is_some() { i } else { 0 }, ancho);
+        let sigue = |s: bool| s.then(|| Span::styled("…", estilo));
+        let visibles = tramos.into_iter().filter_map(|(t, estilo)| {
+            let (a, b) = (t.start.max(vista.start), t.end.min(vista.end));
+            (a < b).then(|| Span::styled(letras[a..b].iter().collect::<String>(), estilo))
+        });
+        sigue(vista.start > 0)
+            .into_iter()
+            .chain(visibles)
+            .chain(sigue(vista.end < letras.len()))
+            .collect()
+    }
+}
+
+/// Qué caracteres se ven en `ancho` columnas: todos o, si no caben, los de alrededor de `centro`,
+/// dejando sitio para «…» en los lados por los que sigue.
+fn ventana(letras: &[char], centro: usize, ancho: usize) -> Range<usize> {
+    let columnas = |a: usize, b: usize| -> usize {
+        let letra = |c: &char| Span::raw(&*c.encode_utf8(&mut [0; 4])).width();
+        letras[a..b].iter().map(letra).sum()
+    };
+    let total = letras.len();
+    if columnas(0, total) <= ancho {
+        return 0..total;
+    }
+    let cabe =
+        |a: usize, b: usize| columnas(a, b) + usize::from(a > 0) + usize::from(b < total) <= ancho;
+    let (mut a, mut b) = (centro, centro + 1);
+    loop {
+        let antes = (a, b);
+        if b < total && cabe(a, b + 1) {
+            b += 1;
         }
-        let (a, b) = (self.byte(self.cursor), self.byte(self.cursor + 1));
-        let mut v = vec![Span::styled(self.texto[..a].to_string(), estilo)];
-        if a == self.texto.len() {
-            v.push(Span::styled("▏", estilo_cursor));
-        } else {
-            // Cursor en medio: el carácter bajo el cursor en vídeo inverso.
-            v.push(Span::styled(
-                self.texto[a..b].to_string(),
-                estilo.add_modifier(Modifier::REVERSED),
-            ));
-            v.push(Span::styled(self.texto[b..].to_string(), estilo));
+        if a > 0 && cabe(a - 1, b) {
+            a -= 1;
         }
-        v
+        if (a, b) == antes {
+            return a..b;
+        }
     }
 }
 
@@ -344,7 +377,7 @@ mod tests {
         let mut c = Campo::con_valor("re zero");
         assert_eq!(c.pulsar(&ctrl(KeyCode::Char('j'))), Edicion::Ignorada);
         assert!(c.seleccionado());
-        let v = c.spans(Style::new(), Some(Style::new()));
+        let v = c.spans(Style::new(), Some(Style::new()), 80);
         assert!(v[0].style.add_modifier.contains(Modifier::REVERSED));
 
         // Sin texto no hay nada que seleccionar.
@@ -369,14 +402,41 @@ mod tests {
         assert_eq!(c, "105");
     }
 
+    /// Los trozos que se dibujan mientras se edita.
+    fn dibujado(c: &Campo, ancho: usize) -> Vec<String> {
+        let v = c.spans(Style::new(), Some(Style::new()), ancho);
+        v.into_iter().map(|s| s.content.into_owned()).collect()
+    }
+
     #[test]
     fn cursor_dibujado() {
         let mut c = Campo::new("abc");
-        let fin = c.spans(Style::new(), Some(Style::new()));
-        assert_eq!(fin.last().unwrap().content, "▏");
+        assert_eq!(dibujado(&c, 80), ["abc", "▏"]);
         c.pulsar(&k(KeyCode::Left));
-        let medio = c.spans(Style::new(), Some(Style::new()));
-        let textos: Vec<_> = medio.iter().map(|s| s.content.to_string()).collect();
-        assert_eq!(textos, ["ab", "c", ""]);
+        assert_eq!(dibujado(&c, 80), ["ab", "c"]);
+        c.pulsar(&k(KeyCode::Left));
+        assert_eq!(dibujado(&c, 80), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn si_no_cabe_se_ve_alrededor_del_cursor() {
+        let mut c = Campo::new("0123456789abcdefghij");
+        assert_eq!(dibujado(&c, 21).concat(), "0123456789abcdefghij▏");
+        assert_eq!(dibujado(&c, 10).concat(), "…cdefghij▏");
+        for _ in 0..10 {
+            c.pulsar(&k(KeyCode::Left));
+        }
+        assert_eq!(dibujado(&c, 10), ["…", "789", "a", "bcde", "…"]);
+        c.pulsar(&k(KeyCode::Home));
+        assert_eq!(dibujado(&c, 10), ["0", "12345678", "…"]);
+        // Sin editarlo, el principio.
+        c.pulsar(&k(KeyCode::End));
+        let quieto = c.spans(Style::new(), None, 10);
+        assert_eq!(quieto[0].content, "012345678");
+        // Las letras japonesas ocupan dos columnas.
+        let c = Campo::new("葬送のフリーレン");
+        assert_eq!(dibujado(&c, 9).concat(), "…ーレン▏");
+        // Sin sitio para nada, al menos no se cuelga.
+        dibujado(&c, 0);
     }
 }

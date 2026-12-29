@@ -242,7 +242,7 @@ fn dibujar_detalle_seguimiento(
     area: Rect,
 ) {
     let desde = match episodio {
-        Some(campo) => linea_campo(t!("Desde el episodio"), campo),
+        Some(campo) => linea_campo(t!("Desde el episodio"), campo, area.width),
         None => dato(t!("Baja"), texto_seguimiento(s)),
     };
     let subs = if s.subs == Exigencia::Ninguna {
@@ -378,7 +378,8 @@ pub(super) fn dibujar_editor_grupos(f: &mut Frame, t: &Teclado, ed: &mut EditorG
         f.render_stateful_widget(lista_con_seleccion(filas), lista, &mut ed.lista);
     }
     if let Some(campo) = &ed.nuevo {
-        f.render_widget(linea_campo(t!("Nuevo"), campo), entrada);
+        let campo = linea_campo(t!("Nuevo"), campo, entrada.width);
+        f.render_widget(campo, entrada);
     }
 }
 

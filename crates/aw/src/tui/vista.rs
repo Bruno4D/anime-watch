@@ -237,29 +237,36 @@ fn dibujar_busqueda(f: &mut Frame, app: &App, area: Rect) {
     let escribiendo = app.buscando();
     let tecla = app.teclado.texto(app.seccion.contexto(), A::Buscar);
     let acento = Style::new().fg(ACENTO);
-    let mut izquierda = vec![
-        Span::styled(
-            format!(" {tecla} "),
-            if escribiendo {
-                Style::new().fg(Color::Black).bg(ACENTO).bold()
-            } else {
-                acento.bold()
-            },
-        ),
-        Span::raw(" "),
-    ];
-    izquierda.extend(consulta.spans(Style::new().bold(), escribiendo.then_some(acento)));
-    if consulta.is_empty() {
-        izquierda.push(Span::raw(que_se_busca(app.seccion)).dark_gray());
-    }
+    let tecla = Span::styled(
+        format!(" {tecla} "),
+        if escribiendo {
+            Style::new().fg(Color::Black).bg(ACENTO).bold()
+        } else {
+            acento.bold()
+        },
+    );
+    let mut linea = Line::from(vec![tecla, Span::raw(" ")]);
+    let antes = linea.width();
     let derecha = estado_busqueda(app);
-    let [izq, der] = Layout::horizontal([
-        Constraint::Min(30),
-        Constraint::Length(derecha.width() as u16),
-    ])
-    .areas(area);
-    f.render_widget(Line::from(izquierda), izq);
+    let [izq, der] = campo_y_aviso(area, antes + ancho_de(consulta) + 1, &derecha);
+    let libre = usize::from(izq.width).saturating_sub(antes);
+    linea.extend(consulta.spans(Style::new().bold(), escribiendo.then_some(acento), libre));
+    if consulta.is_empty() {
+        linea.push_span(Span::raw(que_se_busca(app.seccion)).dark_gray());
+    }
+    f.render_widget(linea, izq);
     f.render_widget(linea_recortada(derecha, der.width.into()), der);
+}
+
+/// Reparte una línea entre un campo de texto y el aviso que lleva a la derecha. Si no caben
+/// enteros se corta el aviso, mientras el campo no tenga 30 columnas.
+fn campo_y_aviso(area: Rect, campo: usize, aviso: &Line) -> [Rect; 2] {
+    let anchos = [
+        Constraint::Min(campo.min(30) as u16),
+        Constraint::Length(aviso.width() as u16),
+    ];
+    let separacion = if aviso.width() > 0 { 2 } else { 0 };
+    Layout::horizontal(anchos).spacing(separacion).areas(area)
 }
 
 /// Cómo va la búsqueda, donde no es inmediata, y para qué anime es la de Torrents.
@@ -824,10 +831,11 @@ fn dato<'a>(nombre: impl std::fmt::Display, valor: impl Into<Span<'a>>) -> Line<
     ])
 }
 
-/// Un campo que se está escribiendo, con su nombre delante.
-fn linea_campo(nombre: impl std::fmt::Display, campo: &Campo) -> Line<'static> {
+/// Un campo que se está escribiendo, con su nombre delante, en `ancho` columnas.
+fn linea_campo(nombre: impl std::fmt::Display, campo: &Campo, ancho: u16) -> Line<'static> {
     let mut linea = dato(nombre, "");
-    linea.extend(campo.spans(Style::new().bold(), Some(Style::new().fg(ACENTO))));
+    let libre = usize::from(ancho).saturating_sub(linea.width());
+    linea.extend(campo.spans(Style::new().bold(), Some(Style::new().fg(ACENTO)), libre));
     linea
 }
 
@@ -908,12 +916,12 @@ fn dibujar_nota(f: &mut Frame, app: &App, p: &Puntuando) {
     let pistas = Pistas::new(&app.teclado)
         .una(C::Escribiendo, A::Confirmar, t!("guardar"))
         .esc(sin);
-    let mut lineas = vec![linea_campo(t!("Nota (0–10)"), &p.nota)];
+    let ancho = (ancho_de(&titulo) as u16 + 2).max(50).min(ancho_dialogo(f));
+    let mut lineas = vec![linea_campo(t!("Nota (0–10)"), &p.nota, ancho)];
     if p.terminado {
         lineas.push(Line::default());
         lineas.push(Line::from(t!("En Opciones se puede quitar esta ventana.")).dark_gray());
     }
-    let ancho = (ancho_de(&titulo) as u16 + 2).max(50).min(ancho_dialogo(f));
     dibujar_dialogo(f, ventana(titulo, pistas, ancho), lineas, ancho);
 }
 

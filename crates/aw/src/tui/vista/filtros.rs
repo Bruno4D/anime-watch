@@ -209,7 +209,7 @@ fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtro
         } else {
             t!("Buscar")
         };
-        f.render_widget(linea_campo(nombre, &s.consulta), campo);
+        f.render_widget(linea_campo(nombre, &s.consulta, campo.width), campo);
     }
 
     let aviso = match &app.buscar.catalogo {

@@ -236,12 +236,11 @@ pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App, v: &mut Vinculo) {
         PasoVinculo::Buscar => {
             let [entrada, lista] =
                 Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).areas(cuerpo);
-            let mut campo = linea_campo(t!("Buscar"), &v.consulta);
-            if let Some(aviso) = aviso_busqueda(v.buscando, v.error.as_deref()) {
-                campo.push_span("   ");
-                campo.push_span(aviso);
-            }
-            f.render_widget(linea_recortada(campo, entrada.width.into()), entrada);
+            let aviso = Line::from_iter(aviso_busqueda(v.buscando, v.error.as_deref()));
+            let campo = |ancho| linea_campo(t!("Buscar"), &v.consulta, ancho);
+            let [izq, der] = campo_y_aviso(entrada, campo(u16::MAX).width(), &aviso);
+            f.render_widget(campo(izq.width), izq);
+            f.render_widget(linea_recortada(aviso, der.width.into()), der);
 
             let elegido = v.lista.selected();
             let candidatos = v.candidatos.iter().enumerate().map(|(i, c)| {
@@ -268,7 +267,7 @@ pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App, v: &mut Vinculo) {
             }];
             if v.pide_episodio() {
                 let en_nombre = v.archivo.analisis.episodio.unwrap_or(0);
-                let mut campo = linea_campo(t!("Episodio en AniList"), &v.episodio);
+                let mut campo = linea_campo(t!("Episodio en AniList"), &v.episodio, cuerpo.width);
                 campo.push_span(
                     Span::raw(t!(
                         "  (en el nombre pone %{en_nombre})",

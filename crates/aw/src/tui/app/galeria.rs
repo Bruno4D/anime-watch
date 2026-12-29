@@ -578,6 +578,16 @@ fn escenas() -> Vec<(&'static str, App)> {
     a.buscar_torrents_episodio(2, None);
     llegan_torrents(&mut a);
     v.push(("torrents-objetivo", a));
+    // Lo que se escribe no cabe junto al anime para el que se busca.
+    let mut a = app(Torrents);
+    a.buscar_torrents_episodio(2, None);
+    llegan_torrents(&mut a);
+    pulsar(&mut a, Char('e'));
+    escribir(&mut a, " tercera temporada 1080p multisub web-dl");
+    for _ in 0..14 {
+        pulsar(&mut a, Left);
+    }
+    v.push(("torrents-corrigiendo", a));
     let mut a = app(Torrents);
     a.buscar_torrents_episodio(2, None);
     llegan_torrents(&mut a);
