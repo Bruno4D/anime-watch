@@ -1,4 +1,4 @@
-//! Descargas automáticas: cada cierto tiempo busca en nyaa los episodios nuevos de los anime
+//! Descargas automáticas: cada cierto tiempo busca en nekoBT y nyaa los episodios nuevos de los anime
 //! seguidos y descarga los del grupo elegido que tengan castellano confirmado en la página del
 //! torrent o, si la página no lo dice, en la cabecera del vídeo (ver `cabecera`).
 
@@ -9,11 +9,12 @@ use std::time::Duration;
 use anyhow::Result;
 use aw_comun::api::{Archivo, EstadoRevision, PeticionDescarga, Rechazo, Seguimiento};
 use aw_comun::nombre::{self, normalizar};
-use aw_comun::nyaa::{self, Resultado};
+use aw_comun::nyaa::{self, Fuente, Resultado};
 use aw_comun::subs::Subs;
 use tracing::{info, warn};
 
 use crate::Estado;
+use crate::buscador::Consulta;
 use crate::cabecera;
 use crate::qbit::{Torrent, nombre_carpeta};
 
@@ -98,7 +99,7 @@ fn episodios_que_hay(
 }
 
 /// Candidatos de cada episodio que falta, de menor a mayor episodio y, dentro de cada uno,
-/// del preferido al peor (versión más nueva, HEVC, más semillas).
+/// del preferido al peor (versión más nueva, HEVC, subtítulos ya confirmados, más semillas).
 fn candidatos<'a>(
     s: &Seguimiento,
     resultados: &'a [Resultado],
@@ -126,7 +127,8 @@ fn candidatos<'a>(
             && !r.remake
             && ep >= s.desde_episodio
             && !ya.contains(&ep)
-            && normalizar(&a.titulo) == titulo
+            // nekoBT sabe de qué anime es, aunque el título esté en inglés.
+            && (r.anilist == Some(s.media_id) || normalizar(&a.titulo) == titulo)
         {
             por_episodio.entry(ep).or_default().push(r);
         }
@@ -136,6 +138,8 @@ fn candidatos<'a>(
             (
                 std::cmp::Reverse(r.analisis.version.unwrap_or(1)),
                 std::cmp::Reverse(es_hevc(&r.titulo)),
+                // Con los subtítulos ya confirmados (nekoBT) no hay que comprobar nada.
+                std::cmp::Reverse(s.subs.acepta(&r.comprobacion)),
                 std::cmp::Reverse(r.seeders),
             )
         });
@@ -159,8 +163,19 @@ async fn revisar(
     let ya = episodios_que_hay(s, biblioteca, torrents);
     let mut resultados = estado
         .buscador
-        .buscar(&format!("{} {}", s.grupo, s.consulta), nyaa::CAT_ANIME)
+        .buscar(&Consulta {
+            en_nyaa: &format!("{} {}", s.grupo, s.consulta),
+            categoria: nyaa::CAT_ANIME,
+            en_nekobt: &s.grupo,
+            anilist: Some(s.media_id),
+        })
         .await?;
+    // Puede estar ya en qBittorrent con otra numeración que en la búsqueda.
+    resultados.retain(|r| {
+        !torrents
+            .iter()
+            .any(|t| t.hash.eq_ignore_ascii_case(&r.info_hash))
+    });
     if estado.config.seguridad.solo_confiables {
         resultados.retain(|r| r.trusted);
     }
@@ -231,11 +246,11 @@ async fn elegir<'a>(
 ) -> Result<Option<&'a Resultado>> {
     let mut por_cabecera = Vec::new();
     for &r in opciones {
-        let c = estado
-            .buscador
-            .comprobar(&estado.bd, r.id, false)
-            .await?
-            .map_or_else(|| r.comprobacion.clone(), |c| c.con_titulo(&r.comprobacion));
+        let pagina = match r.fuente {
+            Fuente::Nyaa => estado.buscador.comprobar(&estado.bd, r.id, false).await?,
+            Fuente::Nekobt => None,
+        };
+        let c = pagina.map_or_else(|| r.comprobacion.clone(), |c| c.con_titulo(&r.comprobacion));
         // Solo con los subtítulos exigidos confirmados en la página del torrent…
         if s.subs.acepta(&c) {
             return Ok(Some(r));
@@ -252,7 +267,7 @@ async fn elegir<'a>(
             break;
         }
         *cabeceras += 1;
-        match cabecera::comprobar(estado, r.id, &r.info_hash, false).await {
+        match cabecera::comprobar(estado, &r.url_torrent, &r.info_hash, false).await {
             Ok(c) if s.subs.cumple(&c) => return Ok(Some(r)),
             Ok(c) => descartes.subs = Some(rechazo(s.subs, &c)),
             Err(e) => {
@@ -284,6 +299,8 @@ mod tests {
 
     fn resultado(id: u64, titulo: &str, seeders: u32) -> Resultado {
         Resultado {
+            fuente: Fuente::Nyaa,
+            anilist: None,
             id,
             titulo: titulo.into(),
             url_torrent: format!("https://nyaa.si/download/{id}.torrent"),
@@ -438,18 +455,81 @@ mod tests {
         assert_eq!(ya, [5, 6, 7].into());
     }
 
+    /// Una revisión de «Sayonara Lara» con nekoBT y qBittorrent simulados y nyaa caído.
+    async fn revisar_simulado(clave: &str) -> (Result<EstadoRevision>, Vec<String>, Vec<String>) {
+        use crate::seguridad::pruebas::suelto;
+        let busqueda = include_str!("../../aw-comun/tests/datos/nekobt_busqueda.json");
+        let torrent = suelto("[Erai-raws] Sayonara Lara - 12.mkv", 300 << 20);
+        let (mut nekobt, en_nekobt) =
+            crate::nekobt::pruebas::servir(busqueda.into(), torrent, 0).await;
+        nekobt.clave = Some(clave.into());
+        let (url, en_qbit) = crate::tests::qbit_simulado(serde_json::json!([])).await;
+        let dir = tempfile::tempdir().unwrap();
+        let servicio = crate::Servicio::abrir(crate::Config {
+            biblioteca: dir.path().into(),
+            escuchar: String::new(),
+            token: "t".into(),
+            bd: dir.path().join("bd.sqlite"),
+            qbittorrent: crate::ConfigQbit {
+                url,
+                ..Default::default()
+            },
+            nekobt,
+            seguridad: Default::default(),
+            api_anilist: None,
+            nyaa: Some("http://127.0.0.1:9".into()),
+        })
+        .unwrap();
+        let s = Seguimiento {
+            // Escrito de otra manera que en el torrent: vale por el id de AniList.
+            titulo_torrent: "Goodbye, Lara".into(),
+            ..seguimiento()
+        };
+        let r = revisar(&servicio.estado, &s, &[], &[]).await;
+        let (a, b) = (en_nekobt.lock().unwrap(), en_qbit.lock().unwrap());
+        (r, a.clone(), b.clone())
+    }
+
+    #[tokio::test]
+    async fn descarga_de_nekobt_aunque_nyaa_no_responda() {
+        let (r, en_nekobt, en_qbit) = revisar_simulado(crate::nekobt::pruebas::CLAVE).await;
+        let Ok(EstadoRevision::Revisado { descargando, .. }) = r else {
+            panic!("{r:?}");
+        };
+        assert_eq!(descargando, [12]);
+        assert_eq!(en_qbit.last().unwrap(), "add");
+        assert!(en_nekobt[1].contains("query=Erai-raws&media_id=anilist-1"));
+        assert_eq!(
+            en_nekobt.last().unwrap(),
+            "/api/v1/torrents/13887837243919/download?public=true"
+        );
+    }
+
+    #[tokio::test]
+    async fn sin_ninguna_de_las_dos_webs_da_error() {
+        let (r, en_nekobt, en_qbit) = revisar_simulado("mala").await;
+        assert!(r.is_err());
+        assert_eq!(en_nekobt.len(), 1);
+        assert!(!en_qbit.iter().any(|p| p.starts_with("add")));
+    }
+
     /// Contra nyaa de verdad (solo lee): `cargo test -p aw-servidor nyaa_real -- --ignored --nocapture`
     #[tokio::test]
     #[ignore]
     async fn nyaa_real() {
         let bd = crate::bd::Bd::en_memoria().unwrap();
-        let buscador = crate::buscador::Buscador::new(None);
+        let buscador = crate::buscador::Buscador::new(None, &Default::default());
         let s = Seguimiento {
             desde_episodio: 1,
             ..seguimiento()
         };
         let rs = buscador
-            .buscar(&format!("{} {}", s.grupo, s.consulta), nyaa::CAT_ANIME)
+            .buscar(&Consulta {
+                en_nyaa: &format!("{} {}", s.grupo, s.consulta),
+                categoria: nyaa::CAT_ANIME,
+                en_nekobt: &s.grupo,
+                anilist: Some(s.media_id),
+            })
             .await
             .unwrap();
         println!("{} resultados", rs.len());

@@ -144,6 +144,9 @@ pub struct ConfigLocal {
     pub bd: Option<String>,
     #[serde(default)]
     pub qbittorrent: ConfigQbitLocal,
+    /// Clave de API de nekoBT (ver `aw_servidor::ConfigNekobt`).
+    #[serde(default)]
+    pub nekobt: aw_servidor::ConfigNekobt,
     /// Qué torrents se aceptan (ver `aw_servidor::ConfigSeguridad`).
     #[serde(default)]
     pub seguridad: aw_servidor::ConfigSeguridad,

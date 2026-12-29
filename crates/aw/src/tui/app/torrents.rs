@@ -1,8 +1,8 @@
-//! Sección «Torrents»: búsqueda en nyaa con comprobación de subtítulos en español,
+//! Sección «Torrents»: búsqueda en nekoBT y nyaa con comprobación de subtítulos en español,
 //! descarga en qBittorrent (a una carpeta por serie) y descargas en curso.
 
 use aw_comun::api::{Descarga, PeticionDescarga, Seguimiento};
-use aw_comun::nyaa::Resultado;
+use aw_comun::nyaa::{Fuente, Resultado};
 use aw_comun::subs::{Comprobacion, Subs};
 
 use super::*;
@@ -110,6 +110,9 @@ pub struct VistaTorrents {
     /// Comprobaciones de la página de cada torrent (por id de nyaa).
     pub comprobaciones: HashMap<u64, Carga<Option<Comprobacion>>>,
     pub objetivo: Option<Objetivo>,
+    /// La consulta con la que se empezó a buscar `objetivo`: mientras no se cambie, vale
+    /// buscar por el anime y no por el texto.
+    consulta_objetivo: String,
     pub orden: OrdenTorrents,
     /// Torrents que son de un anime que estás viendo (id de nyaa → id de AniList).
     pub de_mi_lista: HashMap<u64, u64>,
@@ -246,6 +249,7 @@ impl App {
             titulo: datos.titulo,
             episodio,
         });
+        self.torrents.consulta_objetivo = consulta.trim().to_string();
         self.torrents.consulta = Campo::new(consulta);
         self.torrents.editando = false;
         // Desde la ficha abierta en Torrents: cerrarla para ver los resultados.
@@ -271,6 +275,12 @@ impl App {
         }
         // Vacía = lo último publicado en nyaa.
         let consulta = self.torrents.consulta.trim().to_string();
+        let anilist = self
+            .torrents
+            .objetivo
+            .as_ref()
+            .filter(|_| consulta == self.torrents.consulta_objetivo)
+            .map(|o| o.media_id);
         self.torrents.cargado = true;
         self.busquedas += 1;
         let n = self.busquedas;
@@ -278,7 +288,7 @@ impl App {
         self.torrents.buscando = true;
         self.torrents.error = None;
         self.al_servidor(
-            move |s| async move { s.nyaa_buscar(&consulta).await },
+            move |s| async move { s.nyaa_buscar(&consulta, anilist).await },
             move |r| Mensaje::Nyaa(n, r),
         );
     }
@@ -318,6 +328,11 @@ impl App {
         if !forzar && self.torrents.comprobaciones.contains_key(&id) {
             return;
         }
+        // nekoBT ya dice los idiomas en la búsqueda: no hay página que leer.
+        let de_nekobt = |r: &Resultado| r.id == id && r.fuente == Fuente::Nekobt;
+        if self.torrents.resultados.iter().any(de_nekobt) {
+            return;
+        }
         let pedida = self.al_servidor(
             move |s| async move { s.nyaa_comprobar(id, forzar).await },
             move |r| Mensaje::Comprobado(id, r),
@@ -333,12 +348,12 @@ impl App {
         let Some(r) = self.torrents.seleccionado() else {
             return;
         };
-        let (id, hash) = (r.id, r.info_hash.to_ascii_lowercase());
+        let (fuente, id, hash) = (r.fuente, r.id, r.info_hash.to_ascii_lowercase());
         if !self.qbit_interfaz_web || hash.is_empty() {
             return self.comprobar_torrent_con(id, true);
         }
         let pedida = self.al_servidor(
-            move |s| async move { s.nyaa_comprobar_cabecera(id, &hash).await },
+            move |s| async move { s.nyaa_comprobar_cabecera(fuente, id, &hash).await },
             move |r| Mensaje::Cabecera(id, r),
         );
         if pedida {
@@ -424,7 +439,10 @@ impl App {
             .torrents
             .resultados
             .iter()
-            .filter_map(|r| Some((r.id, emparejar_con_lista(&claves, r)?)))
+            .filter_map(|r| {
+                let conocido = r.anilist.filter(|id| claves.values().any(|v| v == id));
+                Some((r.id, conocido.or_else(|| emparejar_con_lista(&claves, r))?))
+            })
             .collect();
     }
 
@@ -450,7 +468,10 @@ impl App {
         let Some(r) = self.torrents.seleccionado().cloned() else {
             return;
         };
-        if let Some(id) = emparejar_con_lista(&self.claves_lista(false), &r) {
+        let id = r
+            .anilist
+            .or_else(|| emparejar_con_lista(&self.claves_lista(false), &r));
+        if let Some(id) = id {
             return self.abrir_ficha(id);
         }
         let texto = r.analisis.busqueda();
@@ -1174,6 +1195,30 @@ mod tests {
         r.fecha = fecha;
         r.analisis = aw_comun::nombre::analizar(titulo);
         r
+    }
+
+    #[tokio::test]
+    async fn resultados_de_nekobt() {
+        let mut app = app();
+        app.servidor = Some(crate::servidor::Servidor::new("http://127.0.0.1:9", "t"));
+        app.seccion = Seccion::Torrents;
+        app.mi_lista.entradas = vec![viendo(7, "Sayonara Lara", 5)];
+        // Con el título en inglés: se sabe que es el que estás viendo por el id.
+        let mut r = resultado(1, "[X] Goodbye, Lara - 06 [1080p]", 900);
+        r.fuente = Fuente::Nekobt;
+        r.anilist = Some(7);
+        r.comprobacion.subs = Subs::Castellano;
+        r.comprobacion.confirmado = true;
+        let otro = resultado(2, "[X] Otra - 01 [1080p]", 950);
+        app.nyaa_recibido(0, Ok(vec![r, otro]));
+        assert_eq!(app.torrents.resultados[0].id, 1);
+        assert!(app.anime_de_torrent(&app.torrents.resultados[0]).is_some());
+        let pantalla = pantalla(&mut app, 130, 40);
+        if std::env::var("AW_VER").is_ok() {
+            println!("{pantalla}");
+        }
+        assert!(pantalla.contains("nekoBT") && pantalla.contains("según nekoBT"));
+        assert!(pantalla.contains("nyaa"));
     }
 
     #[test]

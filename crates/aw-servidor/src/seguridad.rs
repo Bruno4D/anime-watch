@@ -673,10 +673,23 @@ mod tests {
     #[tokio::test]
     #[ignore = "usa la red"]
     async fn seguridad_nyaa_real() {
-        let b = crate::buscador::Buscador::new(None);
-        let mut rs = b.buscar("", aw_comun::nyaa::CAT_ANIME).await.unwrap();
+        use crate::buscador::Consulta;
+        let b = crate::buscador::Buscador::new(None, &Default::default());
+        let nyaa = |q, categoria| Consulta {
+            en_nyaa: q,
+            categoria,
+            en_nekobt: "",
+            anilist: None,
+        };
+        let mut rs = b.buscar(&nyaa("", "1_0")).await.unwrap();
         rs.truncate(12);
-        rs.extend(b.buscar("batch", "1_2").await.unwrap().into_iter().take(8));
+        rs.extend(
+            b.buscar(&nyaa("batch", "1_2"))
+                .await
+                .unwrap()
+                .into_iter()
+                .take(8),
+        );
         for x in rs {
             let v = r(&b.torrent(&x.url_torrent).await.unwrap());
             if let Ok(v) = &v {

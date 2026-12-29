@@ -28,6 +28,7 @@ impl Prueba {
                 url: "http://127.0.0.1:9".into(),
                 ..ConfigQbit::default()
             },
+            nekobt: Default::default(),
             seguridad: Default::default(),
             api_anilist: None,
             nyaa: None,

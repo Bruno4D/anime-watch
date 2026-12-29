@@ -8,6 +8,7 @@ use aw_comun::api::{
     PREFIJO_VER, PeticionSesionAnilist, PeticionVinculacion, ResultadoBorrar, Seguimiento,
     SesionAnilist, Vinculado, Vincular, Visto,
 };
+use aw_comun::nyaa::Fuente;
 use axum::{
     Extension, Json, Router,
     extract::{Path, Query, Request, State},
@@ -21,6 +22,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::Estado;
 use crate::bd::Regla;
+use crate::buscador::Consulta;
 use crate::cabecera;
 use crate::dispositivos::{self, Identidad};
 use crate::web;
@@ -355,6 +357,7 @@ async fn estado_api(State(estado): State<Arc<Estado>>) -> Result<Json<EstadoApi>
         version: env!("CARGO_PKG_VERSION").into(),
         archivos: archivos.len(),
         sin_identificar: archivos.iter().filter(|a| a.sin_identificar()).count(),
+        nekobt: estado.buscador.estado_nekobt(),
     }))
 }
 
@@ -411,6 +414,9 @@ struct ConsultaNyaa {
     q: String,
     #[serde(default)]
     c: Option<String>,
+    /// Anime de AniList que se busca: en nekoBT se filtra por él y no por el texto.
+    #[serde(default)]
+    anilist: Option<u64>,
 }
 
 async fn nyaa_buscar(
@@ -424,7 +430,13 @@ async fn nyaa_buscar(
     if !valida {
         return Ok((StatusCode::BAD_REQUEST, "categoría de nyaa no válida").into_response());
     }
-    Ok(Json(estado.buscador.buscar(&c.q, categoria).await?).into_response())
+    let consulta = Consulta {
+        en_nyaa: &c.q,
+        categoria,
+        en_nekobt: if c.anilist.is_some() { "" } else { c.q.trim() },
+        anilist: c.anilist,
+    };
+    Ok(Json(estado.buscador.buscar(&consulta).await?).into_response())
 }
 
 #[derive(serde::Deserialize)]
@@ -437,6 +449,9 @@ struct OpcionesComprobar {
     #[serde(default)]
     cabecera: bool,
     hash: Option<String>,
+    /// De qué web es el id.
+    #[serde(default)]
+    fuente: Fuente,
 }
 
 async fn nyaa_comprobar(
@@ -444,7 +459,14 @@ async fn nyaa_comprobar(
     Path(id): Path<u64>,
     Query(o): Query<OpcionesComprobar>,
 ) -> Result<Json<Option<aw_comun::subs::Comprobacion>>, ErrorApi> {
-    let pagina = estado.buscador.comprobar(&estado.bd, id, o.forzar).await?;
+    let (pagina, url) = match o.fuente {
+        Fuente::Nyaa => (
+            estado.buscador.comprobar(&estado.bd, id, o.forzar).await?,
+            aw_comun::nyaa::url_torrent(id),
+        ),
+        // Sus idiomas ya venían en la búsqueda.
+        Fuente::Nekobt => (None, aw_comun::nekobt::url_torrent(id)),
+    };
     let confirmada = pagina
         .as_ref()
         .is_some_and(|c| c.subs == aw_comun::subs::Subs::Castellano && c.confirmado);
@@ -455,7 +477,7 @@ async fn nyaa_comprobar(
         return Err(anyhow::anyhow!("falta el infohash del torrent").into());
     };
     Ok(Json(Some(
-        cabecera::comprobar(&estado, id, hash, o.forzar).await?,
+        cabecera::comprobar(&estado, &url, hash, o.forzar).await?,
     )))
 }
 

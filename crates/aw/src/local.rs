@@ -156,6 +156,7 @@ async fn preparar(
             carpeta: q.carpeta.as_deref().map(expandir),
             interfaz_web: q.interfaz_web.unwrap_or(true),
         },
+        nekobt: c.nekobt.clone(),
         seguridad: c.seguridad.clone(),
         api_anilist: None,
         nyaa: None,

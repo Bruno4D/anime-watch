@@ -14,6 +14,7 @@ mod dispositivos;
 mod emparejar;
 mod escaner;
 mod firmas;
+mod nekobt;
 mod organizar;
 mod pistas;
 mod qbit;
@@ -31,6 +32,7 @@ use tracing::{info, warn};
 use aw_comun::api::Rechazo;
 use bd::Bd;
 pub use config::{Config, ConfigQbit, generar_token};
+pub use nekobt::ConfigNekobt;
 pub use seguridad::ConfigSeguridad;
 
 pub struct Estado {
@@ -97,7 +99,7 @@ impl Estado {
     pub async fn descargar(&self, p: &aw_comun::api::PeticionDescarga) -> Result<()> {
         let url = p.url_torrent.trim();
         if !qbit::url_torrent_valida(url) {
-            anyhow::bail!("solo se pueden descargar torrents de nyaa.si: {url}");
+            anyhow::bail!("solo se pueden descargar torrents de nyaa.si y nekobt.to: {url}");
         }
         let base = self
             .config
@@ -172,14 +174,14 @@ impl Servicio {
         let firmador = firmas::Firmador::new(bd.clave_firmas(firmas::Firmador::clave_nueva)?);
         let (tx, rx) = unbounded_channel();
         let qbit = qbit::Qbit::new(&config.qbittorrent);
-        let nyaa = config.nyaa.clone();
+        let buscador = buscador::Buscador::new(config.nyaa.clone(), &config.nekobt);
         let estado = Arc::new(Estado {
             config,
             bd,
             emparejar_tx: tx,
             emparejando: AtomicUsize::new(0),
             qbit,
-            buscador: buscador::Buscador::new(nyaa),
+            buscador,
             aviso_pistas: tokio::sync::Notify::new(),
             ffprobe: std::sync::atomic::AtomicU8::new(pistas::FFPROBE_DESCONOCIDO),
             aviso_auto: tokio::sync::Notify::new(),
@@ -249,7 +251,7 @@ impl Servicio {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Mutex;
 
     use aw_comun::api::PeticionDescarga;
@@ -262,9 +264,9 @@ mod tests {
 
     const MB: u64 = 1 << 20;
 
-    /// Descarga `torrent` con un nyaa y un qBittorrent simulados: el resultado y lo que se le
-    /// pidió a qBittorrent.
-    async fn descargar(torrent: Vec<u8>, en_qbit: serde_json::Value) -> (Result<()>, Vec<String>) {
+    /// Un qBittorrent de mentira, vacío, que da `archivos` como los de cualquier torrent.
+    /// Devuelve su dirección y lo que se le va pidiendo.
+    pub async fn qbit_simulado(archivos: serde_json::Value) -> (String, Arc<Mutex<Vec<String>>>) {
         let pedido: Arc<Mutex<Vec<String>>> = Default::default();
         let anotar = |que: &'static str| {
             let pedido = pedido.clone();
@@ -291,7 +293,7 @@ mod tests {
             .route("/api/v2/torrents/info", get(|| async { Json(json!([])) }))
             .route(
                 "/api/v2/torrents/files",
-                get(move || async move { Json(en_qbit) }),
+                get(move || async move { Json(archivos) }),
             )
             .route("/api/v2/torrents/add", anotar("add"))
             .route("/api/v2/torrents/filePrio", anotar("prio"))
@@ -300,7 +302,13 @@ mod tests {
         let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", escucha.local_addr().unwrap());
         tokio::spawn(axum::serve(escucha, rutas).into_future());
+        (url, pedido)
+    }
 
+    /// Descarga `torrent` con un nyaa y un qBittorrent simulados: el resultado y lo que se le
+    /// pidió a qBittorrent.
+    async fn descargar(torrent: Vec<u8>, en_qbit: serde_json::Value) -> (Result<()>, Vec<String>) {
+        let (url, pedido) = qbit_simulado(en_qbit).await;
         let dir = tempfile::tempdir().unwrap();
         let servicio = Servicio::abrir(Config {
             biblioteca: dir.path().into(),
@@ -311,6 +319,7 @@ mod tests {
                 url,
                 ..Default::default()
             },
+            nekobt: Default::default(),
             seguridad: Default::default(),
             api_anilist: None,
             nyaa: Some(pruebas::nyaa(torrent).await),

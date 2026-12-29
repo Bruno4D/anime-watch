@@ -21,6 +21,7 @@ async fn sirve_la_biblioteca_en_un_puerto_local() {
         // Carpeta que aún no existe: se crea.
         bd: dir.path().join("datos/aw.db"),
         qbittorrent: ConfigQbit::default(),
+        nekobt: Default::default(),
         seguridad: Default::default(),
         api_anilist: None,
         nyaa: None,

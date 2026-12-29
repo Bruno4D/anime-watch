@@ -8,6 +8,7 @@ i18n!("locales", fallback = "es");
 
 pub mod anilist;
 pub mod api;
+pub mod nekobt;
 pub mod nombre;
 pub mod nyaa;
 pub mod pistas;

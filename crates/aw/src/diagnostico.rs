@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use aw_comun::anilist::Cliente;
+use aw_comun::api::EstadoNekobt;
 
 use crate::config::{self, Config, Sesion};
 use crate::servidor::Servidor;
@@ -176,6 +177,20 @@ async fn comprobar_servidor(
             "%{n} archivo(s) sin identificar: míralos en la Biblioteca del TUI",
             n = estado.sin_identificar
         ));
+    }
+    match estado.nekobt {
+        Some(EstadoNekobt::Bien) => i.bien(t!("nekoBT: busca primero allí")),
+        Some(EstadoNekobt::SinUsar) => {
+            i.aviso(t!("nekoBT: hay clave, pero aún no se ha usado (busca algo en Torrents)"))
+        }
+        Some(EstadoNekobt::ClaveRechazada) => i.mal(
+            t!("nekoBT: rechaza la clave de API; se busca solo en nyaa"),
+            t!("genera otra en los ajustes de tu cuenta, ponla en `[nekobt] clave` y reinicia el servidor"),
+        ),
+        Some(EstadoNekobt::Error(e)) => {
+            i.aviso(t!("nekoBT: falló la última búsqueda (%{error})", error = e))
+        }
+        None => {}
     }
     match servidor.sesion_anilist().await {
         Ok(Some(s)) => {

@@ -208,7 +208,7 @@ impl Accion {
             EditarBusqueda => t!("editar la búsqueda"),
             Descargar => t!("descargar"),
             Comprobar => t!("comprobar los subtítulos"),
-            AbrirNyaa => t!("abrir en nyaa"),
+            AbrirNyaa => t!("abrir su página"),
             Seguir => t!("descarga automática"),
             Desactivar => t!("desactivar"),
             Grupos => t!("grupos preferidos"),

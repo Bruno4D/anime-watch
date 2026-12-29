@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
+use crate::nekobt::ConfigNekobt;
 use crate::seguridad::ConfigSeguridad;
 
 #[derive(Debug, Deserialize)]
@@ -22,11 +23,13 @@ pub struct Config {
     #[serde(default)]
     pub qbittorrent: ConfigQbit,
     #[serde(default)]
+    pub nekobt: ConfigNekobt,
+    #[serde(default)]
     pub seguridad: ConfigSeguridad,
     /// Otra API de AniList en lugar de la de verdad (para las pruebas; no se lee del TOML).
     #[serde(skip)]
     pub api_anilist: Option<String>,
-    /// De dónde bajar los `.torrent` en lugar de nyaa.si (ídem).
+    /// Otra dirección en lugar de nyaa.si (ídem).
     #[serde(skip)]
     pub nyaa: Option<String>,
 }

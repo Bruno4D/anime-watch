@@ -34,12 +34,12 @@ pub fn hash_valido(hash: &str) -> bool {
     matches!(hash.len(), 40 | 64) && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Comprueba los subtítulos del torrent de nyaa `nyaa_id` (con ese infohash) leyendo la
+/// Comprueba los subtítulos del `.torrent` de `url` (con ese infohash) leyendo la
 /// cabecera de su vídeo. Lo ya comprobado se reutiliza; con `forzar`, también se reintenta lo
 /// que falló hace poco.
 pub async fn comprobar(
     estado: &Estado,
-    nyaa_id: u64,
+    url: &str,
     hash: &str,
     forzar: bool,
 ) -> Result<Comprobacion> {
@@ -59,10 +59,9 @@ pub async fn comprobar(
         bail!("ese torrent ya está en qBittorrent");
     }
     let carpeta = carpeta_base(estado).join(CARPETA).join(&hash);
-    let url = format!("{}/download/{nyaa_id}.torrent", aw_comun::nyaa::BASE);
     info!("comprobando la cabecera del vídeo de {url}");
     // Un torrent sospechoso no llega ni a probarse.
-    let datos = estado.buscador.torrent(&url).await?;
+    let datos = estado.buscador.torrent(url).await?;
     let revisado = seguridad::revisar(&datos, &estado.config.seguridad)?;
     if !revisado.hashes.contains(&hash) {
         bail!("el infohash no es el de ese torrent");
@@ -474,6 +473,7 @@ mod tests {
 
     #[tokio::test]
     async fn comprueba_con_qbittorrent_simulado() {
+        const URL: &str = "https://nyaa.si/download/42.torrent";
         if std::process::Command::new("ffmpeg")
             .arg("-version")
             .output()
@@ -536,6 +536,7 @@ mod tests {
                 url,
                 ..Default::default()
             },
+            nekobt: Default::default(),
             seguridad: Default::default(),
             api_anilist: None,
             nyaa: Some(nyaa),
@@ -544,12 +545,12 @@ mod tests {
         let estado = servicio.estado.clone();
         // Con el hash de otro torrent no se llega a añadir nada.
         assert!(
-            comprobar(&estado, 42, &"0".repeat(40), false)
+            comprobar(&estado, URL, &"0".repeat(40), false)
                 .await
                 .is_err()
         );
         assert_eq!(sim.registro.lock().unwrap().añadidos, 0);
-        let c = comprobar(&estado, 42, hash, false).await.unwrap();
+        let c = comprobar(&estado, URL, hash, false).await.unwrap();
         assert_eq!(c.subs, aw_comun::subs::Subs::Castellano, "{c:?}");
         assert!(c.confirmado);
 
@@ -568,7 +569,7 @@ mod tests {
             assert_eq!(r.borrado.as_deref(), Some("true"));
         }
         // La segunda vez sale de lo guardado, sin tocar qBittorrent.
-        let c2 = comprobar(&estado, 42, hash, false).await.unwrap();
+        let c2 = comprobar(&estado, URL, hash, false).await.unwrap();
         assert_eq!(c2, c);
         assert_eq!(sim.registro.lock().unwrap().añadidos, 1);
     }

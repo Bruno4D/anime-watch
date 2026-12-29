@@ -14,8 +14,33 @@ pub const BASE: &str = "https://nyaa.si";
 /// Categorías de anime de nyaa.
 pub const CAT_ANIME: &str = "1_0";
 
+/// Web de la que sale un torrent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fuente {
+    #[default]
+    Nyaa,
+    Nekobt,
+}
+
+impl Fuente {
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Fuente::Nyaa => "nyaa",
+            Fuente::Nekobt => "nekoBT",
+        }
+    }
+}
+
+/// Un torrent de una búsqueda (en nyaa o en nekoBT).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Resultado {
+    #[serde(default)]
+    pub fuente: Fuente,
+    /// Anime de AniList, si la web lo sabe.
+    #[serde(default)]
+    pub anilist: Option<u64>,
+    /// El de su web.
     pub id: u64,
     pub titulo: String,
     pub url_torrent: String,
@@ -36,7 +61,10 @@ pub struct Resultado {
 
 impl Resultado {
     pub fn url_vista(&self) -> String {
-        format!("{BASE}/view/{}", self.id)
+        match self.fuente {
+            Fuente::Nyaa => format!("{BASE}/view/{}", self.id),
+            Fuente::Nekobt => format!("{}/torrents/{}", crate::nekobt::BASE, self.id),
+        }
     }
 }
 
@@ -112,6 +140,11 @@ fn etiqueta<'a>(item: &'a str, nombre: &str) -> Option<&'a str> {
     Some(item[a..b].trim())
 }
 
+/// El `.torrent` de un torrent de nyaa.
+pub fn url_torrent(id: u64) -> String {
+    format!("{BASE}/download/{id}.torrent")
+}
+
 /// Lee el RSS de una búsqueda de nyaa.
 pub fn parsear_rss(xml: &str) -> Vec<Resultado> {
     ITEM.captures_iter(xml)
@@ -124,6 +157,8 @@ pub fn parsear_rss(xml: &str) -> Vec<Resultado> {
             let analisis = nombre::analizar(&titulo);
             let comprobacion = subs_por_titulo(&titulo, &categoria);
             Some(Resultado {
+                fuente: Fuente::Nyaa,
+                anilist: None,
                 id,
                 url_torrent: etiqueta(item, "link")?.to_string(),
                 info_hash: etiqueta(item, "nyaa:infoHash").unwrap_or("").to_string(),

@@ -420,7 +420,7 @@ pub async fn abrir_en_qbittorrent(url_torrent: &str, carpeta: &Path) -> Result<(
     let programa = aw_comun::qbittorrent::buscar()
         .context("no encuentro qBittorrent en este equipo; ¿está instalado?")?;
     let mut orden = programa.orden();
-    // url_torrent_valida: es de nyaa, así que no puede pasar por una opción.
+    // url_torrent_valida: es de nyaa o nekoBT, así que no puede pasar por una opción.
     orden
         .arg(format!("--save-path={}", carpeta.display()))
         .arg(format!("--category={CATEGORIA}"))
@@ -439,12 +439,17 @@ pub async fn abrir_en_qbittorrent(url_torrent: &str, carpeta: &Path) -> Result<(
 }
 
 /// ¿Es un torrent que se puede pedir a qBittorrent? Solo el `.torrent` de un torrent de nyaa
-/// (`https://nyaa.si/download/<número>.torrent`). Los magnet no: no se sabe qué llevan hasta
+/// (`https://nyaa.si/download/<número>.torrent`) o de nekoBT. Los magnet no: no se sabe qué llevan hasta
 /// que qBittorrent los empieza a bajar, así que no se pueden revisar antes.
 pub fn url_torrent_valida(url: &str) -> bool {
-    url.strip_prefix("https://nyaa.si/download/")
-        .map(|resto| resto.strip_suffix(".torrent").unwrap_or(resto))
-        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+    let id = if let Some(resto) = url.strip_prefix("https://nyaa.si/download/") {
+        Some(resto.strip_suffix(".torrent").unwrap_or(resto))
+    } else {
+        // Solo la versión pública: la otra lleva dentro la clave de la cuenta.
+        url.strip_prefix("https://nekobt.to/api/v1/torrents/")
+            .and_then(|resto| resto.strip_suffix("/download?public=true"))
+    };
+    id.is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Nombre de carpeta seguro a partir del título de un anime.
@@ -485,6 +490,14 @@ mod tests {
         assert!(!url_torrent_valida("http://nyaa.si/download/1.torrent"));
         assert!(!url_torrent_valida("https://nyaa.si/download/.torrent"));
         assert!(!url_torrent_valida("file:///etc/passwd"));
+        assert!(url_torrent_valida(&aw_comun::nekobt::url_torrent(7)));
+        for mala in [
+            "https://nekobt.to/api/v1/torrents/7/download",
+            "https://nekobt.to/api/v1/torrents/7/download?public=false",
+            "https://nekobt.to/api/v1/torrents/../users/download?public=true",
+        ] {
+            assert!(!url_torrent_valida(mala), "{mala}");
+        }
         // Los enlaces reales del RSS de nyaa pasan.
         let rs =
             aw_comun::nyaa::parsear_rss(include_str!("../../aw-comun/tests/datos/nyaa_rss.xml"));

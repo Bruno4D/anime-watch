@@ -1,7 +1,7 @@
 # aw
 
 Sincroniza tu anime con AniList, reproduce los episodios de tu servidor en mpv (o VLC u otro)
-marcándolos como vistos y descarga de nyaa.si (también automáticamente, solo con los
+marcándolos como vistos y descarga de nekoBT y nyaa.si (también automáticamente, solo con los
 subtítulos que elijas: castellano, español, inglés…).
 Se usa desde la terminal o desde el navegador.
 
@@ -377,11 +377,12 @@ puntuación, así que «re zero» encuentra «ReːZero»). `p` reproduce el arch
 
 ### Torrents
 
-Búsqueda en nyaa.si y descarga con el qBittorrent del servidor.
+Búsqueda en nekoBT y nyaa.si, y descarga con el qBittorrent del servidor. La columna **Web** dice
+de cuál sale cada torrent. Sin clave de nekoBT se busca solo en nyaa (ver [nekoBT](#nekobt)).
 
 - Desde la **Lista**, **Buscar** o la **ficha**, `b` busca el anime seleccionado (por su título
   en romaji) y resalta el **siguiente episodio** que te toca (el 1 si no está en tu lista).
-- Al abrir la sección se ve **lo último publicado** en nyaa (también buscando con el texto vacío).
+- Al abrir la sección se ve **lo último publicado** (también buscando con el texto vacío).
 - Los torrents de los anime que **estás viendo** llevan `★` (verde si es un episodio que aún no
   has visto) y salen **siempre primero**; después los de tus **grupos preferidos**, en su orden y
   con el grupo resaltado. Dentro de cada bloque, el orden elegido con `o`.
@@ -411,7 +412,7 @@ Búsqueda en nyaa.si y descarga con el qBittorrent del servidor.
 - `i` abre la **ficha del anime** del torrent seleccionado (portada, sinopsis, títulos,
   relacionados…), igual que en la Lista: si está en tu lista la reconoce por el título y, si no,
   lo busca en AniList. `Esc` vuelve a los resultados; desde la ficha funcionan `b`, `p`, `+/-`, etc.
-- `a` abre el torrent en nyaa.
+- `a` abre la página del torrent en su web.
 
 ```toml
 # ~/.config/aw/config.toml
@@ -422,6 +423,35 @@ resolucion = "1080p"
 
 El servidor necesita acceso a la web de qBittorrent: ver `[qbittorrent]` en
 `despliegue/config.ejemplo.toml`.
+
+### nekoBT
+
+[nekoBT](https://nekobt.to) tiene menos torrents que nyaa, pero cada uno dice sus idiomas de
+subtítulos (con el español de España aparte del latinoamericano) y de qué anime de AniList es.
+Por eso, si hay clave, es la **fuente principal** y nyaa la completa:
+
+- Se busca siempre en las dos a la vez. Un torrent que está en las dos sale una vez, con los
+  datos de nekoBT si confirman castellano; si no, con los de nyaa, para poder leer su página.
+- Desde la Lista o la ficha (`b`), en nekoBT se busca **por el anime** y no por el texto: salen
+  también los que llevan el título en inglés. Si cambias la búsqueda, se busca lo que escribas.
+- Las descargas automáticas usan el torrent de nekoBT si confirma los subtítulos, sin tener que
+  leer páginas ni la cabecera del vídeo; si no, siguen con nyaa en la misma revisión.
+- Los idiomas los pone quien sube el torrent y a veces faltan: que nekoBT no liste castellano en
+  un «MultiSub» no se da por bueno. Tras descargar se comprueba igual con `ffprobe`.
+- Si nekoBT falla, pide esperar o rechaza la clave, se sigue solo con nyaa. `aw diagnostico` dice
+  cómo va.
+
+Sus normas exigen una clave para usarlo desde un programa. Con tu cuenta, en los
+[ajustes](https://nekobt.to/users/@me/edit), «API Keys» → *Generate*, y en la configuración del
+servidor (en el PC, `[local.nekobt]`):
+
+```toml
+[nekobt]
+clave = "…"
+```
+
+La clave da acceso a tu cuenta: trátala como una contraseña. Solo se envía a nekobt.to, y los
+`.torrent` que se bajan son los públicos, sin nada tuyo dentro.
 
 ### Protección contra torrents maliciosos
 
@@ -435,7 +465,7 @@ mano como en las descargas automáticas y al comprobar la cabecera:
 - De los demás **solo se descargan** los vídeos (`mkv`, `mp4`, `avi`, `webm`, `m4v`, `mov`) desde
   ese tamaño y los subtítulos y pistas sueltas; imágenes, textos, fuentes o comprimidos no se bajan.
   Los discos (`BDMV`, `ISO`) se rechazan: no llevan vídeos que aw reconozca.
-- Solo se admiten torrents de nyaa.si; los enlaces magnet no, porque no se sabe qué llevan hasta
+- Solo se admiten torrents de nyaa.si y nekobt.to; los enlaces magnet no, porque no se sabe qué llevan hasta
   que empiezan a bajar.
 - En las descargas automáticas, si un torrent se rechaza se prueba con el siguiente del episodio;
   si no queda ninguno, el panel dice por qué.
@@ -451,7 +481,7 @@ ffmpeg al día. Se ajusta en la configuración del servidor (en el PC, `[local.s
 ```toml
 [seguridad]
 minimo_video_mb = 5       # 0 = sin mínimo
-solo_confiables = false   # true: automáticas solo de usuarios «trusted» de nyaa
+solo_confiables = false   # true: automáticas solo de usuarios «trusted» de nyaa (nekoBT no lo dice)
 ```
 
 ### Comprobación de subtítulos antes de descargar (cabecera del vídeo)
@@ -486,9 +516,9 @@ Biblioteca lo indica).
 
 Para no tener que buscar cada episodio nuevo: busca el anime desde la Lista (`b`), elige un
 torrent del grupo que quieras (mejor uno con `✔ CAST`) y pulsa `s`. Desde entonces el servidor
-revisa nyaa cada 15 minutos y descarga cada episodio nuevo de **ese grupo y esa resolución**, pero
-**solo si se confirman subtítulos en castellano** en la página del torrent o, si la página no
-dice nada, en la cabecera del vídeo (ver arriba); si sale sin castellano (o solo latino), no lo
+busca cada 15 minutos (en nekoBT y nyaa) y descarga cada episodio nuevo de **ese grupo y esa resolución**, pero
+**solo si se confirman subtítulos en castellano** en nekoBT o en la página del torrent o, si no
+dicen nada, en la cabecera del vídeo (ver arriba); si sale sin castellano (o solo latino), no lo
 descarga y lo indica. Funciona aunque tu PC esté apagado.
 
 - Empieza en el episodio del torrent elegido (el del 01 baja la serie entera; un lote, desde el

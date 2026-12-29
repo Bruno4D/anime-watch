@@ -3,6 +3,7 @@
 use super::*;
 use crate::servidor::texto_tamaño;
 use aw_comun::api::{Gravedad, Seguimiento};
+use aw_comun::nyaa::Fuente;
 
 use crate::tui::app::{ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, etiqueta_subs};
 use std::borrow::Cow;
@@ -278,7 +279,7 @@ pub(super) fn dibujar_confirmar_seguir(
                 Span::styled(texto_seguimiento(n), Style::new().bold()),
             ]));
             lineas.push(Line::from(vec![
-                Span::styled(t!("Búsqueda en nyaa: "), Style::new().fg(ACENTO)),
+                Span::styled(t!("Búsqueda: "), Style::new().fg(ACENTO)),
                 Span::raw(
                     t!(
                         "«%{grupo} %{consulta}»",
@@ -290,13 +291,13 @@ pub(super) fn dibujar_confirmar_seguir(
             ]));
             let explicacion = if n.subs == aw_comun::subs::Exigencia::Ninguna {
                 t!(
-                    "El servidor revisa nyaa cada 15 min y descarga cada episodio nuevo de ese \
+                    "El servidor busca cada 15 min y descarga cada episodio nuevo de ese \
                  grupo. Lo que ya tengas no se vuelve a descargar."
                 )
             } else {
                 t!(
-                    "El servidor revisa nyaa cada 15 min y descarga cada episodio nuevo de ese \
-                     grupo solo si la página del torrent confirma subtítulos en %{subs}. Lo que ya \
+                    "El servidor busca cada 15 min y descarga cada episodio nuevo de ese \
+                     grupo solo si se confirman subtítulos en %{subs}. Lo que ya \
                      tengas no se vuelve a descargar.",
                     subs = crate::textos::subs_exigidos(n.subs)
                 )
@@ -364,7 +365,10 @@ pub(super) fn dibujar_confirmar_seguir(
 fn dibujar_busqueda(f: &mut Frame, app: &App, area: Rect) {
     let t = &app.torrents;
     let [izq, der] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(area);
-    let mut spans = vec![Span::styled(t!(" nyaa: "), Style::new().fg(ACENTO).bold())];
+    let mut spans = vec![Span::styled(
+        t!(" Buscar: "),
+        Style::new().fg(ACENTO).bold(),
+    )];
     spans.extend(t.consulta.spans(
         Style::new().bold(),
         t.editando.then(|| Style::new().fg(ACENTO)),
@@ -475,6 +479,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
                     Span::styled(texto, Style::new().fg(color).bold()),
                 ])),
                 Cell::from(Line::from(titulo)),
+                Cell::from(Line::from(r.fuente.nombre()).style(tenue)),
                 Cell::from(Line::from(texto_tamaño(r.tamaño)).alignment(Alignment::Right)),
                 Cell::from(
                     Line::from(r.seeders.to_string())
@@ -498,6 +503,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
     let cabecera = Row::new(vec![
         Cell::from(" Subs"),
         Cell::from(t!("Título")),
+        Cell::from(t!("Web")),
         Cell::from(Line::from(t!("Tamaño")).alignment(Alignment::Right)),
         Cell::from(Line::from(t!("Seed")).alignment(Alignment::Right)),
         Cell::from(Line::from(t!("Hace")).alignment(Alignment::Right)),
@@ -544,6 +550,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
         [
             Constraint::Length(10),
             Constraint::Fill(1),
+            Constraint::Length(6),
             Constraint::Length(9),
             Constraint::Length(5),
             Constraint::Length(7),
@@ -560,7 +567,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
         let t = &app.torrents;
         let texto = match (&t.error, t.buscando) {
             (Some(e), _) => t!("Error: %{e}", e = e).to_string(),
-            (None, true) => t!("Buscando en nyaa…").into(),
+            (None, true) => t!("Buscando torrents…").into(),
             _ if t.consulta.is_empty() => t!("Pulsa / y escribe qué buscar.").into(),
             _ => t!("Sin resultados.").into(),
         };
@@ -587,7 +594,11 @@ fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
         )
     } else {
         let (texto, color) = etiqueta_subs(&c, app.config_descargas().subs);
-        let origen = if c.confirmado {
+        let origen = if c.cabecera {
+            t!("según las pistas del vídeo")
+        } else if r.fuente == Fuente::Nekobt {
+            t!("según nekoBT")
+        } else if c.confirmado {
             t!("según la página del torrent")
         } else {
             t!(
@@ -626,6 +637,7 @@ fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
         )));
     }
     let mut datos = vec![
+        r.fuente.nombre().to_string(),
         t!("%{seeders} semillas", seeders = r.seeders).to_string(),
         t!("%{descargas} descargas", descargas = r.descargas).to_string(),
     ];
@@ -637,7 +649,7 @@ fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
     }
     datos.push(
         t!(
-            "%{valor} descargar · %{valor2} ver en nyaa",
+            "%{valor} descargar · %{valor2} ver en su web",
             valor = app.teclado.texto(C::Torrents, A::Descargar),
             valor2 = app.teclado.texto(C::Torrents, A::AbrirNyaa)
         )
@@ -783,7 +795,7 @@ pub(super) fn dibujar_confirmar_descarga(
     let bloque = bloque(t!(" Descargar con qBittorrent ")).title_bottom(
         Line::from(
             t!(
-                " %{valor} descargar · %{valor2} ver en nyaa · cualquier otra tecla: cancelar ",
+                " %{valor} descargar · %{valor2} ver en su web · cualquier otra tecla: cancelar ",
                 valor = t.texto(C::Descargar, A::Si),
                 valor2 = t.texto(C::Descargar, A::AbrirNyaa)
             )

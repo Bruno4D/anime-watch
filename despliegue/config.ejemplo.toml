@@ -24,6 +24,11 @@ token = "CAMBIAME"
 # Carpeta de descargas; por defecto la «biblioteca». Cada serie va a su propia subcarpeta.
 # carpeta = "/srv/anime"
 
+# nekoBT: con una clave de API de tu cuenta (https://nekobt.to/users/@me/edit, «API Keys») se busca
+# primero allí y se completa con nyaa. Sin ella, solo nyaa. Es secreta, como una contraseña.
+[nekobt]
+# clave = "…"
+
 # Protección contra torrents maliciosos (los programas y nombres sospechosos se rechazan siempre).
 [seguridad]
 # Los vídeos más pequeños, en MiB, no se descargan (0 = sin mínimo).

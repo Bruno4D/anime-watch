@@ -9,7 +9,7 @@ use aw_comun::api::{
     ResultadoBorrar, ResultadoOrganizar, Seguimiento, SesionAnilist, Vinculado, Vincular, Visto,
     codificar_ruta,
 };
-use aw_comun::nyaa::Resultado;
+use aw_comun::nyaa::{Fuente, Resultado};
 use aw_comun::subs::Comprobacion;
 use serde::de::DeserializeOwned;
 
@@ -155,7 +155,12 @@ impl Servidor {
         self.get("/biblioteca", None).await
     }
 
-    pub async fn nyaa_buscar(&self, consulta: &str) -> Result<Vec<Resultado>> {
+    /// Con `anilist`, en nekoBT se buscan los torrents de ese anime, se llamen como se llamen.
+    pub async fn nyaa_buscar(
+        &self,
+        consulta: &str,
+        anilist: Option<u64>,
+    ) -> Result<Vec<Resultado>> {
         let q: String = consulta
             .bytes()
             .map(|b| match b {
@@ -165,7 +170,8 @@ impl Servidor {
                 _ => format!("%{b:02X}"),
             })
             .collect();
-        self.get(&format!("/nyaa/buscar?q={q}"), Some(ESPERA_NYAA))
+        let anime = anilist.map_or(String::new(), |id| format!("&anilist={id}"));
+        self.get(&format!("/nyaa/buscar?q={q}{anime}"), Some(ESPERA_NYAA))
             .await
     }
 
@@ -180,14 +186,19 @@ impl Servidor {
     /// castellano el servidor baja el principio del vídeo y lee sus pistas.
     pub async fn nyaa_comprobar_cabecera(
         &self,
+        fuente: Fuente,
         id: u64,
         hash: &str,
     ) -> Result<Option<Comprobacion>> {
         if !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             anyhow::bail!("{}", t!("infohash no válido"));
         }
+        let fuente = match fuente {
+            Fuente::Nyaa => "",
+            Fuente::Nekobt => "&fuente=nekobt",
+        };
         self.get(
-            &format!("/nyaa/comprobar/{id}?forzar=true&cabecera=true&hash={hash}"),
+            &format!("/nyaa/comprobar/{id}?forzar=true&cabecera=true&hash={hash}{fuente}"),
             Some(ESPERA_CABECERA),
         )
         .await

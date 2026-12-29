@@ -397,10 +397,10 @@ pub struct Vincular {
     pub desfase: i32,
 }
 
-/// Petición de descargar un torrent de nyaa con qBittorrent.
+/// Petición de descargar un torrent de nyaa o nekoBT con qBittorrent.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PeticionDescarga {
-    /// Enlace al `.torrent` (de nyaa).
+    /// Enlace al `.torrent` (de nyaa o nekoBT).
     pub url_torrent: String,
     /// Subcarpeta de la biblioteca donde guardarlo (normalmente el título del anime).
     pub carpeta: Option<String>,
@@ -506,6 +506,21 @@ pub struct Estado {
     pub version: String,
     pub archivos: usize,
     pub sin_identificar: usize,
+    /// Cómo va la búsqueda en nekoBT (None: sin clave, solo se busca en nyaa).
+    #[serde(default)]
+    pub nekobt: Option<EstadoNekobt>,
+}
+
+/// Cómo va la búsqueda en nekoBT.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EstadoNekobt {
+    /// Hay clave, pero aún no se ha buscado nada.
+    SinUsar,
+    Bien,
+    ClaveRechazada,
+    /// Falló la última búsqueda (con el error tal cual).
+    Error(String),
 }
 
 /// Codifica una ruta relativa para usarla en `/ver/…` (cada segmento por separado).

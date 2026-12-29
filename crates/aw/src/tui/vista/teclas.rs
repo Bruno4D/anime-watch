@@ -278,8 +278,8 @@ pub(super) fn de_la_seccion(app: &App) -> (Cow<'static, str>, Vec<Tecla>) {
                 f.una(
                     C::Torrents,
                     A::AbrirNyaa,
-                    t!("abrir la página del torrent en nyaa (navegador)"),
-                    Some(t!("nyaa")),
+                    t!("abrir la página del torrent (navegador)"),
+                    Some(t!("web")),
                 ),
                 f.una(
                     C::Torrents,

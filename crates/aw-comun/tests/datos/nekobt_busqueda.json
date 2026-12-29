@@ -1,0 +1,145 @@
+{
+ "error": false,
+ "data": {
+  "results": [
+   {
+    "id": "13887837243919",
+    "uploaded_at": 1789938964234,
+    "title": "[Erai-raws] Sayonara Lara - 12 [1080p CR WEBRip HEVC AAC][MultiSub][BE18BA43]",
+    "infohash": "d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7",
+    "media_id": "s9094",
+    "media_episode_ids": [
+     "411402"
+    ],
+    "filesize": "409408738",
+    "category": 1,
+    "level": 0,
+    "otl": false,
+    "hardsub": false,
+    "mtl": false,
+    "deleted": null,
+    "hidden": false,
+    "waiting_approve": false,
+    "audio_lang": "ja",
+    "sub_lang": "en,pt-br,es-419,es-es,ar",
+    "fsub_lang": "",
+    "seeders": "14",
+    "leechers": "0",
+    "completed": "902",
+    "groups": [
+     {
+      "id": "1",
+      "display_name": "Erai-raws",
+      "name": "erai-raws",
+      "uploading_group": true
+     }
+    ],
+    "imported": null,
+    "batch": false
+   },
+   {
+    "id": "13418734967823",
+    "uploaded_at": "1789000000000",
+    "title": "[Erai-raws] Sayonara Lara - 09 [1080p CR WEB-DL AVC AAC][MultiSub]",
+    "infohash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "media_id": "s9094",
+    "media_episode_ids": [
+     "411402"
+    ],
+    "filesize": "409408738",
+    "category": 1,
+    "level": 0,
+    "otl": false,
+    "hardsub": false,
+    "mtl": false,
+    "deleted": null,
+    "hidden": false,
+    "waiting_approve": false,
+    "audio_lang": "ja",
+    "sub_lang": "en",
+    "fsub_lang": "",
+    "seeders": "14",
+    "leechers": "0",
+    "completed": "902",
+    "groups": [
+     {
+      "id": "1",
+      "display_name": "Erai-raws",
+      "name": "erai-raws",
+      "uploading_group": true
+     }
+    ],
+    "imported": null,
+    "batch": false
+   },
+   {
+    "id": "13882583884559",
+    "uploaded_at": 1789938964234,
+    "title": "Goodbye Lara S01E12 SUBFRENCH 1080p CR WEB-DL AAC2.0 x264-Tsundere-Raws (VOSTFR, Sayonara Lara)",
+    "infohash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "media_id": "s9094",
+    "media_episode_ids": [
+     "411402"
+    ],
+    "filesize": "409408738",
+    "category": 1,
+    "level": 0,
+    "otl": false,
+    "hardsub": false,
+    "mtl": false,
+    "deleted": null,
+    "hidden": false,
+    "waiting_approve": false,
+    "audio_lang": "ja",
+    "sub_lang": "fr-fr",
+    "fsub_lang": "",
+    "seeders": "14",
+    "leechers": "0",
+    "completed": "902",
+    "groups": [
+     {
+      "id": "1",
+      "display_name": "Tsundere-Raws",
+      "name": "tsundere-raws",
+      "uploading_group": true
+     }
+    ],
+    "imported": null,
+    "batch": false
+   },
+   {
+    "id": "1",
+    "uploaded_at": 1789938964234,
+    "title": "[X] Oculto - 01",
+    "infohash": "cccccccccccccccccccccccccccccccccccccccc",
+    "media_id": "s9094",
+    "media_episode_ids": [
+     "411402"
+    ],
+    "filesize": "409408738",
+    "category": 1,
+    "level": 0,
+    "otl": false,
+    "hardsub": false,
+    "mtl": false,
+    "deleted": null,
+    "hidden": true,
+    "waiting_approve": false,
+    "audio_lang": "ja",
+    "sub_lang": "es-es",
+    "fsub_lang": "",
+    "seeders": "14",
+    "leechers": "0",
+    "completed": "902",
+    "groups": [],
+    "imported": null,
+    "batch": false
+   },
+   {
+    "id": "2",
+    "title": "Sin lo demás"
+   }
+  ],
+  "more": false
+ }
+}
