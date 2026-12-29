@@ -34,8 +34,8 @@ Elige tu caso:
 
 Para abrir la web desde cualquier equipo ya conectado: `aw web` (entra sola, sin código).
 
-**Si algo no va**, ejecuta `aw diagnostico`: comprueba la sesión de AniList, el servidor, mpv y
-los enlaces de la web, y dice cómo arreglar lo que falle. Cada paso se puede repetir por
+**Si algo no va**, ejecuta `aw diagnostico`: comprueba la sesión de AniList, el servidor, el
+reproductor y los enlaces de la web, y dice cómo arreglar lo que falle. Cada paso se puede repetir por
 separado con `aw login`, `aw configurar` y `aw vincular`.
 
 aw trae su propio cliente de API de AniList. Si prefieres usar uno tuyo, créalo en
@@ -287,29 +287,76 @@ web ajena, como mucho, te podría abrir un episodio de tu propio servidor.
 
 ## Interfaz
 
-Barra superior con secciones: **Lista**, **Biblioteca**, **Torrents**, **Buscar** y
-**Calendario**. `Tab` o `F1`-`F5` para cambiar. A la derecha, el estado de la conexión con el servidor.
+Arriba, las secciones: **Lista**, **Biblioteca**, **Torrents**, **Buscar**, **Calendario** y
+**Opciones** (`Tab` o `F1`-`F6`), y el estado de la conexión con el servidor. Abajo, las teclas más
+usadas de lo que tienes delante; `?` las enseña todas.
+
+### Lo que es igual en todas
+
+**Moverse**: `↑/↓` o `j/k`, `AvPág`/`RePág`, `Inicio/Fin` o `g/G`; `←/→` o los números cambian de
+pestaña. `Intro` abre lo elegido.
+
+**Buscar**: `/` escribe en la línea de encima de la tabla, donde se ve siempre lo que hay buscado.
+
+- Sale lo último que buscaste, seleccionado: escribir empieza otra búsqueda y `←/→` corrige la que
+  hay.
+- Mientras escribes, `↑/↓` (o `Ctrl+K`/`Ctrl+J`) mueven la tabla. `Intro` acepta y `Esc` lo deja
+  todo como estaba.
+- En la Lista, la Biblioteca y el Calendario se busca en todos los títulos del anime, con las
+  palabras en cualquier orden y sin que importen mayúsculas, tildes ni signos: «rezero» encuentra
+  «Re:ZERO», y «frieren s2», «Sousou no Frieren 2nd Season». Sale lo de todas las pestañas; al
+  quitar la búsqueda vuelves a la de antes.
+- Buscar le pregunta a AniList en cuanto paras de escribir, y Torrents, a nekoBT y nyaa al pulsar
+  `Intro` (solo encuentran palabras enteras).
+
+**`Esc`** quita lo que haya puesto, de una cosa en una: la búsqueda, los filtros, lo marcado… Nunca
+sale de aw; para eso, `q`.
+
+**Ordenar y filtrar**: `o` elige el orden. En la Lista y en Buscar, `f` abre los filtros (temporada,
+año, formato, emisión, país, fuente, episodios, nota mínima, géneros y etiquetas) y `t` deja solo lo
+de esta temporada. En el panel, `Intro` abre las opciones de cada uno (en las listas largas se busca
+escribiendo), `x` quita el elegido, `X` todos y `Esc` cierra. Los géneros y etiquetas se piden (✓) o
+se excluyen (✗), y se cumplen **todos** a la vez.
+
+**Un anime**: estas teclas hacen lo mismo en la Lista, la Biblioteca, Buscar, el Calendario y la
+ficha.
+
+| Tecla | Qué hace |
+|---|---|
+| `i` | Abre la ficha (también `Intro`, salvo en la Biblioteca) |
+| `+` / `-` | Episodio siguiente / anterior |
+| `e` | Cambia el estado, o lo añade a tu lista |
+| `s` | Le pone nota |
+| `p` | Reproduce el siguiente episodio (en la Biblioteca y el Calendario, el de la fila) |
+| `v` | Gestiona los episodios descargados |
+| `b` | Busca torrents del siguiente episodio (en el Calendario, el de la fila) |
+| `x` / `X` | Borra del servidor los episodios vistos / el anime entero |
+| `a` | Lo abre en AniList |
+
+`r` recarga sin perder la fila elegida. `u` deshace el último cambio de episodio, estado o nota de
+esta sesión, también lo marcado como visto por el reproductor; varias veces, los anteriores (hasta
+20). Deshacer «añadir a tu lista» lo quita de tu lista en AniList.
+
+Las teclas se cambian en [Opciones](#opciones), salvo `Esc`, `Ctrl+C` y los números.
 
 ### Lista
 
 Pestañas Viendo (incluye lo que estás reviendo, marcado con ↻) · Pendiente · En pausa ·
-Completado · Abandonado · Todos (todo junto, con el estado de cada uno al lado; se puede filtrar y
-ordenar igual). Color del título:
+Completado · Abandonado · Todos (con el estado de cada uno al lado). Color del título:
 
-- **verde**: el siguiente episodio ya está en el servidor (la columna «Servidor» muestra qué
-  episodios hay, p. ej. `6-8,10,12`; en verde si está el siguiente)
-- **amarillo**: hay episodios emitidos sin ver (la columna «Emitido» dice hasta qué episodio ha
-  salido lo que está en emisión, en amarillo si no lo has visto)
-- **magenta**: lo estás reviendo
+- **verde**: el siguiente episodio ya está en el servidor. La columna «Servidor» muestra qué
+  episodios hay (p. ej. `6-8,10,12`).
+- **amarillo**: hay episodios emitidos sin ver. La columna «Emitido · próximo» dice por cuál va lo
+  que está en emisión y cuándo sale el siguiente.
+- **magenta**: lo estás reviendo.
 
-A la izquierda del título, un círculo indica la emisión: verde en emisión · azul finalizado ·
-naranja por estrenar · rojo cancelado.
-Un `*` amarillo indica un cambio aún no enviado a AniList.
+El círculo de la izquierda indica la emisión: verde en emisión · azul finalizado · naranja sin
+estrenar · rojo cancelado. Un `*` amarillo, un cambio aún no enviado a AniList.
 
-`p` reproduce el siguiente episodio (desde la lista o la ficha). Al pasar el 85 % se
-marca como visto en AniList, con los cambios de estado automáticos (Pendiente → Viendo,
-último episodio → Completado; empezar de nuevo algo completado → Reviendo). Si cierras el reproductor a
-mitad de episodio, la próxima vez sigue por donde ibas (unos segundos antes).
+`p` reproduce el siguiente episodio. Al pasar el 85 % se marca como visto en AniList, con los
+cambios de estado automáticos (Pendiente → Viendo, último episodio → Completado; empezar de nuevo
+algo completado → Reviendo). Si cierras el reproductor a mitad de episodio, la próxima vez sigue por
+donde ibas (unos segundos antes).
 
 Detrás de ese episodio van en la lista de reproducción los siguientes que tengas en el servidor,
 hasta el primero que falte (como mucho 24 en total): se ven seguidos y cada uno se marca como visto al
@@ -321,24 +368,17 @@ ver y a medias). `Intro` ve el seleccionado (ver uno antiguo no baja tu progreso
 y `*` marca todos; `d` borra los marcados (o el seleccionado) y `x` los ya vistos, siempre con
 confirmación.
 
-`Intro` abre la **ficha** del anime: portada, sinopsis, géneros, títulos alternativos,
-etiquetas, estudio, fechas, episodios en el servidor y relacionados (navegables con
-`←/→` + `Intro`; `Esc` vuelve). Si el anime no está en tu lista, `e` lo añade. La portada se ve
-como imagen real en terminales con protocolo gráfico (kitty, WezTerm, Ghostty, foot, Konsole…) y
-con bloques de colores en el resto.
+La **ficha** enseña la portada, sinopsis, géneros, títulos alternativos, etiquetas, estudio, fechas,
+episodios en el servidor y relacionados (navegables con `←/→` + `Intro`; `Esc` vuelve). La portada
+se ve como imagen real en terminales con protocolo gráfico (kitty, WezTerm, Ghostty, foot,
+Konsole…) y con bloques de colores en el resto.
 
-Teclas: `←/→` `1-6` listas · `↑/↓` moverse · `+`/`-` episodio · `p` reproducir · `v` gestionar
-episodios · `e` estado · `s` nota ·
-`/` filtrar (en todas las pestañas) · `o` elegir orden (título, emisión, próximo episodio,
-actualizado, nota, descargados: primero los que tienen el siguiente episodio en el servidor) · `a` abrir en AniList · `r` recargar · `?` ayuda · `q` salir
+La Lista se puede ordenar por título, emisión, próximo episodio, actualizado, nota o descargados
+(primero los que tienen el siguiente episodio en el servidor).
 
 Al terminar un anime que aún no tiene nota (con mpv, con `+` o pasándolo a Completado), se abre
 una ventana para ponérsela; `Esc` o `Intro` sin escribir nada la cierran sin nota. Se desactiva
 en Opciones → «Pedir nota al terminar un anime» (`nota_al_terminar = false` en `[interfaz]`).
-
-`u` (en cualquier sección) deshace el último cambio de episodio, estado o nota de esta sesión,
-también lo marcado como visto desde mpv; varias veces, los anteriores (hasta 20). Deshacer
-«añadir a tu lista» lo quita de tu lista en AniList.
 
 Los cambios se agrupan y se envían a AniList al cabo de ~1 s. Si no hay conexión se
 reintentan, y al salir se guardan en `~/.cache/aw/pendientes.json` para enviarlos la
@@ -346,8 +386,10 @@ próxima vez.
 
 ### Biblioteca
 
-Los archivos del servidor, con dos vistas: **Sin identificar** y **Todos** (`←/→`).
-`Intro` abre el diálogo para vincular un archivo:
+Los archivos del servidor, en dos pestañas: **Sin identificar** (si queda alguno, es la que se ve al
+entrar) y **Todos**. Se busca también por la ruta y por el título detectado, y se ordenan por nombre
+o por fecha. `p` reproduce el archivo elegido, aunque aún no se sepa de qué anime es. `Intro` abre el
+diálogo para vincularlo:
 
 1. Escribe para buscar: salen primero los anime de tu lista (★) y luego los de AniList.
    La última opción, «Ignorar», sirve para openings, extras, etc. A la derecha hay una vista
@@ -355,19 +397,19 @@ Los archivos del servidor, con dos vistas: **Sin identificar** y **Todos** (`←
    `Ctrl+A` lo abre en AniList y `Ctrl+P` abre el archivo en el reproductor para ver qué es
    (sin marcar nada como visto).
 2. Elige a qué se aplica: **todos los archivos con ese título** (también los episodios que se
-   descarguen después), **toda la carpeta** o **solo ese archivo**. Si la serie sigue numerando
+   descarguen después), **toda la carpeta** con sus subcarpetas (si está en alguna, no suelto en la
+   biblioteca) o **solo ese archivo**. Si la serie sigue numerando
    desde la temporada anterior (p. ej. `S2 - 25`), escribe el episodio real (1) y se aplicará
    el desfase a todos.
 
-**Borrar episodios del servidor**: en la Biblioteca, `Espacio` marca archivos, `*` marca todos
-los visibles (combínalo con `/`), y `d` o `Supr` borra los marcados (o el seleccionado si no hay
-marcas). En la Lista o la ficha, `x` borra los episodios ya vistos de ese anime y `X` el **anime
-entero** (lo mismo con `D` sobre un archivo en la Biblioteca); también se llevan los extras
-ignorados de sus carpetas si no hay nada de otro anime, para que las carpetas desaparezcan. Siempre pide
-confirmación (con cuántos archivos y GB) y borra también los subtítulos externos y las carpetas
+**Borrar episodios del servidor**: `espacio` marca archivos, `*` marca todos los que se ven
+(combínalo con `/`), y `d` o `Supr` borra los marcados (o el elegido, si no hay ninguno). Desde
+cualquier sección, `x` borra los episodios ya vistos de un anime y `X` el **anime entero**, con los
+extras ignorados de sus carpetas si no hay nada de otro, para que las carpetas desaparezcan. Siempre
+pide confirmación (con cuántos archivos y GB) y borra también los subtítulos externos y las carpetas
 que queden vacías. El usuario del servicio necesita permiso de escritura en esas carpetas.
 
-**Organizar en carpetas** (`o`): deja una carpeta por anime (`<título>/`, con el mismo nombre
+**Organizar en carpetas** (`O`): deja una carpeta por anime (`<título>/`, con el mismo nombre
 que usan las descargas, o dentro de `[qbittorrent] carpeta` si la tienes). Primero enseña qué
 movería y a dónde, y no toca nada hasta que confirmas con `s`. Cada archivo sigue identificado
 igual (anime, episodio, desfase, paso a la secuela, ignorado) y se mueve con sus subtítulos
@@ -377,25 +419,21 @@ van con su anime si su carpeta no tiene nada de otro. Los torrents ya terminados
 archivos se quitan de la lista de qBittorrent (sin borrar nada), porque si no se quedarían como
 «archivos no encontrados». El usuario del servicio necesita permiso de escritura en la biblioteca.
 
-`/` filtra por nombre (ruta, carpeta, título detectado o anime vinculado; ignora la
-puntuación, así que «re zero» encuentra «ReːZero»). `p` reproduce el archivo seleccionado; `r` recarga.
-
 ### Torrents
 
 Búsqueda en nekoBT y nyaa.si, y descarga con el qBittorrent del servidor. La columna **Web** dice
 de cuál sale cada torrent. Sin clave de nekoBT se busca solo en nyaa (ver [nekoBT](#nekobt)).
 
-- Desde la **Lista**, **Buscar** o la **ficha**, `b` busca el anime seleccionado (por su título
-  en romaji) y resalta el **siguiente episodio** que te toca (el 1 si no está en tu lista).
+- Desde cualquier otra sección o la **ficha**, `b` busca el anime elegido (por su título en romaji)
+  y resalta el **siguiente episodio** que te toca (el 1 si no está en tu lista).
 - Al abrir la sección se ve **lo último publicado** (también buscando con el texto vacío).
 - Los torrents de los anime que **estás viendo** llevan `★` (verde si es un episodio que aún no
   has visto) y salen **siempre primero**; después los de tus **grupos preferidos**, en su orden y
   con el grupo resaltado. Dentro de cada bloque, el orden elegido con `o`.
-- `f` abre tus **grupos preferidos**: `a` añade (propone el grupo del torrent seleccionado),
-  `d` quita, `Shift+↑/↓` cambia el orden y `Esc` guarda en `[descargas]` de la config, sin
+- `P` abre tus **grupos preferidos**: `a` añade (propone el grupo del torrent seleccionado),
+  `d` quita, `Mayús+↑/↓` cambia el orden y `Esc` guarda en `[descargas]` de la config, sin
   tocar el resto del archivo.
-- En la sección, `/` empieza una búsqueda nueva (en blanco y sin anime asociado) y `e` edita la
-  actual; `Intro` busca y `Esc` deja la búsqueda como estaba.
+- `/` empieza una búsqueda nueva, sin anime asociado, y `e` corrige la que hay sin perderlo.
 - La columna **Subs** indica si hay subtítulos en español:
   - `✔ CAST` castellano **confirmado** leyendo la página del torrent (p. ej. Erai-raws lista
     «Spanish (CR_Spanish)» y «Spanish (CR_Spanish(Latin_America))»), `CAST?` solo por el título;
@@ -531,7 +569,7 @@ descarga y lo indica. Funciona aunque tu PC esté apagado.
   se repite, y un episodio descargado automáticamente no se vuelve a descargar aunque lo borres.
 - Abajo, en Torrents, el panel «Descargas automáticas» muestra lo que se sigue, lo bajado y qué
   pasó en la última revisión. En la Lista y en la ficha aparece «descarga automática: grupo».
-- `s` otra vez sobre el mismo anime: `Intro` cambia de grupo/resolución, `d` la desactiva.
+- `s` otra vez sobre el mismo anime: `Intro` cambia de grupo/resolución, `d` la quita.
 - `S` abre la ventana para gestionarlas todas: `p` pausa o reanuda, `e` cambia desde qué episodio
   se baja, `b` busca sus torrents (para cambiar de grupo con `s`), `Intro` abre la ficha, `r` las
   revisa ya sin esperar a los 15 minutos y `d` dos veces la quita.
@@ -544,33 +582,31 @@ descarga y lo indica. Funciona aunque tu PC esté apagado.
 
 ### Buscar
 
-Explora AniList. Al entrar se ve lo que está en tendencia; `/` busca por nombre (mientras
-escribes) e `Intro` o `Esc` dejan de escribir. Al llegar al final de la tabla se cargan más
-resultados.
-
-`f` abre los **filtros**: orden (relevancia, tendencia, popularidad, nota media, más recientes),
-temporada y año, formato, emisión, géneros, etiquetas y ocultar lo que ya está en tu lista.
-`Intro` abre las opciones de cada uno (en las listas largas se filtra escribiendo); `t` pone la
-temporada actual, `x` quita un filtro y `Esc` cierra y aplica. Con varios géneros o etiquetas
-salen los que tienen **todos**.
-
-`Intro` abre la ficha, `e` añade el anime a tu lista (o cambia su estado), `b` busca sus torrents
-y `r` repite la búsqueda.
+Explora AniList. Al entrar se ve lo que está en tendencia; `/` busca por nombre mientras escribes,
+y al llegar al final de la tabla se cargan más resultados. Los filtros son los mismos que en la
+Lista, más uno para ocultar lo que ya tienes en ella; el orden puede ser relevancia, tendencia,
+popularidad, nota media o más recientes. `e` añade el anime a tu lista (o cambia su estado).
 
 ### Calendario
 
 Lo que se emite cada semana (de lunes a domingo) de lo que estás viendo y de lo pendiente que
 esté en emisión, por día y con tu hora local: «hoy · miércoles 3 · 17:30 · Frieren · 8».
 En **verde** lo que ya está en el servidor, en **amarillo** lo emitido sin descargar y en gris
-lo que ya has visto.
+lo que ya has visto. `←/→` cambian de semana y `t` (o `Esc`) vuelve a la actual.
 
-`←/→` cambian de semana y `t` vuelve a la actual. `Intro` abre la ficha, `b` busca los torrents
-de ese episodio, `p` lo reproduce si está en el servidor y `r` recarga.
+### Opciones
 
-## Escribir
+Lo que se suele cambiar de `config.toml`: idioma y títulos, con qué se abre aw, cuándo cuenta un
+episodio como visto, reproductor, subtítulos exigidos, resolución y grupos preferidos… `←/→` cambian
+el valor, que se aplica y se guarda al momento, `d` vuelve al de fábrica y debajo se explica cada
+una. En «Teclas», `Intro` añade una tecla a la acción elegida, `x` quita las que tiene y `d` vuelve a
+las de fábrica.
 
-En los filtros y búsquedas, `←/→` mueven el cursor (`Ctrl+←/→` por palabras), `Inicio`/`Fin`,
-`Supr`, `Ctrl+W` borra la palabra anterior y `Ctrl+U`/`Ctrl+K` hasta el principio/final.
+### Al escribir
+
+En cualquier campo, `←/→` mueven el cursor (`Ctrl+←/→` por palabras), `Inicio`/`Fin` van a los
+extremos, `Ctrl+W` borra la palabra anterior y `Ctrl+U`, todo lo de delante. Si el campo ya tenía algo,
+sale seleccionado: escribir lo sustituye.
 
 ## Acceso desde fuera de casa (WireGuard)
 
