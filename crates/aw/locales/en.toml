@@ -1059,5 +1059,5 @@ _version = 1
 "Pedir nota al terminar un anime" = "Ask for a score when finishing an anime"
 "Al pasar a Completado un anime sin nota, se abre una ventana para ponérsela (Esc la cierra sin nota)." = "When an anime without a score becomes Completed, a window opens to score it (Esc closes it without a score)."
 " Esc: sin nota · se puede desactivar en Opciones" = " Esc: no score · can be turned off in Options"
-" ¡Terminado! ¿Qué nota le pones? " = " Finished! What score do you give it? "
+" Completado · Puntuar " = " Completed · Score "
 "Emitido · próximo" = "Aired · next"

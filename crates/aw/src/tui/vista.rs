@@ -137,7 +137,7 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
                 ];
                 (
                     centrado(f.area(), 56, 7),
-                    Paragraph::new(lineas).block(bloque(t!(" ¡Terminado! ¿Qué nota le pones? "))),
+                    Paragraph::new(lineas).block(bloque(t!(" Completado · Puntuar "))),
                 )
             } else {
                 (

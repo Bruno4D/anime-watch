@@ -315,7 +315,7 @@ mod tests {
         assert!(p.terminado && p.media_id == 7 && p.texto.is_empty());
         let pant = pantalla(&mut app, 100, 30);
         assert!(
-            pant.contains("Terminado") && pant.contains("Dandadan"),
+            pant.contains("Completado · Puntuar") && pant.contains("Dandadan"),
             "{pant}"
         );
         pulsar(&mut app, KeyCode::Char('8'));
