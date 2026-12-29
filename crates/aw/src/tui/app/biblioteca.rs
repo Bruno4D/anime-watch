@@ -189,6 +189,7 @@ impl App {
             return;
         }
         if self.cargando_biblioteca {
+            self.biblioteca_otra_vez = true;
             return;
         }
         self.cargando_biblioteca = true;
@@ -199,6 +200,7 @@ impl App {
 
     pub(super) fn biblioteca_recibida(&mut self, r: Result<Biblioteca, String>) {
         self.cargando_biblioteca = false;
+        let otra_vez = std::mem::take(&mut self.biblioteca_otra_vez);
         match r {
             Ok(b) => {
                 self.descargados = servidor::agrupar(&b.archivos);
@@ -216,9 +218,13 @@ impl App {
                 self.espera_servidor = ESPERA_SERVIDOR;
                 self.avisar_sin_castellano();
                 self.revisar_espacio();
-                // Mientras el servidor busca en AniList, recargar más a menudo.
-                if b.emparejando > 0 {
+                // Mientras el servidor busca en AniList o revisa lo que se está mirando, recargar
+                // más a menudo.
+                if b.emparejando > 0 || self.revisando_automaticas() {
                     self.proxima_biblioteca = Instant::now() + Duration::from_secs(5);
+                }
+                if otra_vez {
+                    self.refrescar_biblioteca();
                 }
             }
             Err(e) => {
@@ -760,8 +766,8 @@ mod integracion {
 #[cfg(test)]
 mod tests {
     use super::super::pruebas::{
-        app_con, app_con_servidor, archivo, archivo_de, config_con_servidor, escribir, pantalla,
-        pulsar,
+        app_con, app_con_servidor, archivo, archivo_de, biblioteca, config_con_servidor, escribir,
+        pantalla, pulsar,
     };
     use super::*;
 
@@ -771,16 +777,11 @@ mod tests {
         let gb = 1u64 << 30;
         let mut app = app_con_servidor();
         let con = |libre: u64| Biblioteca {
-            archivos: vec![archivo_de("Serie/04.mkv", 7, 4)],
-            emparejando: 0,
-            ffprobe: Some(true),
-            seguimientos: vec![],
-            terminados: vec![],
-            qbit_interfaz_web: true,
             espacio: Some(Espacio {
                 libre,
                 total: 1000 * gb,
             }),
+            ..biblioteca(vec![archivo_de("Serie/04.mkv", 7, 4)])
         };
         app.recibir(Mensaje::Biblioteca(Ok(con(100 * gb))));
         assert!(app.aviso.is_none());
@@ -809,8 +810,8 @@ mod tests {
     fn avisa_si_llega_un_episodio_sin_castellano() {
         use aw_comun::subs::{Comprobacion, Subs};
         let mut app = app_con_servidor();
-        let biblioteca_en = |carpeta: &str, subs: Option<Subs>| Biblioteca {
-            archivos: vec![Archivo {
+        let en = |carpeta: &str, subs: Option<Subs>| {
+            con_archivos(vec![Archivo {
                 modificado: aw_comun::ahora(),
                 subs: subs.map(|s| Comprobacion {
                     subs: s,
@@ -820,20 +821,13 @@ mod tests {
                     ingles: Default::default(),
                 }),
                 ..archivo_de(&format!("{carpeta}/04.mkv"), 7, 4)
-            }],
-            emparejando: 0,
-            ffprobe: Some(true),
-            seguimientos: vec![],
-            terminados: vec![],
-            qbit_interfaz_web: true,
-            espacio: None,
+            }])
         };
-        let biblioteca = |subs| biblioteca_en("Serie", subs);
         // Primera carga: aún sin analizar.
-        app.recibir(Mensaje::Biblioteca(Ok(biblioteca(None))));
+        app.recibir(en("Serie", None));
         assert!(app.aviso.is_none());
         // El servidor termina de analizarlo: solo tiene latino → aviso.
-        app.recibir(Mensaje::Biblioteca(Ok(biblioteca(Some(Subs::Latino)))));
+        app.recibir(en("Serie", Some(Subs::Latino)));
         let aviso = app.aviso.as_ref().expect("debería avisar");
         assert!(
             aviso.error && aviso.texto.contains("solo latino"),
@@ -842,24 +836,34 @@ mod tests {
         );
         // No se repite en la siguiente recarga, ni al organizar (es el mismo archivo).
         app.aviso = None;
-        app.recibir(Mensaje::Biblioteca(Ok(biblioteca(Some(Subs::Latino)))));
+        app.recibir(en("Serie", Some(Subs::Latino)));
         assert!(app.aviso.is_none());
-        let en_otra = biblioteca_en("Otra carpeta", Some(Subs::Latino));
-        app.recibir(Mensaje::Biblioteca(Ok(en_otra)));
+        app.recibir(en("Otra carpeta", Some(Subs::Latino)));
         assert!(app.aviso.is_none());
     }
 
-    /// La biblioteca, tal como llega del servidor.
+    /// Llega la biblioteca del servidor.
     fn con_archivos(archivos: Vec<Archivo>) -> Mensaje {
-        Mensaje::Biblioteca(Ok(Biblioteca {
-            archivos,
-            emparejando: 0,
-            ffprobe: Some(true),
-            seguimientos: vec![],
-            terminados: vec![],
-            qbit_interfaz_web: true,
-            espacio: None,
-        }))
+        Mensaje::Biblioteca(Ok(biblioteca(archivos)))
+    }
+
+    #[tokio::test]
+    async fn si_se_pide_con_una_en_camino_se_vuelve_a_pedir() {
+        let mut app = app_con_servidor();
+        app.refrescar_biblioteca();
+        assert!(app.cargando_biblioteca);
+        // Que toque recargarla mientras llega no cuenta.
+        app.proxima_biblioteca = Instant::now();
+        app.tick();
+        app.recibir(con_archivos(vec![]));
+        assert!(!app.cargando_biblioteca);
+        // Vincular algo sí: la que está en camino puede no saberlo.
+        app.refrescar_biblioteca();
+        app.vinculado(Ok(()));
+        app.recibir(con_archivos(vec![]));
+        assert!(app.cargando_biblioteca);
+        app.recibir(con_archivos(vec![]));
+        assert!(!app.cargando_biblioteca);
     }
 
     #[test]

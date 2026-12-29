@@ -340,6 +340,8 @@ pub struct App {
     /// su tamaño: al organizar cambian de carpeta.
     subs_vistos: Option<HashSet<(String, u64)>>,
     cargando_biblioteca: bool,
+    /// Se ha pedido otra vez con una ya en camino, que puede ser de antes de algún cambio.
+    biblioteca_otra_vez: bool,
     proxima_biblioteca: Instant,
     /// Cuánto se espera para volver a llamar al servidor, si no responde.
     espera_servidor: Duration,
@@ -419,6 +421,7 @@ impl App {
             espacio_avisado: false,
             subs_vistos: None,
             cargando_biblioteca: false,
+            biblioteca_otra_vez: false,
             proxima_biblioteca: Instant::now(),
             espera_servidor: biblioteca::ESPERA_SERVIDOR,
             busquedas: 0,
@@ -673,7 +676,7 @@ impl App {
         if self.aviso.as_ref().is_some_and(|a| a.hasta <= ahora) {
             self.aviso = None;
         }
-        if ahora >= self.proxima_biblioteca {
+        if ahora >= self.proxima_biblioteca && !self.cargando_biblioteca {
             self.refrescar_biblioteca();
         }
         self.tick_vincular(ahora);

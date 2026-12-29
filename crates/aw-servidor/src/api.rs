@@ -551,9 +551,14 @@ async fn seguir(
 }
 
 /// Revisa ya las descargas automáticas, sin esperar al siguiente intervalo.
-async fn revisar_seguimientos(State(estado): State<Arc<Estado>>) -> StatusCode {
+async fn revisar_seguimientos(State(estado): State<Arc<Estado>>) -> Result<StatusCode, ErrorApi> {
+    if !estado.qbit.interfaz_web() {
+        return Err(anyhow::anyhow!(crate::qbit::SIN_INTERFAZ_WEB).into());
+    }
+    // Hasta que acabe se ven como pendientes, no con lo de la vez anterior.
+    estado.bd.seguimientos_por_revisar()?;
     estado.aviso_auto.notify_one();
-    StatusCode::NO_CONTENT
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn dejar_de_seguir(

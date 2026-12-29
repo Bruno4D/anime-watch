@@ -848,11 +848,23 @@ impl App {
         self.terminados = terminados;
     }
 
+    /// ¿Tiene el servidor por revisar alguna descarga automática de las que se están viendo?
+    pub(super) fn revisando_automaticas(&self) -> bool {
+        self.seccion == Seccion::Torrents
+            && self.qbit_interfaz_web
+            && self
+                .seguimientos
+                .iter()
+                .any(|s| !s.pausado && s.revisado.is_none())
+    }
+
     /// `S`: ver y gestionar todas las descargas automáticas.
     fn gestionar_automaticas(&mut self) {
         if !self.qbit_interfaz_web {
             return self.avisar_error(sin_interfaz_web());
         }
+        // Cómo van ahora, no cuando se cargó la biblioteca.
+        self.refrescar_biblioteca();
         // Empieza en el anime que se está buscando, si se sigue.
         let media_id = self
             .torrents
@@ -1266,9 +1278,11 @@ pub fn etiqueta_subs(
 #[cfg(test)]
 mod tests {
     use super::super::pruebas::{
-        app_con, config_con_servidor, entrada, escribir, pantalla, pulsar, pulsar_ctrl, rss,
+        app_con, biblioteca, config_con_servidor, entrada, escribir, pantalla, pulsar, pulsar_ctrl,
+        rss,
     };
     use super::*;
+    use aw_comun::api::Biblioteca;
 
     /// App en Torrents, sin haber buscado nada.
     fn app() -> App {
@@ -1280,6 +1294,19 @@ mod tests {
 
     fn ids(app: &App) -> Vec<u64> {
         app.torrents.resultados.iter().map(|r| r.id).collect()
+    }
+
+    fn descarga(hash: &str, progreso: f32, estado: &str) -> Descarga {
+        Descarga {
+            hash: hash.into(),
+            nombre: "Serie - 01.mkv".into(),
+            progreso,
+            velocidad: 0,
+            eta: None,
+            estado: estado.into(),
+            tamaño: 1,
+            añadido: 0,
+        }
     }
 
     #[tokio::test]
@@ -1304,19 +1331,6 @@ mod tests {
         app.archivos.extend([viejo, nuevo, extra]);
         app.buscar_torrents_episodio(7, None);
         assert_eq!(app.torrents.consulta.trim(), "Nombre Torrent");
-    }
-
-    fn descarga(hash: &str, progreso: f32, estado: &str) -> Descarga {
-        Descarga {
-            hash: hash.into(),
-            nombre: "Serie - 01.mkv".into(),
-            progreso,
-            velocidad: 0,
-            eta: None,
-            estado: estado.into(),
-            tamaño: 1,
-            añadido: 0,
-        }
     }
 
     #[tokio::test]
@@ -1610,6 +1624,40 @@ mod tests {
         assert!(matches!(app.modo, Modo::Normal));
         assert_eq!(app.torrents.objetivo.as_ref().unwrap().media_id, 3);
         assert_eq!(app.torrents.consulta.trim(), "Gamma");
+    }
+
+    #[tokio::test]
+    async fn lo_que_queda_por_revisar_se_mira_a_menudo() {
+        let mut app = app();
+        let minuto = Duration::from_secs(60);
+        let pendiente = Seguimiento {
+            revisado: None,
+            estado: None,
+            ..seguido(1, "Alfa")
+        };
+        let en_pausa = Seguimiento {
+            pausado: true,
+            ..pendiente.clone()
+        };
+        // ¿Se vuelve a mirar pronto, tras llegar así del servidor?
+        let pronto = |app: &mut App, s: &Seguimiento| {
+            app.proxima_biblioteca = Instant::now() + minuto;
+            app.recibir(Mensaje::Biblioteca(Ok(Biblioteca {
+                seguimientos: vec![s.clone()],
+                ..biblioteca(vec![])
+            })));
+            app.proxima_biblioteca < Instant::now() + minuto / 2
+        };
+        assert!(pronto(&mut app, &pendiente));
+        assert!(!pronto(&mut app, &en_pausa));
+        assert!(!pronto(&mut app, &seguido(1, "Alfa")));
+        // Al abrir la ventana, lo de ahora.
+        assert!(!app.cargando_biblioteca);
+        pulsar(&mut app, KeyCode::Char('S'));
+        assert!(app.cargando_biblioteca);
+        // Sin tenerlas a la vista no hay prisa.
+        app.seccion = Seccion::Lista;
+        assert!(!pronto(&mut app, &pendiente));
     }
 
     #[tokio::test]

@@ -1,7 +1,7 @@
 //! Utilidades comunes de los tests de la interfaz.
 
 use aw_comun::anilist::{Entrada, Estado, Media, Titulo};
-use aw_comun::api::Archivo;
+use aw_comun::api::{Archivo, Biblioteca};
 use aw_comun::nyaa::Resultado;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui_image::picker::Picker;
@@ -123,6 +123,19 @@ pub fn archivo_de(ruta: &str, media_id: u64, ep: u32) -> Archivo {
         media_id: Some(media_id),
         episodio: Some(ep),
         ..archivo(ruta)
+    }
+}
+
+/// La biblioteca con esos archivos, tal como la manda el servidor.
+pub fn biblioteca(archivos: Vec<Archivo>) -> Biblioteca {
+    Biblioteca {
+        archivos,
+        emparejando: 0,
+        ffprobe: Some(true),
+        seguimientos: vec![],
+        terminados: vec![],
+        qbit_interfaz_web: true,
+        espacio: None,
     }
 }
 

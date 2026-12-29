@@ -791,6 +791,16 @@ impl Bd {
         Ok(v)
     }
 
+    /// Deja pendientes de revisar los que no están en pausa: lo de la vez anterior ya no vale.
+    pub fn seguimientos_por_revisar(&self) -> Result<()> {
+        self.con().execute(
+            "UPDATE seguimientos SET revisado = NULL, estado = NULL
+             WHERE json ->> 'pausado' IS NOT 1",
+            [],
+        )?;
+        Ok(())
+    }
+
     /// Anota el resultado de una revisión (si el seguimiento sigue existiendo).
     pub fn estado_seguimiento(&self, media_id: u64, estado: &EstadoRevision) -> Result<()> {
         self.con().execute(
@@ -1329,6 +1339,22 @@ mod tests {
         assert_eq!(v[0].estado.as_ref(), Some(&al_dia));
         assert_eq!(v[0].grupo, "Erai-raws");
         assert_eq!((v[0].subs, v[0].pausado), (Exigencia::Ingles, true));
+        // «Revisar ya» olvida lo de la vez anterior, salvo en los que están en pausa.
+        bd.seguimientos_por_revisar().unwrap();
+        assert!(bd.seguimientos().unwrap()[0].revisado.is_some());
+        let activo = Seguimiento {
+            media_id: 10,
+            pausado: false,
+            ..s.clone()
+        };
+        bd.guardar_seguimiento(&activo).unwrap();
+        bd.estado_seguimiento(10, &al_dia).unwrap();
+        assert!(bd.seguimientos().unwrap()[1].revisado.is_some());
+        bd.seguimientos_por_revisar().unwrap();
+        let revisados: Vec<_> = bd.seguimientos().unwrap();
+        let revisados: Vec<_> = revisados.iter().map(|s| s.revisado.is_some()).collect();
+        assert_eq!(revisados, [true, false]);
+        assert!(bd.borrar_seguimiento(10).unwrap());
         // Cambiar la configuración reinicia el estado pero no lo descargado.
         bd.guardar_seguimiento(&Seguimiento {
             grupo: "SubsPlease".into(),
