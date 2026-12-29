@@ -576,10 +576,21 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 /// De los idiomas que lista nekoBT («en, pt-br, es-419, es-es…», que pueden ser muchos), solo
-/// lo que importa: el español o, si es lo que se exige, el inglés.
-fn resumen_idiomas(idiomas: &str, exigencia: aw_comun::subs::Exigencia) -> Cow<'static, str> {
+/// el que interesa: el de los subtítulos exigidos en Opciones o, si no se exige ninguno, el de
+/// la interfaz (`idioma`).
+fn resumen_idiomas(
+    idiomas: &str,
+    exigencia: aw_comun::subs::Exigencia,
+    idioma: &str,
+) -> Cow<'static, str> {
+    use aw_comun::subs::Exigencia;
     let hay = |codigo: &str| idiomas.split(',').any(|i| i.trim() == codigo);
-    if exigencia == aw_comun::subs::Exigencia::Ingles {
+    let ingles = match exigencia {
+        Exigencia::Ingles => true,
+        Exigencia::Castellano | Exigencia::Espanol => false,
+        Exigencia::Ninguna => !idioma.starts_with("es"),
+    };
+    if ingles {
         return if hay("en") {
             t!("en inglés")
         } else {
@@ -631,7 +642,10 @@ fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
             )
         };
         let que = idiomas.map_or(String::new(), |i| {
-            format!("{} · ", resumen_idiomas(i, app.config_descargas().subs))
+            format!(
+                "{} · ",
+                resumen_idiomas(i, app.config_descargas().subs, &rust_i18n::locale())
+            )
         });
         Span::styled(format!("{texto}  {que}{origen}"), Style::new().fg(color))
     };
@@ -828,4 +842,27 @@ pub(super) fn dibujar_confirmar_descarga(
         .right_aligned(),
     );
     dibujar_dialogo(f, bloque, lineas, 110, alto, true);
+}
+
+#[cfg(test)]
+mod tests_idiomas {
+    use super::resumen_idiomas;
+    use aw_comun::subs::Exigencia::*;
+
+    #[test]
+    fn el_idioma_que_interesa_sale_de_opciones() {
+        let todos = "en, pt-br, es-419, es-es";
+        assert_eq!(
+            resumen_idiomas(todos, Castellano, "en"),
+            "español de España y latino"
+        );
+        assert_eq!(
+            resumen_idiomas("en, es-419", Espanol, "es"),
+            "solo español latino"
+        );
+        assert_eq!(resumen_idiomas(todos, Ingles, "es"), "en inglés");
+        // Sin exigir ninguno, el de la interfaz.
+        assert_eq!(resumen_idiomas("en", Ninguna, "es"), "el español no consta");
+        assert_eq!(resumen_idiomas("en", Ninguna, "en"), "en inglés");
+    }
 }
