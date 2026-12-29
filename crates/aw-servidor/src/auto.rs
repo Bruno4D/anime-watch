@@ -48,7 +48,7 @@ pub async fn trabajar(estado: Arc<Estado>) {
     }
 }
 
-async fn pasada(estado: &Estado) -> Result<()> {
+async fn pasada(estado: &Arc<Estado>) -> Result<()> {
     let mut seguimientos = estado.bd.seguimientos()?;
     if seguimientos.is_empty() {
         return Ok(());
@@ -283,7 +283,7 @@ fn es_hevc(titulo: &str) -> bool {
 
 /// Revisa un anime y descarga lo que toque. Devuelve cómo ha ido.
 async fn revisar(
-    estado: &Estado,
+    estado: &Arc<Estado>,
     s: &Seguimiento,
     biblioteca: &[Archivo],
     torrents: &[Torrent],
@@ -366,7 +366,7 @@ struct Descartes {
 
 /// El primero de `opciones` con los subtítulos exigidos confirmados.
 async fn elegir<'a>(
-    estado: &Estado,
+    estado: &Arc<Estado>,
     s: &Seguimiento,
     opciones: &[&'a Resultado],
     cabeceras: &mut usize,

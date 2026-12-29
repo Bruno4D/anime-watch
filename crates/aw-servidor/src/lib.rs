@@ -234,6 +234,7 @@ impl Servicio {
         }
         estado.completar_medios();
         tokio::spawn(pistas::trabajar(estado.clone()));
+        tokio::spawn(cabecera::limpiar(estado.clone()));
         tokio::spawn(auto::trabajar(estado.clone()));
         tokio::spawn(vistos::trabajar(estado.clone()));
         let vigilante = estado.clone();

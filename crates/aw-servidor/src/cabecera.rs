@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -37,8 +38,11 @@ pub fn hash_valido(hash: &str) -> bool {
 /// Comprueba los subtítulos del `.torrent` de `url` (con ese infohash) leyendo la
 /// cabecera de su vídeo. Lo ya comprobado se reutiliza; con `forzar`, también se reintenta lo
 /// que falló hace poco.
+///
+/// Va en una tarea aparte: si quien espera se va (p. ej. se cierra aw y se corta la petición),
+/// la comprobación acaba igualmente y quita su torrent.
 pub async fn comprobar(
-    estado: &Estado,
+    estado: &Arc<Estado>,
     url: &str,
     hash: &str,
     forzar: bool,
@@ -50,11 +54,24 @@ pub async fn comprobar(
     if let Some(r) = guardada(estado, &hash, forzar)? {
         return r.map_err(anyhow::Error::msg);
     }
+    let (estado, url) = (estado.clone(), url.to_string());
+    tokio::spawn(async move { comprobar_nueva(&estado, &url, hash, forzar).await })
+        .await
+        .context("la comprobación se ha interrumpido")?
+}
+
+async fn comprobar_nueva(
+    estado: &Estado,
+    url: &str,
+    hash: String,
+    forzar: bool,
+) -> Result<Comprobacion> {
     // De uno en uno: cada prueba ocupa qBittorrent y la conexión un rato.
     let _turno = estado.cabeceras.lock().await;
     if let Some(r) = guardada(estado, &hash, forzar)? {
         return r.map_err(anyhow::Error::msg);
     }
+    quitar_restos(estado).await?;
     if estado.qbit.torrent(&hash).await?.is_some() {
         bail!("ese torrent ya está en qBittorrent");
     }
@@ -102,6 +119,41 @@ pub async fn comprobar(
         estado.bd.guardar_cabecera(&hash, &guardar)?;
     }
     resultado
+}
+
+/// Quita los torrents de prueba que dejó a medias un servidor que se paró. Al arrancar;
+/// qBittorrent puede tardar más en estar listo.
+pub async fn limpiar(estado: Arc<Estado>) {
+    if !estado.qbit.interfaz_web() {
+        return;
+    }
+    for _ in 0..20 {
+        {
+            let _turno = estado.cabeceras.lock().await;
+            match quitar_restos(&estado).await {
+                Ok(()) => return,
+                Err(e) => warn!("no se pudieron buscar restos de comprobaciones: {e:#}"),
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
+/// Con el turno de `cabeceras` cogido no hay ninguna prueba en marcha: las que queden en
+/// qBittorrent son restos. Solo toca lo que está en la carpeta de pruebas.
+async fn quitar_restos(estado: &Estado) -> Result<()> {
+    for t in estado.qbit.torrents().await? {
+        let de_prueba =
+            t.category == CATEGORIA && t.content_path.split(['/', '\\']).any(|c| c == CARPETA);
+        if de_prueba {
+            info!(
+                "quitando un torrent de prueba que quedó a medias: {}",
+                t.name
+            );
+            estado.qbit.borrar_con_archivos(&t.hash).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Resultado ya guardado que vale todavía.
@@ -405,11 +457,15 @@ mod tests {
         async fn info(State(s): E) -> Json<serde_json::Value> {
             let r = s.registro.lock().unwrap();
             let hay = r.añadido.is_some() && r.borrado.is_none();
+            let carpeta = r
+                .añadido
+                .as_ref()
+                .map(|a| format!("{}/Serie", a["savepath"]));
             Json(json!(if hay {
                 vec![
                     json!({"hash": "h", "name": "n", "progress": 0.0, "dlspeed": 0,
                     "eta": 0, "state": "pausedDL", "size": 1, "added_on": 0,
-                    "category": super::CATEGORIA}),
+                    "category": super::CATEGORIA, "content_path": carpeta}),
                 ]
             } else {
                 vec![]
@@ -550,6 +606,14 @@ mod tests {
                 .is_err()
         );
         assert_eq!(sim.registro.lock().unwrap().añadidos, 0);
+        // Si quien la pidió se va a medias, acaba igualmente y no deja el torrent.
+        let cortada = comprobar(&estado, URL, hash, false);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(400), cortada)
+                .await
+                .is_err()
+        );
+        assert_eq!(sim.registro.lock().unwrap().añadidos, 1);
         let c = comprobar(&estado, URL, hash, false).await.unwrap();
         assert_eq!(c.subs, aw_comun::subs::Subs::Castellano, "{c:?}");
         assert!(c.confirmado);
@@ -572,5 +636,22 @@ mod tests {
         let c2 = comprobar(&estado, URL, hash, false).await.unwrap();
         assert_eq!(c2, c);
         assert_eq!(sim.registro.lock().unwrap().añadidos, 1);
+
+        // Al arrancar se quita lo que dejó un servidor que se paró a medias, pero nada que
+        // esté fuera de la carpeta de pruebas.
+        let dejar = |carpeta: &str| {
+            let mut r = sim.registro.lock().unwrap();
+            r.añadido = Some([("savepath".to_string(), carpeta.to_string())].into());
+            r.borrado = None;
+        };
+        dejar("/anime/Otra");
+        limpiar(estado.clone()).await;
+        assert_eq!(sim.registro.lock().unwrap().borrado, None);
+        dejar("/anime/.aw-comprobar/abc");
+        limpiar(estado.clone()).await;
+        assert_eq!(
+            sim.registro.lock().unwrap().borrado.as_deref(),
+            Some("true")
+        );
     }
 }
