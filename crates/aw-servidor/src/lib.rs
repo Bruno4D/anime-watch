@@ -23,10 +23,9 @@ mod vistos;
 mod web;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
 
 use anyhow::{Context, Result};
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::{info, warn};
 
 use aw_comun::api::Rechazo;
@@ -38,8 +37,9 @@ pub use seguridad::ConfigSeguridad;
 pub struct Estado {
     pub config: Config,
     pub bd: Bd,
-    emparejar_tx: UnboundedSender<emparejar::Tarea>,
-    /// Consultas a AniList encoladas o en curso.
+    /// Hay archivos o vínculos nuevos: puede que haya algo que consultar en AniList.
+    pub aviso_emparejar: tokio::sync::Notify,
+    /// Series que se están buscando en AniList.
     pub emparejando: AtomicUsize,
     pub qbit: qbit::Qbit,
     pub buscador: buscador::Buscador,
@@ -80,17 +80,6 @@ impl Estado {
             Some(api) => c.con_api(api),
             None => c,
         }
-    }
-
-    pub fn encolar(&self, tarea: emparejar::Tarea) {
-        self.emparejando.fetch_add(1, Ordering::Relaxed);
-        if self.emparejar_tx.send(tarea).is_err() {
-            self.emparejando.fetch_sub(1, Ordering::Relaxed);
-        }
-    }
-
-    pub fn emparejar(&self, clave: String, texto: String) {
-        self.encolar(emparejar::Tarea::Buscar(clave, texto));
     }
 
     /// Revisa un torrent (ver `seguridad`; si no pasa, el error es un [`Rechazo`]) y lo añade
@@ -141,26 +130,15 @@ impl Estado {
                 titulo: p.titulo_anime.clone(),
                 desfase: 0,
             })?;
-            self.completar_medios();
+            self.aviso_emparejar.notify_one();
         }
         Ok(())
-    }
-
-    /// Encola los anime vinculados de los que falta saber episodios y secuela.
-    pub fn completar_medios(&self) {
-        match self.bd.medios_que_faltan() {
-            Ok(ids) => ids
-                .into_iter()
-                .for_each(|id| self.encolar(emparejar::Tarea::Medio(id))),
-            Err(e) => warn!("error buscando anime sin datos: {e:#}"),
-        }
     }
 }
 
 /// Servicio preparado (base de datos abierta) pero aún sin escanear ni escuchar.
 pub struct Servicio {
     estado: Arc<Estado>,
-    emparejar_rx: UnboundedReceiver<emparejar::Tarea>,
 }
 
 impl Servicio {
@@ -172,13 +150,12 @@ impl Servicio {
         }
         let bd = Bd::abrir(&config.bd)?;
         let firmador = firmas::Firmador::new(bd.clave_firmas(firmas::Firmador::clave_nueva)?);
-        let (tx, rx) = unbounded_channel();
         let qbit = qbit::Qbit::new(&config.qbittorrent);
         let buscador = buscador::Buscador::new(config.nyaa.clone(), &config.nekobt);
         let estado = Arc::new(Estado {
             config,
             bd,
-            emparejar_tx: tx,
+            aviso_emparejar: tokio::sync::Notify::new(),
             emparejando: AtomicUsize::new(0),
             qbit,
             buscador,
@@ -191,10 +168,7 @@ impl Servicio {
             error_anilist: std::sync::Mutex::new(None),
             firmador,
         });
-        Ok(Servicio {
-            estado,
-            emparejar_rx: rx,
-        })
+        Ok(Servicio { estado })
     }
 
     /// Escanea la biblioteca una vez y devuelve cómo ha identificado cada archivo.
@@ -220,7 +194,6 @@ impl Servicio {
     /// Escanea, arranca los trabajos de fondo y atiende la API en `escucha` hasta que falle.
     pub async fn servir(self, escucha: tokio::net::TcpListener) -> Result<()> {
         let estado = self.estado;
-        tokio::spawn(emparejar::trabajar(estado.clone(), self.emparejar_rx));
         info!("biblioteca: {}", estado.config.biblioteca.display());
         if estado.bd.reanalizar_si_hace_falta()? {
             info!("analizador de nombres actualizado: biblioteca reanalizada");
@@ -228,11 +201,7 @@ impl Servicio {
         escaner::escanear(&estado)
             .await
             .context("primer escaneo de la biblioteca")?;
-        // Volver a encolar lo que quedó sin identificar (p. ej. si no había conexión).
-        for (clave, texto) in estado.bd.por_emparejar()? {
-            estado.emparejar(clave, texto);
-        }
-        estado.completar_medios();
+        tokio::spawn(emparejar::trabajar(estado.clone()));
         tokio::spawn(pistas::trabajar(estado.clone()));
         tokio::spawn(cabecera::limpiar(estado.clone()));
         tokio::spawn(auto::trabajar(estado.clone()));

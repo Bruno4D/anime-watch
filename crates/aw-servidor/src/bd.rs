@@ -401,8 +401,8 @@ impl Bd {
     }
 
     /// Sincroniza la tabla de archivos con lo que hay en disco.
-    /// Devuelve las claves de los archivos nuevos o cambiados (con su texto de búsqueda).
-    pub fn sincronizar(&self, en_disco: &[EnDisco]) -> Result<Vec<(String, String)>> {
+    /// Devuelve cuántos son nuevos o han cambiado.
+    pub fn sincronizar(&self, en_disco: &[EnDisco]) -> Result<usize> {
         let mut con = self.con();
         let tx = con.transaction()?;
         let existentes: HashMap<String, (u64, i64)> = {
@@ -410,7 +410,7 @@ impl Bd {
             st.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
                 .collect::<Result<_, _>>()?
         };
-        let mut nuevas = Vec::new();
+        let mut nuevos = 0;
         for a in en_disco {
             if existentes.get(&a.ruta) == Some(&(a.tamaño, a.modificado)) {
                 continue;
@@ -430,7 +430,7 @@ impl Bd {
                     an.clave_carpeta
                 ],
             )?;
-            nuevas.extend(an.busquedas());
+            nuevos += 1;
         }
         let en_disco: std::collections::HashSet<&str> =
             en_disco.iter().map(|a| a.ruta.as_str()).collect();
@@ -438,7 +438,7 @@ impl Bd {
             tx.execute("DELETE FROM archivos WHERE ruta = ?1", [ruta])?;
         }
         tx.commit()?;
-        Ok(nuevas)
+        Ok(nuevos)
     }
 
     pub fn guardar_regla(&self, r: &Regla) -> Result<()> {
@@ -1217,29 +1217,22 @@ mod tests {
     #[test]
     fn sincroniza_y_resuelve_reglas() {
         let bd = Bd::en_memoria().unwrap();
-        let nuevas = bd
-            .sincronizar(&[
-                disco("Frieren/[SubsPlease] Sousou no Frieren - 01 (1080p).mkv"),
-                disco("Frieren/[SubsPlease] Sousou no Frieren - 02 (1080p).mkv"),
-                disco("Otros/[Grupo] Algo Raro - 25 [1080p].mkv"),
-                disco("Otros/NCOP.mkv"),
-            ])
-            .unwrap();
+        let en_disco = [
+            disco("Frieren/[SubsPlease] Sousou no Frieren - 01 (1080p).mkv"),
+            disco("Frieren/[SubsPlease] Sousou no Frieren - 02 (1080p).mkv"),
+            disco("Otros/[Grupo] Algo Raro - 25 [1080p].mkv"),
+            disco("Otros/NCOP.mkv"),
+        ];
+        assert_eq!(bd.sincronizar(&en_disco).unwrap(), 4);
         // Título del archivo y de la carpeta de cada uno; el NCOP es un extra y no se busca.
-        let claves: Vec<&str> = nuevas.iter().map(|(c, _)| c.as_str()).collect();
-        assert!(claves.contains(&"sousou no frieren") && claves.contains(&"frieren"));
-        assert!(claves.contains(&"algo raro"));
-        assert!(!claves.contains(&"ncop"));
+        let por_buscar = bd.por_emparejar().unwrap();
+        let claves: Vec<&str> = por_buscar.iter().map(|(c, _)| c.as_str()).collect();
+        assert_eq!(
+            claves,
+            ["sousou no frieren", "frieren", "algo raro", "otros"]
+        );
         // Sin cambios: nada nuevo.
-        let nuevas = bd
-            .sincronizar(&[
-                disco("Frieren/[SubsPlease] Sousou no Frieren - 01 (1080p).mkv"),
-                disco("Frieren/[SubsPlease] Sousou no Frieren - 02 (1080p).mkv"),
-                disco("Otros/[Grupo] Algo Raro - 25 [1080p].mkv"),
-                disco("Otros/NCOP.mkv"),
-            ])
-            .unwrap();
-        assert!(nuevas.is_empty());
+        assert_eq!(bd.sincronizar(&en_disco).unwrap(), 0);
 
         // Búsqueda automática para Frieren.
         bd.guardar_busqueda("sousou no frieren", Some(154587), Some("Sousou no Frieren"))

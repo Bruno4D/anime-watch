@@ -588,7 +588,7 @@ async fn vincular(
     })?;
     tracing::info!("vinculado {} ({:?}) → {:?}", v.ruta, v.alcance, v.media_id);
     // Por si los episodios del archivo siguen la numeración de temporadas anteriores.
-    estado.completar_medios();
+    estado.aviso_emparejar.notify_one();
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -1,23 +1,34 @@
 //! Emparejamiento automático: busca en AniList el título de cada serie nueva y lo acepta
 //! solo si hay una coincidencia exacta e inequívoca. Lo demás queda «sin identificar».
+//!
+//! Lo que falta por consultar se saca cada vez de la base de datos, así que no se pierde nada
+//! aunque AniList no conteste o el servidor se reinicie.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use anyhow::Result;
 use aw_comun::ahora;
 use aw_comun::anilist::{self, Cliente, ResultadoBusqueda};
 use aw_comun::nombre;
-use tokio::sync::mpsc::UnboundedReceiver;
 use tracing::{info, warn};
 
 use crate::Estado;
+use crate::bd::Bd;
 
 /// Pausa entre búsquedas para respetar el límite de AniList (~30 por minuto).
-const PAUSA: Duration = Duration::from_millis(2500);
+const PAUSA: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 2500 });
 /// Volver a intentar las series sin coincidencia pasado este tiempo.
 const REINTENTAR_FALLIDAS: i64 = 7 * 24 * 3600;
+/// Cuánto esperar si AniList no responde; cada vez que vuelve a fallar, el doble.
+const REINTENTO: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 60_000 });
+const REINTENTO_MAXIMO: Duration = Duration::from_secs(30 * 60);
+/// Cuánto se deja estar una consulta que AniList no acepta (p. ej. de un anime que ya no existe).
+const APARTADA: Duration = Duration::from_secs(24 * 3600);
+/// Sin nada que hacer, cada cuánto se mira si ya toca volver a preguntar por algo.
+const REPASO: Duration = Duration::from_secs(3600);
 
 /// Elige el resultado cuyo título normalizado coincide exactamente con la búsqueda.
 /// Si varios coinciden, se prefiere el de formato TV; si sigue habiendo empate, ninguno.
@@ -57,47 +68,89 @@ fn elegir_exacto(clave: &str, resultados: &[ResultadoBusqueda]) -> Option<(u64, 
     Some((elegido.id, elegido.titulo.preferido.clone()))
 }
 
-/// Trabajo para el proceso que consulta AniList (de uno en uno, respetando el límite).
+/// Una consulta a AniList por hacer (de una en una, respetando el límite).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Tarea {
+enum Tarea {
     /// Buscar el título de una serie: (clave normalizada, texto de búsqueda).
     Buscar(String, String),
     /// Averiguar episodios y secuela de un anime (para la numeración continua).
     Medio(u64),
 }
 
-pub async fn trabajar(estado: Arc<Estado>, mut rx: UnboundedReceiver<Tarea>) {
-    let cliente = Cliente::new(None);
-    let mut hechas: HashSet<Tarea> = HashSet::new();
-    while let Some(tarea) = rx.recv().await {
-        let consultado = if hechas.contains(&tarea) {
-            false
-        } else {
-            match &tarea {
-                Tarea::Buscar(clave, texto) => buscar(&estado, &cliente, clave, texto).await,
-                Tarea::Medio(id) => medio(&estado, &cliente, *id).await,
+pub async fn trabajar(estado: Arc<Estado>) {
+    let cliente = estado.cliente_anilist(None);
+    let mut apartadas: HashMap<Tarea, Instant> = HashMap::new();
+    let mut espera = REINTENTO;
+    loop {
+        let est = estado.clone();
+        let faltan = tokio::task::spawn_blocking(move || pendientes(&est.bd)).await;
+        let mut faltan = match faltan.map_err(anyhow::Error::from).and_then(|r| r) {
+            Ok(v) => v,
+            Err(e) => {
+                warn!("error buscando qué falta por identificar: {e:#}");
+                tokio::time::sleep(REINTENTO).await;
+                continue;
             }
         };
-        hechas.insert(tarea);
-        if consultado {
-            // Lo nuevo puede haber vinculado archivos a anime de los que aún no se sabe el
-            // número de episodios, o haber pasado episodios a una secuela desconocida.
-            match estado.bd.medios_que_faltan() {
-                Ok(ids) => {
-                    for id in ids {
-                        if !hechas.contains(&Tarea::Medio(id)) {
-                            estado.encolar(Tarea::Medio(id));
-                        }
-                    }
-                }
-                Err(e) => warn!("error buscando anime sin datos: {e:#}"),
+        apartadas.retain(|_, hasta| *hasta > Instant::now());
+        faltan.retain(|t| !apartadas.contains_key(t));
+        let quedan = series_por_buscar(&faltan);
+        estado.emparejando.store(quedan, Ordering::Relaxed);
+        let Some(tarea) = faltan.into_iter().next() else {
+            tokio::select! {
+                _ = estado.aviso_emparejar.notified() => {}
+                _ = tokio::time::sleep(REPASO) => {}
             }
-        }
-        estado.emparejando.fetch_sub(1, Ordering::Relaxed);
-        if consultado {
+            continue;
+        };
+        let r = match &tarea {
+            Tarea::Buscar(clave, texto) => buscar(&estado, &cliente, clave, texto).await,
+            Tarea::Medio(id) => medio(&estado, &cliente, *id).await,
+        };
+        let Err(e) = r else {
+            espera = REINTENTO;
+            tokio::time::sleep(PAUSA).await;
+            continue;
+        };
+        let error = e.downcast_ref::<anilist::Error>();
+        if error.is_some_and(anilist::Error::es_pasajero) {
+            // Lo demás tampoco saldría ahora.
+            warn!("{e}: se vuelve a intentar en {} s", espera.as_secs());
+            estado.emparejando.store(0, Ordering::Relaxed);
+            tokio::time::sleep(espera).await;
+            espera = (espera * 2).min(REINTENTO_MAXIMO);
+        } else {
+            warn!("no ha salido la consulta {tarea:?}: {e:#}");
+            apartadas.insert(tarea, Instant::now() + APARTADA);
             tokio::time::sleep(PAUSA).await;
         }
     }
+}
+
+/// Lo que falta por consultar, sin repetir: primero los títulos sin identificar y después los
+/// datos de los anime ya vinculados.
+fn pendientes(bd: &Bd) -> Result<Vec<Tarea>> {
+    let mut v = Vec::new();
+    for (clave, texto) in bd.por_emparejar()? {
+        let ya = bd.busqueda(&clave)?;
+        let ya =
+            ya.is_some_and(|b| b.media_id.is_some() || ahora() - b.fecha < REINTENTAR_FALLIDAS);
+        if !ya && !clave.is_empty() {
+            v.push(Tarea::Buscar(clave, texto));
+        }
+    }
+    v.extend(bd.medios_que_faltan()?.into_iter().map(Tarea::Medio));
+    Ok(v)
+}
+
+/// Lo que se enseña de lo pendiente: los títulos por buscar o, mientras solo falten datos de los
+/// ya encontrados, uno (aún pueden cambiar de temporada algún episodio).
+fn series_por_buscar(pendientes: &[Tarea]) -> usize {
+    let titulos = pendientes
+        .iter()
+        .filter(|t| matches!(t, Tarea::Buscar(..)))
+        .count();
+    titulos.max(pendientes.len().min(1))
 }
 
 /// Repite una consulta a AniList mientras el problema sea el límite de peticiones.
@@ -117,53 +170,27 @@ where
     }
 }
 
-/// Devuelve si ha consultado AniList.
-async fn buscar(estado: &Estado, cliente: &Cliente, clave: &str, texto: &str) -> bool {
-    if clave.is_empty() {
-        return false;
-    }
-    match estado.bd.busqueda(clave) {
-        Ok(Some(b)) if b.media_id.is_some() || ahora() - b.fecha < REINTENTAR_FALLIDAS => {
-            return false;
-        }
-        Err(e) => warn!("error leyendo búsquedas: {e:#}"),
-        _ => {}
-    }
+async fn buscar(estado: &Estado, cliente: &Cliente, clave: &str, texto: &str) -> Result<()> {
     let consulta = texto_busqueda(texto);
-    match con_reintentos(|| cliente.buscar(&consulta, 10)).await {
-        Ok(resultados) => {
-            let elegido = elegir(clave, &resultados);
-            match &elegido {
-                Some((id, titulo)) => info!("«{texto}» → {titulo} ({id})"),
-                None => info!("«{texto}»: sin coincidencia clara, queda sin identificar"),
-            }
-            let (id, titulo) = elegido.unzip();
-            if let Err(e) = estado.bd.guardar_busqueda(clave, id, titulo.as_deref()) {
-                warn!("error guardando búsqueda: {e:#}");
-            }
-        }
-        // Sin conexión u otro error: se reintentará en el próximo arranque o escaneo.
-        Err(e) => warn!("no se pudo buscar «{texto}»: {e}"),
+    let resultados = con_reintentos(|| cliente.buscar(&consulta, 10)).await?;
+    let elegido = elegir(clave, &resultados);
+    match &elegido {
+        Some((id, titulo)) => info!("«{texto}» → {titulo} ({id})"),
+        None => info!("«{texto}»: sin coincidencia clara, queda sin identificar"),
     }
-    true
+    let (id, titulo) = elegido.unzip();
+    estado.bd.guardar_busqueda(clave, id, titulo.as_deref())
 }
 
-async fn medio(estado: &Estado, cliente: &Cliente, id: u64) -> bool {
-    match con_reintentos(|| cliente.info_medio(id)).await {
-        Ok(m) => {
-            info!(
-                "{} ({id}): {} episodios, secuela {:?}",
-                m.titulo,
-                m.episodios.map_or("?".to_string(), |n| n.to_string()),
-                m.secuela
-            );
-            if let Err(e) = estado.bd.guardar_medio(&m) {
-                warn!("error guardando datos del anime {id}: {e:#}");
-            }
-        }
-        Err(e) => warn!("no se pudieron consultar los datos del anime {id}: {e}"),
-    }
-    true
+async fn medio(estado: &Estado, cliente: &Cliente, id: u64) -> Result<()> {
+    let m = con_reintentos(|| cliente.info_medio(id)).await?;
+    info!(
+        "{} ({id}): {} episodios, secuela {:?}",
+        m.titulo,
+        m.episodios.map_or("?".to_string(), |n| n.to_string()),
+        m.secuela
+    );
+    estado.bd.guardar_medio(&m)
 }
 
 #[cfg(test)]
@@ -187,6 +214,79 @@ mod tests {
             status: None,
             nota_media: None,
         }
+    }
+
+    /// Un AniList que las tres primeras veces no contesta bien: lo que ha fallado se repite solo, y
+    /// ninguna consulta se hace de más.
+    #[tokio::test]
+    async fn se_repite_lo_que_falla() {
+        use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+        use serde_json::{Value, json};
+        use std::sync::Mutex;
+
+        let dir = tempfile::tempdir().unwrap();
+        for f in ["Dandadan - 01.mkv", "Dandadan - 02.mkv", "Otra - 01.mkv"] {
+            std::fs::write(dir.path().join(f), b"x").unwrap();
+        }
+        let pedidas: Arc<Mutex<Vec<String>>> = Default::default();
+        let anotadas = pedidas.clone();
+        let graphql = move |Json(p): Json<Value>| async move {
+            let v = &p["variables"];
+            let que = v["q"].as_str().map(str::to_string);
+            let que = que.unwrap_or_else(|| v["id"].to_string());
+            let n = {
+                let mut a = anotadas.lock().unwrap();
+                a.push(que.clone());
+                a.len()
+            };
+            if n <= 3 {
+                return (StatusCode::BAD_GATEWAY, "<html>caído</html>").into_response();
+            }
+            let titulo = |t: &str| json!({"userPreferred": t, "romaji": t});
+            let datos = match que.as_str() {
+                "Dandadan" => json!({"Page": {"media": [
+                    {"id": 7, "title": titulo("Dandadan"), "synonyms": [], "format": "TV"}]}}),
+                "7" => json!({"Media": {"id": 7, "episodes": 12, "title": titulo("Dandadan"),
+                    "relations": {"edges": []}}}),
+                _ => json!({"Page": {"media": []}}),
+            };
+            Json(json!({ "data": datos })).into_response()
+        };
+        let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut c = crate::tests::config(dir.path());
+        c.api_anilist = Some(format!("http://{}", escucha.local_addr().unwrap()));
+        let rutas = Router::new().route("/", post(graphql));
+        tokio::spawn(axum::serve(escucha, rutas).into_future());
+        let estado = crate::Servicio::abrir(c).unwrap().estado;
+        tokio::spawn(trabajar(estado.clone()));
+
+        // Llegan con el servidor en marcha.
+        crate::escaner::escanear(&estado).await.unwrap();
+        let limite = Instant::now() + Duration::from_secs(10);
+        while !pendientes(&estado.bd).unwrap().is_empty() {
+            assert!(Instant::now() < limite, "{:?}", pedidas.lock().unwrap());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let archivos = estado.bd.biblioteca().unwrap();
+        let de_dandadan = archivos.iter().filter(|a| a.media_id == Some(7));
+        assert_eq!(de_dandadan.count(), 2);
+        // Las tres que fallaron, y después cada cosa una sola vez.
+        let mut pedidas = pedidas.lock().unwrap().split_off(3);
+        pedidas.sort();
+        assert_eq!(pedidas, ["7", "Dandadan", "Otra"]);
+        while estado.emparejando.load(Ordering::Relaxed) > 0 {
+            assert!(Instant::now() < limite);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    #[test]
+    fn lo_que_se_ensena_de_lo_pendiente() {
+        let titulo = |t: &str| Tarea::Buscar(t.into(), t.into());
+        assert_eq!(series_por_buscar(&[]), 0);
+        let v = [titulo("a"), titulo("b"), Tarea::Medio(1), Tarea::Medio(2)];
+        assert_eq!(series_por_buscar(&v), 2);
+        assert_eq!(series_por_buscar(&v[2..]), 1);
     }
 
     #[test]

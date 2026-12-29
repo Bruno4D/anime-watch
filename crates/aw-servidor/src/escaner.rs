@@ -70,17 +70,15 @@ fn avisar_falso(ruta: &str) {
     }
 }
 
-/// Escanea y encola para emparejar las series nuevas.
+/// Escanea y, si hay archivos nuevos, avisa para que se identifiquen.
 pub async fn escanear(estado: &Arc<Estado>) -> Result<()> {
     let raiz = estado.config.biblioteca.clone();
     let en_disco = tokio::task::spawn_blocking(move || recorrer(&raiz)).await?;
     let est = estado.clone();
-    let nuevas = tokio::task::spawn_blocking(move || est.bd.sincronizar(&en_disco)).await??;
-    if !nuevas.is_empty() {
-        info!("{} archivo(s) nuevos o cambiados", nuevas.len());
-    }
-    for (clave, texto) in nuevas {
-        estado.emparejar(clave, texto);
+    let nuevos = tokio::task::spawn_blocking(move || est.bd.sincronizar(&en_disco)).await??;
+    if nuevos > 0 {
+        info!("{nuevos} archivo(s) nuevos o cambiados");
+        estado.aviso_emparejar.notify_one();
     }
     // Que se analicen los subtítulos de lo nuevo.
     estado.aviso_pistas.notify_one();
