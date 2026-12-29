@@ -210,6 +210,7 @@ mod tests {
                 titulo_anime: "Serie".into(),
                 consulta: "Serie".into(),
                 titulo_torrent: "Serie".into(),
+                temporada: None,
                 grupo: "G".into(),
                 resolucion: None,
                 desde_episodio: 1,

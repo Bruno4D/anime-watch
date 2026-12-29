@@ -149,6 +149,10 @@ pub struct Seguimiento {
     /// Título de la serie tal como lo escribe el grupo en sus torrents (para no confundirla
     /// con otras que salgan en la búsqueda).
     pub titulo_torrent: String,
+    /// Temporada que dicen sus torrents (1 si no dicen ninguna). None en los de antes de que se
+    /// guardara: vale cualquiera.
+    #[serde(default)]
+    pub temporada: Option<u32>,
     /// Grupo (Erai-raws, SubsPlease…).
     pub grupo: String,
     pub resolucion: Option<String>,

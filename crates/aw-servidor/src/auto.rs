@@ -12,7 +12,7 @@ use std::time::Duration;
 use anyhow::Result;
 use aw_comun::anilist::{self, Situacion};
 use aw_comun::api::{Archivo, EstadoRevision, MotivoFin, PeticionDescarga, Rechazo, Seguimiento};
-use aw_comun::nombre::{self, normalizar};
+use aw_comun::nombre::{self, Analisis, normalizar};
 use aw_comun::nyaa::{self, Fuente, Resultado};
 use aw_comun::subs::Subs;
 use tracing::{info, warn};
@@ -160,15 +160,36 @@ fn terminar(estado: &Estado, s: &Seguimiento, motivo: MotivoFin) -> Result<bool>
     Ok(hecho)
 }
 
+/// Cómo llama el grupo a la serie, para reconocer sus torrents.
+struct Serie {
+    titulo: String,
+    temporada: Option<u32>,
+}
+
+impl Serie {
+    fn de(s: &Seguimiento) -> Self {
+        Self {
+            titulo: normalizar(&s.titulo_torrent),
+            temporada: s.temporada,
+        }
+    }
+
+    fn es(&self, a: &Analisis) -> bool {
+        // El título no lleva la temporada: sin mirarla, valdría un episodio de otra.
+        self.temporada.is_none_or(|t| a.temporada.unwrap_or(1) == t)
+            && normalizar(&a.titulo) == self.titulo
+    }
+}
+
 /// ¿Están ya, bajados del todo, los episodios desde el que se eligió hasta el último (`total`,
 /// en la numeración de AniList)? Los descargados automáticamente cuentan aunque se hayan
 /// borrado después.
 fn completo(s: &Seguimiento, total: u32, biblioteca: &[Archivo], torrents: &[Torrent]) -> bool {
     let carpeta = nombre_carpeta(&s.titulo_anime);
-    let titulo = normalizar(&s.titulo_torrent);
+    let serie = Serie::de(s);
     let bajando = torrents.iter().any(|t| {
         t.progress < 1.0
-            && (normalizar(&nombre::analizar(&t.name).titulo) == titulo
+            && (serie.es(&nombre::analizar(&t.name))
                 || t.content_path.split(['/', '\\']).any(|c| c == carpeta))
     });
     if bajando {
@@ -210,7 +231,7 @@ fn episodios_que_hay(
 ) -> HashSet<u32> {
     let mut ya: HashSet<u32> = s.descargados.iter().copied().collect();
     let carpeta = format!("{}/", nombre_carpeta(&s.titulo_anime));
-    let titulo = normalizar(&s.titulo_torrent);
+    let serie = Serie::de(s);
     for a in biblioteca {
         if a.media_id == Some(s.media_id) || a.ruta.starts_with(&carpeta) {
             ya.extend(a.analisis.episodio);
@@ -219,7 +240,7 @@ fn episodios_que_hay(
     }
     for t in torrents {
         let an = nombre::analizar(&t.name);
-        if normalizar(&an.titulo) == titulo {
+        if serie.es(&an) {
             ya.extend(an.episodio);
         }
     }
@@ -233,7 +254,7 @@ fn candidatos<'a>(
     resultados: &'a [Resultado],
     ya: &HashSet<u32>,
 ) -> BTreeMap<u32, Vec<&'a Resultado>> {
-    let titulo = normalizar(&s.titulo_torrent);
+    let serie = Serie::de(s);
     let mut por_episodio: BTreeMap<u32, Vec<&Resultado>> = BTreeMap::new();
     for r in resultados {
         let a = &r.analisis;
@@ -256,7 +277,7 @@ fn candidatos<'a>(
             && ep >= s.desde_episodio
             && !ya.contains(&ep)
             // nekoBT sabe de qué anime es, aunque el título esté en inglés.
-            && (r.anilist == Some(s.media_id) || normalizar(&a.titulo) == titulo)
+            && (r.anilist == Some(s.media_id) || serie.es(a))
         {
             por_episodio.entry(ep).or_default().push(r);
         }
@@ -458,6 +479,7 @@ mod tests {
             titulo_anime: "Sayonara Lara".into(),
             consulta: "Sayonara Lara".into(),
             titulo_torrent: "Sayonara Lara".into(),
+            temporada: Some(1),
             grupo: "Erai-raws".into(),
             resolucion: Some("1080p".into()),
             desde_episodio: 3,
@@ -518,6 +540,48 @@ mod tests {
         assert_eq!(ids, [5, 4]);
     }
 
+    fn torrent(nombre: &str, progreso: f32) -> Torrent {
+        serde_json::from_value(serde_json::json!({
+            "hash": "x", "name": nombre, "progress": progreso, "dlspeed": 0, "eta": 0,
+            "state": "", "size": 1, "added_on": 0
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn cada_temporada_por_su_lado() {
+        let de = |temporada| Seguimiento {
+            temporada,
+            desde_episodio: 1,
+            ..seguimiento()
+        };
+        let rs = [
+            resultado(1, "[Erai-raws] Sayonara Lara - 01 [1080p][MultiSub]", 9),
+            resultado(2, "[Erai-raws] Sayonara Lara 2nd Season - 01 [1080p]", 5),
+            resultado(3, "[Erai-raws] Sayonara Lara S2 - 02 [1080p]", 5),
+        ];
+        let elegidos = |temporada| -> Vec<u64> {
+            let c = candidatos(&de(temporada), &rs, &HashSet::new());
+            c.values().flatten().map(|r| r.id).collect()
+        };
+        assert_eq!(elegidos(Some(1)), [1]);
+        assert_eq!(elegidos(Some(2)), [2, 3]);
+        assert!(elegidos(Some(3)).is_empty());
+        // De antes de que se guardara: cualquiera.
+        assert_eq!(elegidos(None), [1, 2, 3]);
+
+        // Que la primera esté en qBittorrent no quiere decir que haya algo de la segunda.
+        let primera = [torrent("[Erai-raws] Sayonara Lara - 05 [1080p].mkv", 0.5)];
+        assert_eq!(episodios_que_hay(&de(Some(1)), &[], &primera), [5].into());
+        assert!(episodios_que_hay(&de(Some(2)), &[], &primera).is_empty());
+        let toda = |temporada| Seguimiento {
+            descargados: vec![1, 2],
+            ..de(temporada)
+        };
+        assert!(!completo(&toda(Some(1)), 2, &[], &primera));
+        assert!(completo(&toda(Some(2)), 2, &[], &primera));
+    }
+
     #[test]
     fn prefiere_hevc_tras_la_version() {
         let rs = [
@@ -574,13 +638,8 @@ mod tests {
             descargando: None,
             subs: None,
         };
-        let torrent: Torrent = serde_json::from_value(serde_json::json!({
-            "hash": "x", "name": "[Erai-raws] Sayonara Lara - 06 [1080p][MultiSub].mkv",
-            "progress": 0.3, "dlspeed": 0, "eta": 0, "state": "downloading",
-            "size": 1, "added_on": 0
-        }))
-        .unwrap();
-        let ya = episodios_que_hay(&s, &[archivo], &[torrent]);
+        let bajando = torrent("[Erai-raws] Sayonara Lara - 06 [1080p][MultiSub].mkv", 0.3);
+        let ya = episodios_que_hay(&s, &[archivo], &[bajando]);
         assert_eq!(ya, [5, 6, 7].into());
     }
 

@@ -1304,6 +1304,7 @@ mod tests {
             titulo_anime: "Sayonara Lara".into(),
             consulta: "Sayonara Lara".into(),
             titulo_torrent: "Sayonara Lara".into(),
+            temporada: None,
             grupo: "Erai-raws".into(),
             resolucion: None,
             desde_episodio: 3,

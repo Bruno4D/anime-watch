@@ -445,6 +445,7 @@ fn app(seccion: Seccion) -> App {
         titulo_anime: titulo.into(),
         consulta: titulo.into(),
         titulo_torrent: titulo.into(),
+        temporada: None,
         grupo: grupo.into(),
         resolucion: Some("1080p".into()),
         desde_episodio: 8,

@@ -1216,6 +1216,7 @@ fn nuevo_seguimiento(o: &Objetivo, r: &Resultado, consulta: &str) -> Result<Segu
 /// Etiqueta corta de subtítulos para la tabla y su color (de inglés si es lo que se exige).
 pub fn etiqueta_subs(
     c: &Comprobacion,
+        temporada: Some(a.temporada.unwrap_or(1)),
     exigencia: aw_comun::subs::Exigencia,
 ) -> (&'static str, ratatui::style::Color) {
     use aw_comun::subs::{Exigencia, Ingles};
@@ -1364,6 +1365,11 @@ mod tests {
     #[tokio::test]
     async fn dialogo_de_descarga_automatica() {
         let mut app = app();
+        // La temporada que dice el torrent, para no bajar los de otra.
+        assert_eq!(s.temporada, Some(1));
+        let segunda = r("[Erai-raws] Sayonara Lara 2nd Season - 01 [1080p]");
+        let segunda = nuevo_seguimiento(&o, &segunda, "").unwrap();
+        assert_eq!(segunda.temporada, Some(2));
         let rs = rss();
         app.nyaa_recibido(0, Ok(rs));
         // Sin anime buscado desde la Lista no se sabe a qué anime aplicarlo.
@@ -1459,6 +1465,7 @@ mod tests {
         }
     }
 
+            temporada: None,
     #[tokio::test]
     async fn gestionar_las_automaticas() {
         use aw_comun::api::MotivoFin;
@@ -1491,6 +1498,7 @@ mod tests {
             }
         }
         // Pausar y reanudar la elegida.
+            temporada: None,
         pulsar(&mut app, KeyCode::Char('p'));
         assert!(app.seguimiento(2).unwrap().pausado);
         assert!(!app.seguimiento(1).unwrap().pausado);
