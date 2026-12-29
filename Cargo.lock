@@ -206,7 +206,6 @@ dependencies = [
  "percent-encoding",
  "reqwest",
  "rusqlite",
- "rust-i18n",
  "serde",
  "serde_json",
  "sha1",

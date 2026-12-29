@@ -16,6 +16,7 @@ use crossterm::event::Event;
 use ratatui_image::picker::Picker;
 use rust_i18n::t;
 use tokio::sync::mpsc;
+use tokio::time::MissedTickBehavior;
 
 use crate::config::{Config, Sesion};
 use crate::textos::plural;
@@ -33,6 +34,8 @@ pub async fn ejecutar(sesion: Sesion, config: Config) -> Result<()> {
     app.refrescar_biblioteca();
     let mut eventos = eventos();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
+    // Los que se pierdan mientras el equipo duerme no se recuperan todos de golpe al despertar.
+    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let cierre = cierre();
     tokio::pin!(cierre);
 
