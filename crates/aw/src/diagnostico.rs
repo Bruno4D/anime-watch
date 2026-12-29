@@ -56,10 +56,13 @@ pub async fn ejecutar() -> Result<()> {
                 ),
                 t!("ejecuta `aw login`"),
             ),
-            Err(e) => i.mal(
-                t!("AniList no responde: %{error}", error = e),
-                t!("comprueba la conexión a internet"),
-            ),
+            Err(e) => {
+                let arreglo = match e {
+                    aw_comun::anilist::Error::Red(_) => t!("comprueba la conexión a internet"),
+                    _ => t!("prueba dentro de un rato"),
+                };
+                i.mal(e.to_string(), arreglo);
+            }
         },
     }
 

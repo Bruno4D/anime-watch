@@ -13,6 +13,8 @@ use crate::config::ConfigDescargas;
 const COMPROBAR_AUTOMATICOS: usize = 8;
 /// Espera antes de comprobar el resultado seleccionado al moverse por la lista.
 const ESPERA_COMPROBAR: Duration = Duration::from_millis(300);
+/// Lo que tarda el servidor en ver un archivo que acaba de bajarse.
+const ESPERA_RECIEN_BAJADO: Duration = Duration::from_secs(5);
 
 /// Lo que no se puede hacer sin la interfaz web de qBittorrent.
 pub fn sin_interfaz_web() -> String {
@@ -441,7 +443,19 @@ impl App {
     pub(super) fn descargas_recibidas(&mut self, r: Result<Vec<Descarga>, String>) {
         match r {
             Ok(d) => {
-                self.torrents.descargas = d;
+                let entera = |d: &&Descarga| d.progreso >= 1.0;
+                let antes = std::mem::replace(&mut self.torrents.descargas, d);
+                let habia: HashSet<&str> = antes
+                    .iter()
+                    .filter(entera)
+                    .map(|d| d.hash.as_str())
+                    .collect();
+                let mut enteras = self.torrents.descargas.iter().filter(entera);
+                // Ha acabado alguna: que se vea ya que está en el servidor.
+                if enteras.any(|d| !habia.contains(d.hash.as_str())) {
+                    let pronto = Instant::now() + ESPERA_RECIEN_BAJADO;
+                    self.proxima_biblioteca = self.proxima_biblioteca.min(pronto);
+                }
                 self.torrents.error_descargas = None;
             }
             Err(e) => self.torrents.error_descargas = Some(e),
@@ -1202,6 +1216,7 @@ fn nuevo_seguimiento(o: &Objetivo, r: &Resultado, consulta: &str) -> Result<Segu
             consulta.to_string()
         },
         titulo_torrent: a.titulo.clone(),
+        temporada: Some(a.temporada.unwrap_or(1)),
         grupo,
         resolucion: a.resolucion.clone(),
         desde_episodio: desde,
@@ -1216,7 +1231,6 @@ fn nuevo_seguimiento(o: &Objetivo, r: &Resultado, consulta: &str) -> Result<Segu
 /// Etiqueta corta de subtítulos para la tabla y su color (de inglés si es lo que se exige).
 pub fn etiqueta_subs(
     c: &Comprobacion,
-        temporada: Some(a.temporada.unwrap_or(1)),
     exigencia: aw_comun::subs::Exigencia,
 ) -> (&'static str, ratatui::style::Color) {
     use aw_comun::subs::{Exigencia, Ingles};
@@ -1351,6 +1365,11 @@ mod tests {
             ("Erai-raws", Some("1080p"), 6)
         );
         assert_eq!(s.consulta, "Sayonara Lara");
+        // La temporada que dice el torrent, para no bajar los de otra.
+        assert_eq!(s.temporada, Some(1));
+        let segunda = r("[Erai-raws] Sayonara Lara 2nd Season - 01 [1080p]");
+        let segunda = nuevo_seguimiento(&o, &segunda, "").unwrap();
+        assert_eq!(segunda.temporada, Some(2));
         // También antes del siguiente que te toca: así se baja la serie entera.
         let s =
             nuevo_seguimiento(&o, &r("[Erai-raws] Sayonara Lara - 01 [1080p]"), "lara").unwrap();
@@ -1362,14 +1381,38 @@ mod tests {
         assert!(nuevo_seguimiento(&o, &r("Sayonara Lara - 05"), "").is_err());
     }
 
+    #[test]
+    fn al_acabar_una_descarga_se_mira_el_servidor() {
+        let mut app = app();
+        let minuto = Duration::from_secs(60);
+        let bajando = |hash: &str, progreso| Descarga {
+            hash: hash.into(),
+            nombre: "Serie - 01.mkv".into(),
+            progreso,
+            velocidad: 0,
+            eta: None,
+            estado: "downloading".into(),
+            tamaño: 1,
+            añadido: 0,
+        };
+        // ¿Se adelanta la recarga de la biblioteca?
+        let mut se_mira = |d: Vec<Descarga>| {
+            app.proxima_biblioteca = Instant::now() + minuto;
+            app.descargas_recibidas(Ok(d));
+            app.proxima_biblioteca < Instant::now() + minuto / 2
+        };
+        assert!(!se_mira(vec![bajando("a", 0.2)]));
+        assert!(!se_mira(vec![bajando("a", 0.9), bajando("b", 0.1)]));
+        assert!(se_mira(vec![bajando("a", 1.0), bajando("b", 0.1)]));
+        assert!(!se_mira(vec![bajando("a", 1.0), bajando("b", 0.8)]));
+        // Una pequeña puede empezar y acabar entre dos vistazos.
+        assert!(se_mira(vec![bajando("a", 1.0), bajando("c", 1.0)]));
+        assert!(!se_mira(vec![]));
+    }
+
     #[tokio::test]
     async fn dialogo_de_descarga_automatica() {
         let mut app = app();
-        // La temporada que dice el torrent, para no bajar los de otra.
-        assert_eq!(s.temporada, Some(1));
-        let segunda = r("[Erai-raws] Sayonara Lara 2nd Season - 01 [1080p]");
-        let segunda = nuevo_seguimiento(&o, &segunda, "").unwrap();
-        assert_eq!(segunda.temporada, Some(2));
         let rs = rss();
         app.nyaa_recibido(0, Ok(rs));
         // Sin anime buscado desde la Lista no se sabe a qué anime aplicarlo.
@@ -1422,6 +1465,7 @@ mod tests {
             titulo_anime: "Sayonara Lara".into(),
             consulta: "Sayonara Lara".into(),
             titulo_torrent: "Sayonara Lara".into(),
+            temporada: None,
             grupo: "Erai-raws".into(),
             resolucion: Some("1080p".into()),
             desde_episodio: 11,
@@ -1454,6 +1498,7 @@ mod tests {
             titulo_anime: titulo.into(),
             consulta: titulo.into(),
             titulo_torrent: titulo.into(),
+            temporada: None,
             grupo: "Erai-raws".into(),
             resolucion: Some("1080p".into()),
             desde_episodio: 3,
@@ -1465,7 +1510,6 @@ mod tests {
         }
     }
 
-            temporada: None,
     #[tokio::test]
     async fn gestionar_las_automaticas() {
         use aw_comun::api::MotivoFin;
@@ -1498,7 +1542,6 @@ mod tests {
             }
         }
         // Pausar y reanudar la elegida.
-            temporada: None,
         pulsar(&mut app, KeyCode::Char('p'));
         assert!(app.seguimiento(2).unwrap().pausado);
         assert!(!app.seguimiento(1).unwrap().pausado);

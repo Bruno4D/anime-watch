@@ -332,8 +332,9 @@ pub struct App {
     pub espacio: Option<aw_comun::api::Espacio>,
     /// Ya se avisó de que queda poco (no repetir hasta que vuelva a haber).
     espacio_avisado: bool,
-    /// Archivos cuyos subtítulos ya se conocían (para avisar solo de lo nuevo).
-    subs_vistos: Option<HashSet<String>>,
+    /// Archivos cuyos subtítulos ya se conocían (para avisar solo de lo nuevo), por su nombre y
+    /// su tamaño: al organizar cambian de carpeta.
+    subs_vistos: Option<HashSet<(String, u64)>>,
     cargando_biblioteca: bool,
     proxima_biblioteca: Instant,
     /// Cuánto se espera para volver a llamar al servidor, si no responde.

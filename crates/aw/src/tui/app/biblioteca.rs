@@ -266,11 +266,8 @@ impl App {
     /// pistas reales). Solo de lo que se analiza mientras aw está abierto y es reciente.
     fn avisar_sin_castellano(&mut self) {
         use aw_comun::subs::Subs;
-        let con_subs = self
-            .archivos
-            .iter()
-            .filter(|a| a.subs.is_some())
-            .map(|a| a.ruta.clone());
+        let cual = |a: &Archivo| (a.nombre().to_string(), a.tamaño);
+        let con_subs = self.archivos.iter().filter(|a| a.subs.is_some()).map(cual);
         let Some(mut vistos) = self.subs_vistos.take() else {
             // Primera carga: solo recordar lo que ya estaba analizado.
             self.subs_vistos = Some(con_subs.collect());
@@ -280,7 +277,7 @@ impl App {
         let mut sin: Vec<String> = Vec::new();
         for a in &self.archivos {
             let Some(c) = &a.subs else { continue };
-            if !vistos.insert(a.ruta.clone()) {
+            if !vistos.insert(cual(a)) {
                 continue;
             }
             if self.config_descargas.subs.descarta(c) && a.modificado > hace_dos_dias {
@@ -812,7 +809,7 @@ mod tests {
     fn avisa_si_llega_un_episodio_sin_castellano() {
         use aw_comun::subs::{Comprobacion, Subs};
         let mut app = app_con_servidor();
-        let biblioteca = |subs: Option<Subs>| Biblioteca {
+        let biblioteca_en = |carpeta: &str, subs: Option<Subs>| Biblioteca {
             archivos: vec![Archivo {
                 modificado: aw_comun::ahora(),
                 subs: subs.map(|s| Comprobacion {
@@ -822,7 +819,7 @@ mod tests {
                     cabecera: false,
                     ingles: Default::default(),
                 }),
-                ..archivo_de("Serie/04.mkv", 7, 4)
+                ..archivo_de(&format!("{carpeta}/04.mkv"), 7, 4)
             }],
             emparejando: 0,
             ffprobe: Some(true),
@@ -831,6 +828,7 @@ mod tests {
             qbit_interfaz_web: true,
             espacio: None,
         };
+        let biblioteca = |subs| biblioteca_en("Serie", subs);
         // Primera carga: aún sin analizar.
         app.recibir(Mensaje::Biblioteca(Ok(biblioteca(None))));
         assert!(app.aviso.is_none());
@@ -842,9 +840,12 @@ mod tests {
             "{}",
             aviso.texto
         );
-        // No se repite en la siguiente recarga.
+        // No se repite en la siguiente recarga, ni al organizar (es el mismo archivo).
         app.aviso = None;
         app.recibir(Mensaje::Biblioteca(Ok(biblioteca(Some(Subs::Latino)))));
+        assert!(app.aviso.is_none());
+        let en_otra = biblioteca_en("Otra carpeta", Some(Subs::Latino));
+        app.recibir(Mensaje::Biblioteca(Ok(en_otra)));
         assert!(app.aviso.is_none());
     }
 
