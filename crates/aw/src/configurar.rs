@@ -164,12 +164,6 @@ async fn configurar_servidor(actual: &Config) -> Result<Modo> {
 }
 
 async fn configurar_local(actual: &Config) -> Result<Modo> {
-    if cfg!(not(feature = "local")) {
-        bail!(
-            "{}",
-            t!("este aw se compiló sin el modo local (cargo install --path crates/aw)")
-        );
-    }
     let previo = actual.local.as_ref();
     let bib_actual = previo.map_or("~/Anime".to_string(), |l| l.biblioteca.clone());
     let biblioteca = preguntar_o(

@@ -1,6 +1,6 @@
 //! aw-servidor: biblioteca de anime, emparejamiento con AniList y streaming para `aw`.
 //!
-//! Se usa como servicio aparte (el binario `aw-servidor`) o dentro de `aw` en modo local.
+//! Va dentro de `aw`: como servidor aparte (`aw servidor --config …`) o en el modo local.
 
 mod api;
 mod auto;

@@ -196,8 +196,8 @@ dependencies = [
  "anyhow",
  "aw-comun",
  "axum",
- "clap",
  "fs4",
+ "getrandom 0.3.4",
  "notify",
  "notify-debouncer-full",
  "reqwest",
@@ -210,7 +210,6 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "tower-http 0.7.1",
  "tracing",
- "tracing-subscriber",
  "walkdir",
 ]
 

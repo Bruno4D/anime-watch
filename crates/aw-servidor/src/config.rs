@@ -79,7 +79,7 @@ impl Config {
             .with_context(|| format!("error en la configuración {}", ruta.display()))?;
         if config.token.len() < 16 {
             bail!(
-                "el token debe tener al menos 16 caracteres (genera uno con `aw-servidor token`)"
+                "el token debe tener al menos 16 caracteres (genera uno con `aw servidor token`)"
             );
         }
         if !config.biblioteca.is_dir() {
@@ -92,10 +92,9 @@ impl Config {
     }
 }
 
-/// Genera un token aleatorio leyendo de /dev/urandom.
+/// Genera un token aleatorio (con el generador del sistema: también en Windows).
 pub fn generar_token() -> Result<String> {
-    use std::io::Read;
     let mut bytes = [0u8; 24];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("no se pudo generar el token: {e}"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }

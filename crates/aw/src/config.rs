@@ -169,7 +169,6 @@ pub fn expandir(ruta: &str) -> PathBuf {
     }
 }
 
-#[cfg_attr(not(feature = "local"), allow(dead_code))]
 pub fn dir_datos() -> Result<PathBuf> {
     Ok(dirs()?.data_dir().to_path_buf())
 }

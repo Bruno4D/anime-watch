@@ -9,7 +9,6 @@ mod config;
 mod configurar;
 mod entradas;
 mod idioma;
-#[cfg(feature = "local")]
 mod local;
 mod posiciones;
 mod qbit_local;
@@ -21,6 +20,7 @@ mod textos;
 mod tui;
 
 use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use aw_comun::anilist::{self, Cliente, Estado};
@@ -58,8 +58,24 @@ enum Orden {
         #[arg(allow_hyphen_values = true)]
         episodio: String,
     },
-    /// Modo local: el servidor sin interfaz, para dejarlo en segundo plano.
-    Servidor,
+    /// Sirve la biblioteca sin interfaz: como servidor aparte con `--config`, o el del modo
+    /// local (`[local]`) para dejarlo en segundo plano.
+    Servidor {
+        /// Configuración del servidor aparte (p. ej. `/etc/aw-servidor/config.toml`).
+        #[arg(short, long)]
+        config: Option<PathBuf>,
+        #[command(subcommand)]
+        orden: Option<OrdenServidor>,
+    },
+}
+
+#[derive(Subcommand)]
+enum OrdenServidor {
+    /// Genera un token aleatorio para la configuración del servidor.
+    Token,
+    /// Escanea la biblioteca una vez, muestra cómo ha identificado cada archivo y sale
+    /// (necesita `--config`).
+    Escanear,
 }
 
 #[tokio::main]
@@ -105,7 +121,7 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        Some(Orden::Servidor) => servidor_local().await,
+        Some(Orden::Servidor { config, orden }) => servidor(config, orden).await,
         Some(Orden::Login) => login().await,
         Some(Orden::Logout) => {
             if Sesion::borrar()? {
@@ -141,25 +157,42 @@ async fn conexion(mut config: Config) -> Result<Config> {
             )
         );
     }
-    #[cfg(feature = "local")]
-    {
-        config.servidor = Some(local::conectar(&local).await?);
-        Ok(config)
+    config.servidor = Some(local::conectar(&local).await?);
+    Ok(config)
+}
+
+/// `aw servidor`: sirve la biblioteca hasta que lo paren.
+async fn servidor(ruta: Option<PathBuf>, orden: Option<OrdenServidor>) -> Result<()> {
+    if let Some(OrdenServidor::Token) = orden {
+        println!("{}", aw_servidor::generar_token()?);
+        return Ok(());
     }
-    #[cfg(not(feature = "local"))]
-    {
-        let _ = local;
+    if let Some(ruta) = ruta {
+        // Lo poco que el servidor aparte traduce (textos de aw-comun) va en español.
+        rust_i18n::set_locale("es");
+        let config = aw_servidor::Config::cargar(&ruta)?;
+        let escuchar = config.escuchar.clone();
+        let servicio = aw_servidor::Servicio::abrir(config)?;
+        if let Some(OrdenServidor::Escanear) = orden {
+            for linea in servicio.informe_escaneo()? {
+                println!("{linea}");
+            }
+            return Ok(());
+        }
+        local::iniciar_registro(true)?;
+        let escucha = tokio::net::TcpListener::bind(&escuchar)
+            .await
+            .with_context(|| format!("no se pudo escuchar en {escuchar}"))?;
+        return servicio.servir(escucha).await;
+    }
+    if let Some(OrdenServidor::Escanear) = orden {
         bail!(
             "{}",
             t!(
-                "este aw se compiló sin el modo local; quita [local] o compila con --features local"
+                "`aw servidor escanear` necesita la configuración del servidor: `aw servidor --config <ruta> escanear`"
             )
-        )
+        );
     }
-}
-
-/// `aw servidor`: el servidor local hasta que lo paren.
-async fn servidor_local() -> Result<()> {
     let config = Config::cargar()?;
     let Some(local) = config.local else {
         bail!(
@@ -169,15 +202,7 @@ async fn servidor_local() -> Result<()> {
             )
         );
     };
-    #[cfg(feature = "local")]
-    {
-        local::servir(&local).await
-    }
-    #[cfg(not(feature = "local"))]
-    {
-        let _ = local;
-        bail!("{}", t!("este aw se compiló sin el modo local"))
-    }
+    local::servir(&local).await
 }
 
 /// Abre un enlace en el navegador (sin esperar ni mostrar su salida).

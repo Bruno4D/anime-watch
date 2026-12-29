@@ -1,12 +1,12 @@
 [Unit]
-Description=aw-servidor: biblioteca de anime para aw
+Description=aw servidor: biblioteca de anime para aw
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 # Usuario con permiso de lectura sobre la carpeta de anime (el script lo sustituye).
 User=@USUARIO@
-ExecStart=/usr/local/bin/aw-servidor --config /etc/aw-servidor/config.toml
+ExecStart=/usr/local/bin/aw servidor --config /etc/aw-servidor/config.toml
 Restart=on-failure
 RestartSec=5
 

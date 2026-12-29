@@ -6,9 +6,10 @@ solo con subtítulos en castellano).
 
 ## Estructura
 
-- `crates/aw`: interfaz de terminal (Ratatui) y órdenes de línea de comandos (tu PC).
-- `crates/aw-servidor`: servicio para el servidor: biblioteca, emparejamiento con AniList y streaming.
-  Es también una biblioteca que `aw` lleva dentro para el modo local.
+- `crates/aw`: el programa, un solo binario: interfaz de terminal (Ratatui), órdenes de línea de
+  comandos y el servidor (`aw servidor`).
+- `crates/aw-servidor`: el servidor como biblioteca: biblioteca de vídeos, emparejamiento con
+  AniList y streaming. `aw` lo lleva dentro, tanto en el modo local como en el servidor aparte.
 - `crates/aw-comun`: código compartido (cliente de AniList, análisis de nombres, tipos de la API).
 - `despliegue/`: unidad de systemd, configuración de ejemplo y script de instalación.
 
@@ -52,11 +53,11 @@ Las rutas de este README son las de Linux. En los otros sistemas:
 | Configuración de qBittorrent | `~/.config/qBittorrent/qBittorrent.conf` | `~/Library/Preferences/qBittorrent/qBittorrent.ini` | `%APPDATA%\qBittorrent\qBittorrent.ini` |
 | Servidor local en segundo plano | servicio de systemd | agente de launchd | `aw servidor` a mano |
 
-`aw-servidor` (el servidor aparte) sigue siendo solo para Linux.
+El servidor aparte (`aw servidor --config …` como servicio) sigue siendo solo para Linux.
 
 ## Dos modos: servidor aparte o todo en tu PC
 
-- **Con servidor** (`[servidor]` en la config): la biblioteca, qBittorrent y `aw-servidor` están
+- **Con servidor** (`[servidor]` en la config): la biblioteca, qBittorrent y `aw servidor` están
   en otra máquina; `aw` se conecta por la red (ver [Servidor](#servidor)).
 - **Local** (`[local]`): no hace falta ninguna otra máquina. `aw` arranca el mismo servidor
   dentro de sí mismo, escuchando solo en `127.0.0.1` (puerto libre y token nuevo en cada
@@ -113,12 +114,11 @@ biblioteca = "~/Anime"
 
 El registro del servidor local va a `~/.local/share/aw/servidor.log` (o al journal, con el
 servicio). `[servidor]` y `[local]`
-no pueden estar a la vez. Para compilar `aw` sin el modo local (más ligero):
-`cargo install --path crates/aw --no-default-features`.
+no pueden estar a la vez.
 
 ## Servidor
 
-`aw-servidor` vigila la carpeta de anime (inotify), identifica cada serie buscándola en AniList
+`aw servidor` vigila la carpeta de anime (inotify), identifica cada serie buscándola en AniList
 (solo acepta coincidencias exactas; lo dudoso queda «sin identificar» para que lo vincules tú)
 y sirve los vídeos por HTTP con token para que mpv los reproduzca, también desde fuera de casa.
 
@@ -141,11 +141,13 @@ sudo systemctl enable --now aw-servidor
 journalctl -u aw-servidor -f            # ver qué va identificando
 ```
 
-Las siguientes veces, el mismo script actualiza el binario y reinicia el servicio.
+Las siguientes veces, el mismo script actualiza el binario y reinicia el servicio. En el
+servidor se instala el mismo `aw` que en tu PC (`/usr/local/bin/aw`); el servicio sigue
+llamándose `aw-servidor`.
 El servicio está aislado: solo puede escribir en su base de datos y en la carpeta de la
 `biblioteca`, que el script lee de `config.toml`. **Si cambias la ruta de `biblioteca`, vuelve a
 ejecutar el script** para que el servicio pueda borrar y organizar en la carpeta nueva.
-`aw-servidor -c /etc/aw-servidor/config.toml escanear` muestra cómo ha identificado cada archivo.
+`aw servidor -c /etc/aw-servidor/config.toml escanear` muestra cómo ha identificado cada archivo.
 
 ### Configuración del cliente
 
@@ -170,6 +172,8 @@ token = "el token de /etc/aw-servidor/config.toml"
 | `aw login` / `aw logout` | Iniciar / cerrar sesión |
 | `aw configurar` | Elegir dónde está tu anime (servidor aparte, este PC o ninguno) |
 | `aw servidor` | Modo local: el servidor sin interfaz (lo usa `aw-local.service`) |
+| `aw servidor -c <config>` | Servidor aparte (lo usa `aw-servidor.service` en el servidor) |
+| `aw servidor token` | Genera un token para la configuración del servidor |
 | `aw lista [-e pendiente]` | Lista por terminal (por defecto «viendo») |
 | `aw progreso frieren +1` | Cambia el progreso (`+N`, `-N` o número exacto) |
 

@@ -7,7 +7,7 @@ biblioteca = "/srv/anime"
 # No abras este puerto en el router: el acceso desde fuera será por WireGuard.
 escuchar = "0.0.0.0:8081"
 
-# Token compartido con el cliente. Genera uno con: aw-servidor token
+# Token compartido con el cliente. Genera uno con: aw servidor token
 token = "CAMBIAME"
 
 # Base de datos (por defecto en /var/lib/aw-servidor/aw.db).

@@ -1,4 +1,4 @@
-//! Modo standalone: `aw-servidor` dentro del propio `aw`, escuchando solo en 127.0.0.1.
+//! Modo standalone: el servidor dentro del propio `aw`, escuchando solo en 127.0.0.1.
 //!
 //! La interfaz no distingue los modos: habla por HTTP con «un servidor» que aquí está en el
 //! mismo proceso (o en `aw servidor`, en segundo plano), así que todo funciona igual que con el
@@ -173,9 +173,9 @@ async fn preparar(
 
 /// Registro del servidor: a la terminal (o al journal) con `aw servidor`; a un archivo con la
 /// interfaz, que ocupa la terminal.
-fn iniciar_registro(terminal: bool) -> Result<()> {
+pub fn iniciar_registro(terminal: bool) -> Result<()> {
     let filtro = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| "aw_servidor=info,aw=info".into());
+        .unwrap_or_else(|_| "aw_servidor=info,aw=info,tower_http=warn".into());
     let base = tracing_subscriber::fmt().with_env_filter(filtro);
     let _ = if terminal {
         base.with_ansi(std::io::stderr().is_terminal())
