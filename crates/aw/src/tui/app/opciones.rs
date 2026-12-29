@@ -25,7 +25,7 @@ pub enum Opcion {
     Umbral,
     Retroceso,
     Olvidar,
-    Mpv,
+    Reproductor,
     Subs,
     Resolucion,
     Grupos,
@@ -66,7 +66,7 @@ impl Opcion {
         Opcion::Umbral,
         Opcion::Retroceso,
         Opcion::Olvidar,
-        Opcion::Mpv,
+        Opcion::Reproductor,
         Opcion::Subs,
         Opcion::Resolucion,
         Opcion::Grupos,
@@ -84,7 +84,7 @@ impl Opcion {
             | Opcion::NotaAlTerminar
             | Opcion::IntervaloBiblioteca
             | Opcion::IntervaloDescargas => Apartado::Interfaz,
-            Opcion::Umbral | Opcion::Retroceso | Opcion::Olvidar | Opcion::Mpv => {
+            Opcion::Umbral | Opcion::Retroceso | Opcion::Olvidar | Opcion::Reproductor => {
                 Apartado::Reproduccion
             }
             Opcion::Subs | Opcion::Resolucion | Opcion::Grupos | Opcion::AvisoEspacio => {
@@ -107,7 +107,7 @@ impl Opcion {
             Opcion::Umbral => t!("Cuenta como visto al llegar al"),
             Opcion::Retroceso => t!("Al seguir un episodio, retroceder"),
             Opcion::Olvidar => t!("Olvidar por dónde ibas tras"),
-            Opcion::Mpv => t!("Reproductor"),
+            Opcion::Reproductor => t!("Reproductor"),
             Opcion::Subs => t!("Subtítulos exigidos"),
             Opcion::Resolucion => t!("Resolución preferida"),
             Opcion::Grupos => t!("Grupos preferidos"),
@@ -140,7 +140,7 @@ impl Opcion {
                 t!("Cada cuánto se actualizan las descargas de qBittorrent en Torrents.")
             }
             Opcion::Umbral => {
-                t!("Al cerrar mpv pasado este punto del episodio, se apunta como visto en AniList.")
+                t!("Al pasar este punto del episodio, se apunta como visto en AniList.")
             }
             Opcion::Retroceso => {
                 t!("Al volver a un episodio a medias, empieza un poco antes de donde lo dejaste.")
@@ -148,7 +148,7 @@ impl Opcion {
             Opcion::Olvidar => {
                 t!("Lo que lleva más de esto sin tocarse empieza desde el principio (al abrir aw).")
             }
-            Opcion::Mpv => t!(
+            Opcion::Reproductor => t!(
                 "Nombre o ruta del ejecutable. mpv (recomendado) y VLC siguen por dónde vas y \
                  marcan lo visto solos; con otro, márcalo con +."
             ),
@@ -292,7 +292,7 @@ impl App {
             Opcion::Umbral => format!("{:.0} %", r.umbral_visto * 100.0),
             Opcion::Retroceso => t!("%{n} s", n = r.retroceso).into(),
             Opcion::Olvidar => t!("%{n} días", n = r.olvidar_dias).into(),
-            Opcion::Mpv => r.programa.clone(),
+            Opcion::Reproductor => r.programa.clone(),
             Opcion::Subs => crate::textos::exigencia(self.config_descargas.subs).into(),
             Opcion::Resolucion => self
                 .config_descargas
@@ -334,7 +334,7 @@ impl App {
             Opcion::Umbral => r.umbral_visto == dr.umbral_visto,
             Opcion::Retroceso => r.retroceso == dr.retroceso,
             Opcion::Olvidar => r.olvidar_dias == dr.olvidar_dias,
-            Opcion::Mpv => r.programa == dr.programa,
+            Opcion::Reproductor => r.programa == dr.programa,
             Opcion::Subs => self.config_descargas.subs == Exigencia::default(),
             Opcion::Resolucion => self.config_descargas.resolucion.is_none(),
             Opcion::Grupos => self.config_descargas.grupos_preferidos.is_empty(),
@@ -364,7 +364,7 @@ impl App {
                 let texto = campo.trim().to_string();
                 if !texto.is_empty() {
                     self.config_reproductor.programa = texto;
-                    self.opcion_cambiada(Opcion::Mpv);
+                    self.opcion_cambiada(Opcion::Reproductor);
                 }
                 return;
             }
@@ -383,7 +383,7 @@ impl App {
             Some(Accion::Anterior) => self.cambiar_opcion(o, -1),
             Some(Accion::Siguiente) => self.cambiar_opcion(o, 1),
             Some(Accion::Elegir) => match o {
-                Opcion::Mpv => {
+                Opcion::Reproductor => {
                     self.opciones.editando =
                         Some(Campo::new(self.config_reproductor.programa.clone()))
                 }
@@ -432,7 +432,7 @@ impl App {
                 *d_ = escala(&AVISOS_ESPACIO, *d_, d);
             }
             // Se editan aparte (Intro).
-            Opcion::Mpv | Opcion::Grupos | Opcion::Teclas => return,
+            Opcion::Reproductor | Opcion::Grupos | Opcion::Teclas => return,
         }
         self.opcion_cambiada(o);
     }
@@ -452,7 +452,7 @@ impl App {
             Opcion::Umbral => r.umbral_visto = dr.umbral_visto,
             Opcion::Retroceso => r.retroceso = dr.retroceso,
             Opcion::Olvidar => r.olvidar_dias = dr.olvidar_dias,
-            Opcion::Mpv => r.programa = dr.programa,
+            Opcion::Reproductor => r.programa = dr.programa,
             Opcion::Subs => self.config_descargas.subs = Exigencia::default(),
             Opcion::AvisoEspacio => {
                 self.config_descargas.aviso_espacio_gb =
@@ -485,7 +485,7 @@ impl App {
                 self.ajustar_seleccion();
             }
             Opcion::Retroceso => self.posiciones.retroceso = self.config_reproductor.retroceso,
-            Opcion::Mpv => {
+            Opcion::Reproductor => {
                 self.reproductor = reproductor::desde_config(&self.config_reproductor);
             }
             Opcion::Resolucion | Opcion::Subs => {
@@ -527,7 +527,7 @@ impl App {
                 "olvidar_dias",
                 (r.olvidar_dias as i64).into(),
             ),
-            Opcion::Mpv => {
+            Opcion::Reproductor => {
                 // Antes se llamaba `mpv`: quitarla para que no estén las dos.
                 let _ = config::guardar_opcion("reproductor", "mpv", None);
                 ("reproductor", "programa", r.programa.as_str().into())
@@ -702,7 +702,7 @@ mod tests {
         // mpv se edita como texto; Esc no cambia nada.
         pulsar(&mut app, KeyCode::Down);
         pulsar(&mut app, KeyCode::Down);
-        assert_eq!(app.opciones.seleccionada(), Opcion::Mpv);
+        assert_eq!(app.opciones.seleccionada(), Opcion::Reproductor);
         pulsar(&mut app, KeyCode::Enter);
         pulsar(&mut app, KeyCode::Char('2'));
         pulsar(&mut app, KeyCode::Esc);

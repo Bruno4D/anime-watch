@@ -60,7 +60,11 @@ impl Servidor {
                 Some(&serde_json::json!({ "ruta": ruta })),
                 None,
             )
-            .await?;
+            .await
+            .context(t!(
+                "no se pudo pedir el enlace del vídeo (los reproductores que no son mpv \
+                 necesitan un servidor actualizado)"
+            ))?;
         Ok(format!("{}{}", self.url, resp.json::<Enlace>().await?.url))
     }
 

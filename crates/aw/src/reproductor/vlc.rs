@@ -10,6 +10,9 @@ use tokio::process::Command;
 
 use super::{FuturoReproduccion, Peticion, Posicion, Reproductor};
 
+/// Si VLC se cierra antes de esto sin haber contestado, no se avisa (se abrió y se cerró).
+const SIN_RESPUESTA: Duration = Duration::from_secs(30);
+
 pub struct Vlc {
     pub programa: String,
     pub argumentos: Vec<String>,
@@ -58,14 +61,24 @@ impl Vlc {
             .timeout(Duration::from_secs(2))
             .build()?;
         let url = format!("http://127.0.0.1:{puerto}/requests/status.json");
+        let (empezo, mut respondio) = (std::time::Instant::now(), false);
         loop {
             tokio::select! {
                 r = hijo.wait() => {
                     r?;
+                    // Abierto un buen rato sin contestar nunca: su interfaz HTTP no funciona
+                    // (en algunas distribuciones va en un paquete aparte, p. ej. vlc-plugin-lua).
+                    if !respondio && empezo.elapsed() > SIN_RESPUESTA {
+                        anyhow::bail!(
+                            "{}",
+                            t!("VLC no dijo por dónde ibas (¿tiene la interfaz web, el módulo «lua»?): marca el episodio con + si lo terminaste")
+                        );
+                    }
                     return Ok(());
                 }
                 () = tokio::time::sleep(Duration::from_secs(1)) => {
                     if let Some(p) = consultar(&http, &url, &clave).await {
+                        respondio = true;
                         posicion(p);
                     }
                 }

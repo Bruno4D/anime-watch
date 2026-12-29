@@ -56,7 +56,7 @@ pub(super) fn dibujar_opciones(f: &mut Frame, app: &App, area: Rect) {
             (Some(campo), true) => {
                 Line::from(campo.spans(Style::new(), Some(Style::new().reversed())))
             }
-            _ if sel && !matches!(o, Opcion::Mpv | Opcion::Grupos) => Line::from(vec![
+            _ if sel && !matches!(o, Opcion::Reproductor | Opcion::Grupos) => Line::from(vec![
                 Span::styled("‹ ", Style::new().dark_gray()),
                 Span::styled(app.valor_opcion(o), estilo_valor),
                 Span::styled(" ›", Style::new().dark_gray()),

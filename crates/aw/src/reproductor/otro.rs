@@ -13,8 +13,17 @@ pub struct Otro {
 }
 
 impl Reproductor for Otro {
+    /// El nombre del ejecutable, sin la ruta ni «.exe» («mpc-hc64»).
     fn nombre(&self) -> &str {
-        &self.programa
+        let archivo = self
+            .programa
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&self.programa);
+        archivo
+            .strip_suffix(".exe")
+            .or_else(|| archivo.strip_suffix(".EXE"))
+            .unwrap_or(archivo)
     }
 
     fn sigue_la_posicion(&self) -> bool {

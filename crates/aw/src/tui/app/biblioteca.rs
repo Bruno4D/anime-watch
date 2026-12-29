@@ -584,7 +584,7 @@ impl App {
     }
 
     pub(super) fn tecla_vincular(&mut self, t: KeyEvent, mut v: Box<Vinculo>) {
-        // En los dos pasos: abrir el candidato en AniList (Ctrl+A) y el archivo en mpv (Ctrl+P).
+        // En los dos pasos: abrir el candidato en AniList (Ctrl+A) y el archivo en el reproductor (Ctrl+P).
         // El resto de combinaciones con Ctrl (Ctrl+W, Ctrl+U…) editan la búsqueda.
         match self.teclado.accion(Contexto::Vincular, &t) {
             Some(Accion::AbrirAnilist) => {

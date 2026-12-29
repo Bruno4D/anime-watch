@@ -1,7 +1,8 @@
 # aw
 
-Sincroniza tu anime con AniList, reproduce los episodios de tu servidor en mpv marcándolos como
-vistos y descarga de nyaa.si (también automáticamente, solo con subtítulos en castellano).
+Sincroniza tu anime con AniList, reproduce los episodios de tu servidor en mpv (o VLC u otro)
+marcándolos como vistos y descarga de nyaa.si (también automáticamente, solo con los
+subtítulos que elijas: castellano, español, inglés…).
 Se usa desde la terminal o desde el navegador.
 
 ## Instalar
@@ -29,7 +30,7 @@ Elige tu caso:
   de `aw dispositivos codigo` o de la pestaña Dispositivos de la web.
 - **En Windows, sin terminal.** Abre `aw.exe` con doble clic y escribe la dirección del
   servidor y un código. Desde entonces, el doble clic abre [la web](#la-web): ahí ves tu lista
-  y, con ▶, el episodio se abre en mpv.
+  y, con ▶, el episodio se abre en tu reproductor.
 
 Para abrir la web desde cualquier equipo ya conectado: `aw web` (entra sola, sin código).
 
@@ -235,7 +236,7 @@ El servidor sirve una página en su propia dirección (p. ej. `http://10.8.0.1:8
 para los equipos donde no usas la terminal. Tiene tres pestañas:
 
 - **Viendo**: lo que ves en AniList, con el progreso (− / +), la nota y ▶ para abrir el
-  siguiente episodio en mpv si ya está descargado. Al terminar uno sin nota con `+`, la fila
+  siguiente episodio en tu reproductor si ya está descargado. Al terminar uno sin nota con `+`, la fila
   te la pide (o «Sin nota»).
 - **Dispositivos**: lista, revoca y crea códigos de vinculación.
 - **AniList**: da tu sesión al servidor o se la quita.
@@ -305,9 +306,9 @@ A la izquierda del título, un círculo indica la emisión: verde en emisión ·
 naranja por estrenar · rojo cancelado.
 Un `*` amarillo indica un cambio aún no enviado a AniList.
 
-`p` reproduce en mpv el siguiente episodio (desde la lista o la ficha). Al pasar el 85 % se
+`p` reproduce el siguiente episodio (desde la lista o la ficha). Al pasar el 85 % se
 marca como visto en AniList, con los cambios de estado automáticos (Pendiente → Viendo,
-último episodio → Completado; empezar de nuevo algo completado → Reviendo). Si cierras mpv a
+último episodio → Completado; empezar de nuevo algo completado → Reviendo). Si cierras el reproductor a
 mitad de episodio, la próxima vez sigue por donde ibas (unos segundos antes).
 
 `v` abre **gestionar episodios**: los episodios de ese anime que hay en el servidor (vistos, sin
@@ -346,7 +347,7 @@ Los archivos del servidor, con dos vistas: **Sin identificar** y **Todos** (`←
 1. Escribe para buscar: salen primero los anime de tu lista (★) y luego los de AniList.
    La última opción, «Ignorar», sirve para openings, extras, etc. A la derecha hay una vista
    previa del anime seleccionado (portada, títulos, temporada, estudio, sinopsis).
-   `Ctrl+A` lo abre en AniList y `Ctrl+P` abre el archivo en mpv para ver qué es
+   `Ctrl+A` lo abre en AniList y `Ctrl+P` abre el archivo en el reproductor para ver qué es
    (sin marcar nada como visto).
 2. Elige a qué se aplica: **todos los archivos con ese título** (también los episodios que se
    descarguen después), **toda la carpeta** o **solo ese archivo**. Si la serie sigue numerando

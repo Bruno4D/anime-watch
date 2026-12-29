@@ -61,7 +61,9 @@ pub async fn ejecutar() -> Result<()> {
         },
     }
 
-    let mpv = config.reproductor.programa.clone();
+    let programa = config.reproductor.programa.clone();
+    let reproductor = crate::reproductor::desde_config(&config.reproductor);
+    let sigue = reproductor.sigue_la_posicion();
 
     // El servidor (o el local).
     let local = config.local.is_some();
@@ -87,17 +89,22 @@ pub async fn ejecutar() -> Result<()> {
     }
 
     // Lo que hace falta en este equipo para ver.
-    if crate::configurar::existe_programa(&mpv) {
-        i.bien(t!("reproductor: %{programa}", programa = mpv));
-    } else {
+    if !crate::configurar::existe_programa(&programa) {
         i.mal(
-            t!("reproductor: no encuentro «%{mpv}»", mpv = mpv),
+            t!("reproductor: no encuentro «%{mpv}»", mpv = programa),
             format!(
                 "{} {}",
                 instalar("mpv"),
                 t!("(o pon otro en `[reproductor] programa`, como vlc)")
             ),
         );
+    } else if sigue {
+        i.bien(t!("reproductor: %{programa}", programa = programa));
+    } else {
+        i.aviso(t!(
+            "reproductor: %{programa} (no dice por dónde vas: marca los episodios con +)",
+            programa = programa
+        ));
     }
     match crate::enlaces::registrado() {
         Ok(Some(true)) => i.bien(t!("enlaces aw://: los abre este aw")),
