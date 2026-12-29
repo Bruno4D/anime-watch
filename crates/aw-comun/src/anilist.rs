@@ -10,6 +10,10 @@ const API_URL: &str = "https://graphql.anilist.co";
 
 /// URL de autorización para el flujo "implicit grant".
 /// El cliente de AniList debe tener como redirect `https://anilist.co/api/v2/oauth/pin`.
+/// Cliente de API de AniList de aw (flujo implícito: sin secreto, el id es público). Quien
+/// prefiera el suyo puede ponerlo en `[anilist] client_id`.
+pub const CLIENTE_AW: &str = "58668";
+
 pub fn url_autorizacion(client_id: &str) -> String {
     format!("https://anilist.co/api/v2/oauth/authorize?client_id={client_id}&response_type=token")
 }

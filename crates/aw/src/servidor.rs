@@ -1,14 +1,13 @@
 //! Cliente de la API de `aw-servidor`.
 
-use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use aw_comun::api::{
-    Archivo, Biblioteca, Borrar, CodigoVinculacion, Descarga, Dispositivo, PREFIJO_API,
-    PREFIJO_VER, PeticionDescarga, PeticionOrganizar, PeticionSesionAnilist, PeticionVinculacion,
-    PlanOrganizar, ResultadoBorrar, ResultadoOrganizar, Seguimiento, SesionAnilist, Vinculado,
-    Vincular, Visto, codificar_ruta,
+    Biblioteca, Borrar, CodigoVinculacion, Descarga, Dispositivo, PREFIJO_API, PREFIJO_VER,
+    PeticionDescarga, PeticionOrganizar, PeticionSesionAnilist, PeticionVinculacion, PlanOrganizar,
+    ResultadoBorrar, ResultadoOrganizar, Seguimiento, SesionAnilist, Vinculado, Vincular, Visto,
+    codificar_ruta,
 };
 use aw_comun::nyaa::Resultado;
 use aw_comun::subs::Comprobacion;
@@ -327,43 +326,7 @@ pub fn nombre_equipo() -> String {
     }
 }
 
-/// Episodios disponibles por anime: id → (episodio → archivo).
-pub type Descargados = HashMap<u64, BTreeMap<u32, Archivo>>;
-
-/// Agrupa los archivos por anime y episodio. Si hay varias versiones de un episodio, se
-/// queda con la más reciente (mayor `vN`, y si no, la modificada más tarde).
-pub fn agrupar(archivos: &[Archivo]) -> Descargados {
-    let mut d: Descargados = HashMap::new();
-    for a in archivos {
-        let (Some(id), Some(ep)) = (a.media_id, a.episodio) else {
-            continue;
-        };
-        // Lo que qBittorrent aún está descargando no se puede ver todavía.
-        if a.descargando.is_some() {
-            continue;
-        }
-        let eps = d.entry(id).or_default();
-        let mejor = match eps.get(&ep) {
-            None => true,
-            Some(otro) => {
-                (a.analisis.version.unwrap_or(1), a.modificado)
-                    > (otro.analisis.version.unwrap_or(1), otro.modificado)
-            }
-        };
-        if mejor {
-            eps.insert(ep, a.clone());
-        }
-        // Un lote (01-12) cuenta para todos sus episodios.
-        if let Some(fin) = a.analisis.episodio_fin {
-            let desfase = i64::from(ep) - i64::from(a.analisis.episodio.unwrap_or(ep));
-            let fin = (i64::from(fin) + desfase).max(0) as u32;
-            for e in ep + 1..=fin {
-                eps.entry(e).or_insert_with(|| a.clone());
-            }
-        }
-    }
-    d
-}
+pub use aw_comun::api::{Descargados, agrupar};
 
 /// Tamaño legible: «850 MB», «4.2 GB».
 pub fn texto_tamaño(bytes: u64) -> String {
@@ -396,37 +359,6 @@ pub fn rangos(eps: impl IntoIterator<Item = u32>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aw_comun::nombre::analizar;
-
-    fn archivo(ruta: &str, media_id: u64, modificado: i64) -> Archivo {
-        let analisis = analizar(ruta);
-        Archivo {
-            ruta: ruta.into(),
-            tamaño: 1,
-            modificado,
-            episodio: analisis.episodio,
-            analisis,
-            media_id: Some(media_id),
-            titulo_anime: None,
-            origen: None,
-            ignorado: false,
-            descargando: None,
-            subs: None,
-        }
-    }
-
-    #[test]
-    fn agrupa_y_prefiere_version_nueva() {
-        let d = agrupar(&[
-            archivo("[A] Frieren - 01 [1080p].mkv", 1, 10),
-            archivo("[A] Frieren - 02 [1080p].mkv", 1, 10),
-            archivo("[A] Frieren - 02v2 [1080p].mkv", 1, 5),
-            archivo("[A] Frieren - 01-04 [Batch].mkv", 2, 10),
-        ]);
-        assert_eq!(d[&1].len(), 2);
-        assert_eq!(d[&1][&2].ruta, "[A] Frieren - 02v2 [1080p].mkv");
-        assert_eq!(d[&2].keys().copied().collect::<Vec<_>>(), [1, 2, 3, 4]);
-    }
 
     #[test]
     fn codigo_o_token() {

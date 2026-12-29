@@ -17,6 +17,7 @@ mod organizar;
 mod pistas;
 mod qbit;
 mod vistos;
+mod web;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

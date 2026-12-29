@@ -371,10 +371,6 @@ pub(crate) fn preguntar(texto: &str) -> Result<String> {
     Ok(linea.trim().to_string())
 }
 
-/// Cliente de API de AniList de aw (flujo implícito: sin secreto, el id es público). Quien
-/// prefiera el suyo puede ponerlo en `[anilist] client_id`.
-const CLIENTE_ANILIST: &str = "58668";
-
 async fn login() -> Result<()> {
     let sesion = iniciar_sesion().await?;
     let config = Config::cargar()?;
@@ -402,7 +398,7 @@ async fn iniciar_sesion() -> Result<Sesion> {
     let client_id = config
         .anilist
         .client_id
-        .unwrap_or_else(|| CLIENTE_ANILIST.to_string());
+        .unwrap_or_else(|| anilist::CLIENTE_AW.to_string());
 
     let url = anilist::url_autorizacion(&client_id);
     println!(

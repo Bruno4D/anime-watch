@@ -188,6 +188,26 @@ servidor solo guarda la huella (SHA-256) de cada token, y diez códigos erróneo
 los que haya activos. El token de `/etc/aw-servidor/config.toml` sigue valiendo para todo: es el
 maestro y no se puede revocar salvo cambiándolo ahí.
 
+### La web
+
+El servidor sirve una página en su propia dirección (p. ej. `http://10.8.0.1:8081/`), pensada
+para los equipos donde no usas la terminal. Tiene tres pestañas:
+
+- **Viendo**: lo que ves en AniList, con el progreso (− / +) y ▶ para abrir el siguiente
+  episodio en mpv si ya está descargado.
+- **Dispositivos**: lista, revoca y crea códigos de vinculación.
+- **AniList**: da tu sesión al servidor o se la quita.
+
+Para entrar se usa un código de vinculación, igual que con un equipo nuevo. El navegador queda
+como un dispositivo más, con su token en una cookie `HttpOnly` y `SameSite=Strict` (la página no
+la puede leer). Lo que cambia algo solo se acepta si viene de la propia página. «Salir» lo
+revoca. La página, el JS y el CSS van dentro del binario, sin nada de fuera, y con una
+Content-Security-Policy estricta. Va por HTTP, así que úsala solo en tu red o por WireGuard,
+como el resto del servidor.
+
+Para que ▶ abra mpv, ese equipo necesita aw con los enlaces registrados (ver abajo). En Windows
+basta con descargar `aw.exe`, abrirlo una vez con doble clic y escribir un código.
+
 ### Enlaces `aw://`
 
 `aw enlaces` (también lo ofrecen `aw vincular` y `aw configurar`) hace que los enlaces

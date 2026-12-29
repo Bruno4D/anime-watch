@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>aw</title>
+<link rel="stylesheet" href="/web/app.css">
+<script type="module" src="/web/app.js"></script>
+</head>
+<body>
+<header>
+  <h1>aw</h1>
+  <nav hidden id="menu">
+    <button type="button" data-pestana="viendo" aria-current="page">Viendo</button>
+    <button type="button" data-pestana="dispositivos">Dispositivos</button>
+    <button type="button" data-pestana="anilist">AniList</button>
+    <button type="button" id="salir">Salir</button>
+  </nav>
+</header>
+
+<main>
+  <p id="aviso" role="status" hidden></p>
+
+  <section id="entrar" hidden>
+    <h2>Entrar</h2>
+    <p>Escribe un código de vinculación. Lo da <code>aw dispositivos codigo</code> en un equipo
+      ya conectado, o la pestaña Dispositivos en otro navegador.</p>
+    <form id="form-entrar">
+      <input name="codigo" autocomplete="one-time-code" autocapitalize="characters"
+             placeholder="XXXX-XXXX" maxlength="12" required>
+      <button>Entrar</button>
+    </form>
+  </section>
+
+  <section id="viendo" hidden>
+    <div class="titulo-seccion">
+      <h2>Viendo</h2>
+      <button type="button" id="actualizar">Actualizar</button>
+    </div>
+    <p id="sin-sesion" hidden>El servidor no tiene tu sesión de AniList: dásela en la pestaña
+      AniList.</p>
+    <ul id="lista" class="lista"></ul>
+    <p class="nota">▶ abre el episodio en mpv con <code>aw</code> en este equipo. En Windows,
+      abre <code>aw.exe</code> una vez y escribe un código; en Linux, <code>aw enlaces</code>.</p>
+  </section>
+
+  <section id="dispositivos" hidden>
+    <div class="titulo-seccion">
+      <h2>Dispositivos</h2>
+      <button type="button" id="nuevo-codigo">Código para otro dispositivo</button>
+    </div>
+    <p id="codigo" hidden></p>
+    <ul id="lista-dispositivos" class="lista"></ul>
+  </section>
+
+  <section id="anilist" hidden>
+    <h2>AniList</h2>
+    <div id="anilist-con">
+      <p id="anilist-estado"></p>
+      <button type="button" id="anilist-quitar">Quitar la sesión del servidor</button>
+    </div>
+    <div id="anilist-sin">
+      <p>Con tu sesión, el servidor anota en AniList lo que ves y te enseña tu lista aquí.</p>
+      <ol>
+        <li><a id="anilist-autorizar" target="_blank" rel="noopener noreferrer">Autoriza aw en
+          AniList</a> y copia el token que aparece.</li>
+        <li>Pégalo aquí:</li>
+      </ol>
+      <form id="form-anilist">
+        <input name="token" type="password" autocomplete="off" placeholder="Token de AniList"
+               required>
+        <button>Guardar</button>
+      </form>
+    </div>
+  </section>
+</main>
+</body>
+</html>

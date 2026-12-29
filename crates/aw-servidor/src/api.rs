@@ -23,6 +23,7 @@ use crate::Estado;
 use crate::bd::Regla;
 use crate::cabecera;
 use crate::dispositivos::{self, Identidad};
+use crate::web;
 
 pub fn rutas(estado: Arc<Estado>) -> Router {
     let api = Router::new()
@@ -48,28 +49,45 @@ pub fn rutas(estado: Arc<Estado>) -> Router {
         .route("/visto", post(visto))
         .route("/dispositivos", get(dispositivos))
         .route("/dispositivos/codigo", post(codigo_vinculacion))
-        .route("/dispositivos/{id}", delete(quitar_dispositivo));
+        .route("/dispositivos/{id}", delete(quitar_dispositivo))
+        .nest("/web", web::api());
     let protegido = Router::new()
         .nest(PREFIJO_API, api)
         .nest_service(PREFIJO_VER, ServeDir::new(&estado.config.biblioteca))
         .layer(middleware::from_fn_with_state(estado.clone(), autenticar));
-    // Lo único sin token: cambiar un código de vinculación por uno.
-    let publico = Router::new().route(
-        &format!("{PREFIJO_API}/dispositivos/vincular"),
-        post(vincular_dispositivo),
-    );
+    // Lo único sin token: cambiar un código de vinculación por uno, y la página de la web
+    // (que sin cookie solo pide el código).
+    let publico = Router::new()
+        .route(
+            &format!("{PREFIJO_API}/dispositivos/vincular"),
+            post(vincular_dispositivo),
+        )
+        .merge(web::paginas());
     publico
         .merge(protegido)
+        .layer(middleware::from_fn(web::cabeceras_seguras))
         .layer(TraceLayer::new_for_http())
         .with_state(estado)
 }
 
 async fn autenticar(State(estado): State<Arc<Estado>>, mut req: Request, next: Next) -> Response {
-    let token = req
-        .headers()
+    let cabeceras = req.headers();
+    let bearer = cabeceras
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
+    // Los navegadores mandan la cookie también en peticiones que provoca otra web: lo que
+    // cambia algo tiene que venir de la propia página (además de SameSite=Strict).
+    let token = match bearer {
+        Some(t) => Some(t),
+        None => {
+            let t = web::token_de_cookie(cabeceras);
+            if t.is_some() && !req.method().is_safe() && !web::mismo_origen(cabeceras) {
+                return (StatusCode::FORBIDDEN, "petición de otra web").into_response();
+            }
+            t
+        }
+    };
     match token.map(|t| identificar(&estado, t)) {
         Some(Ok(Some(quien))) => {
             req.extensions_mut().insert(quien);
@@ -178,20 +196,39 @@ async fn vincular_dispositivo(
     State(estado): State<Arc<Estado>>,
     Json(p): Json<PeticionVinculacion>,
 ) -> Result<Response, ErrorApi> {
+    Ok(match nuevo_dispositivo(&estado, &p.nombre, &p.codigo)? {
+        Ok(v) => Json(v).into_response(),
+        Err(r) => r,
+    })
+}
+
+/// Canjea `codigo` por un dispositivo nuevo llamado `nombre`; si no se puede, la respuesta
+/// que hay que dar.
+pub(crate) fn nuevo_dispositivo(
+    estado: &Estado,
+    nombre: &str,
+    codigo: &str,
+) -> anyhow::Result<Result<Vinculado, Response>> {
     // El nombre antes que el código, para no gastarlo por un nombre mal escrito.
-    let Some(nombre) = dispositivos::limpiar_nombre(&p.nombre) else {
-        return Ok((StatusCode::BAD_REQUEST, "falta el nombre del dispositivo").into_response());
+    let Some(nombre) = dispositivos::limpiar_nombre(nombre) else {
+        return Ok(Err((
+            StatusCode::BAD_REQUEST,
+            "falta el nombre del dispositivo",
+        )
+            .into_response()));
     };
-    if !estado.codigos.canjear(&p.codigo) {
+    if !estado.codigos.canjear(codigo) {
         tracing::warn!("intento de vincular «{nombre}» con un código no válido");
-        return Ok((StatusCode::FORBIDDEN, "código no válido o caducado").into_response());
+        return Ok(Err(
+            (StatusCode::FORBIDDEN, "código no válido o caducado").into_response()
+        ));
     }
     let token = dispositivos::nuevo_token()?;
     let id = estado
         .bd
         .crear_dispositivo(&nombre, &dispositivos::huella(&token))?;
     tracing::info!("dispositivo vinculado: «{nombre}» ({id})");
-    Ok(Json(Vinculado { id, token }).into_response())
+    Ok(Ok(Vinculado { id, token }))
 }
 
 async fn codigo_vinculacion(
@@ -229,7 +266,7 @@ async fn quitar_dispositivo(
     })
 }
 
-struct ErrorApi(anyhow::Error);
+pub(crate) struct ErrorApi(pub anyhow::Error);
 
 impl IntoResponse for ErrorApi {
     fn into_response(self) -> Response {
@@ -253,11 +290,12 @@ async fn estado_api(State(estado): State<Arc<Estado>>) -> Result<Json<EstadoApi>
     }))
 }
 
-async fn biblioteca(State(estado): State<Arc<Estado>>) -> Result<Json<Biblioteca>, ErrorApi> {
+/// Los archivos de la biblioteca, con lo que qBittorrent aún está descargando marcado
+/// (aunque no use la extensión .!qB), para que no cuente como disponible. Si qBittorrent no
+/// responde, no pasa nada.
+pub async fn archivos(estado: &Arc<Estado>) -> anyhow::Result<Vec<aw_comun::api::Archivo>> {
     let est = estado.clone();
     let mut archivos = tokio::task::spawn_blocking(move || est.bd.biblioteca()).await??;
-    // Marcar lo que qBittorrent aún está descargando (aunque no use la extensión .!qB),
-    // para que no cuente como disponible. Si qBittorrent no responde, no pasa nada.
     if let Ok(torrents) = estado.qbit.torrents().await {
         let incompletos: Vec<(&str, f32)> = torrents
             .iter()
@@ -272,6 +310,11 @@ async fn biblioteca(State(estado): State<Arc<Estado>>) -> Result<Json<Biblioteca
                 .map(|(_, p)| *p);
         }
     }
+    Ok(archivos)
+}
+
+async fn biblioteca(State(estado): State<Arc<Estado>>) -> Result<Json<Biblioteca>, ErrorApi> {
+    let archivos = archivos(&estado).await?;
     let ffprobe = match estado.ffprobe.load(Ordering::Relaxed) {
         crate::pistas::FFPROBE_SI => Some(true),
         crate::pistas::FFPROBE_NO => Some(false),
