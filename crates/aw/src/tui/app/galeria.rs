@@ -1,9 +1,12 @@
 //! Todas las pantallas y ventanas, con datos de ejemplo: se dibujan a varios tamaños para
-//! comprobar que ninguno rompe nada. Con `AW_VER=carpeta` se guarda lo dibujado, para verlo.
+//! comprobar que ninguno rompe nada. Con `AW_VER=/una/carpeta` se guarda lo dibujado, para verlo
+//! en un terminal al menos igual de grande: `cat /una/carpeta/lista-120.txt`.
 
 use aw_comun::anilist::{Etiqueta, Programado, ProximoEpisodio, Temporada};
 use aw_comun::api::{Espacio, Motivo, Movimiento, Origen};
 use aw_comun::subs::{Comprobacion, Ingles, Subs};
+use ratatui::backend::{Backend, CrosstermBackend};
+use ratatui::buffer::Buffer;
 
 use super::pruebas::{app_con, archivo_de, config_con_servidor, entrada, escribir, pulsar};
 use super::*;
@@ -629,21 +632,13 @@ fn escenas() -> Vec<(&'static str, App)> {
     v
 }
 
-fn guardar(carpeta: &str, nombre: &str, b: &ratatui::buffer::Buffer) {
-    let celdas: Vec<_> = b
-        .content
-        .iter()
-        .map(|c| {
-            serde_json::json!([
-                c.symbol(),
-                c.fg.to_string(),
-                c.bg.to_string(),
-                c.modifier.bits()
-            ])
-        })
-        .collect();
-    let json = serde_json::json!({"ancho": b.area.width, "alto": b.area.height, "celdas": celdas});
-    std::fs::write(format!("{carpeta}/{nombre}.json"), json.to_string()).unwrap();
+fn guardar(carpeta: &str, nombre: &str, b: &Buffer) {
+    let mut v = b"\x1b[2J".to_vec();
+    let mut t = CrosstermBackend::new(&mut v);
+    t.draw(Buffer::empty(b.area).diff(b).into_iter()).unwrap();
+    t.set_cursor_position((0, b.area.height)).unwrap();
+    std::fs::create_dir_all(carpeta).unwrap();
+    std::fs::write(format!("{carpeta}/{nombre}.txt"), v).unwrap();
 }
 
 #[tokio::test]
