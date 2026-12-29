@@ -24,6 +24,10 @@ impl Reproductor for Mpv {
         "mpv"
     }
 
+    fn manda_cabeceras(&self) -> bool {
+        true
+    }
+
     fn reproducir<'a>(
         &'a self,
         peticion: Peticion,

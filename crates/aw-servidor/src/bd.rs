@@ -832,6 +832,45 @@ impl Bd {
         Ok(filas.collect::<Result<_, _>>()?)
     }
 
+    pub fn existe_dispositivo(&self, id: u64) -> Result<bool> {
+        Ok(self
+            .con()
+            .query_row("SELECT 1 FROM dispositivos WHERE id = ?1", [id], |_| Ok(()))
+            .optional()?
+            .is_some())
+    }
+
+    /// Clave para firmar enlaces (ver `firmas`): se crea la primera vez y no cambia.
+    pub fn clave_firmas(&self, nueva: impl FnOnce() -> Result<Vec<u8>>) -> Result<Vec<u8>> {
+        let con = self.con();
+        let guardada: Option<String> = con
+            .query_row(
+                "SELECT valor FROM meta WHERE clave = 'clave_firmas'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(hex) = guardada
+            && let Some(clave) = (0..hex.len())
+                .step_by(2)
+                .map(|i| {
+                    hex.get(i..i + 2)
+                        .and_then(|b| u8::from_str_radix(b, 16).ok())
+                })
+                .collect::<Option<Vec<u8>>>()
+            && clave.len() >= 32
+        {
+            return Ok(clave);
+        }
+        let clave = nueva()?;
+        let hex: String = clave.iter().map(|b| format!("{b:02x}")).collect();
+        con.execute(
+            "INSERT OR REPLACE INTO meta (clave, valor) VALUES ('clave_firmas', ?1)",
+            [hex],
+        )?;
+        Ok(clave)
+    }
+
     pub fn borrar_dispositivo(&self, id: u64) -> Result<bool> {
         Ok(self
             .con()

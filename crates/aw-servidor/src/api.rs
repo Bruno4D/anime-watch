@@ -47,6 +47,7 @@ pub fn rutas(estado: Arc<Estado>) -> Router {
                 .delete(borrar_sesion_anilist),
         )
         .route("/visto", post(visto))
+        .route("/enlace", post(enlace_firmado))
         .route("/dispositivos", get(dispositivos))
         .route("/dispositivos/codigo", post(codigo_vinculacion))
         .route("/dispositivos/{id}", delete(quitar_dispositivo))
@@ -88,6 +89,12 @@ async fn autenticar(State(estado): State<Arc<Estado>>, mut req: Request, next: N
             t
         }
     };
+    if token.is_none()
+        && let Some(quien) = enlace_valido(&estado, &req)
+    {
+        req.extensions_mut().insert(quien);
+        return next.run(req).await;
+    }
     match token.map(|t| identificar(&estado, t)) {
         Some(Ok(Some(quien))) => {
             req.extensions_mut().insert(quien);
@@ -96,6 +103,67 @@ async fn autenticar(State(estado): State<Arc<Estado>>, mut req: Request, next: N
         Some(Err(e)) => ErrorApi(e).into_response(),
         _ => (StatusCode::UNAUTHORIZED, "token no válido").into_response(),
     }
+}
+
+/// Un enlace firmado a un vídeo (`/ver/…?caduca=…&quien=…&firma=…`, ver `firmas`): de quién
+/// es, si vale para esa ruta y su dispositivo sigue vinculado.
+fn enlace_valido(estado: &Estado, req: &Request) -> Option<Identidad> {
+    let ruta = req
+        .uri()
+        .path()
+        .strip_prefix(PREFIJO_VER)?
+        .strip_prefix('/')?;
+    let ruta = percent_encoding::percent_decode_str(ruta)
+        .decode_utf8()
+        .ok()?;
+    let enlace = crate::firmas::leer_query(req.uri().query()?)?;
+    if !estado.firmador.valido(&ruta, &enlace, aw_comun::ahora()) {
+        return None;
+    }
+    match enlace.quien {
+        0 => Some(Identidad::Maestro),
+        id => estado
+            .bd
+            .existe_dispositivo(id)
+            .ok()?
+            .then_some(Identidad::Dispositivo(id)),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct PeticionEnlace {
+    ruta: String,
+}
+
+#[derive(serde::Serialize)]
+struct EnlaceFirmado {
+    /// Ruta y query para añadir a la URL del servidor.
+    url: String,
+    caduca_en: u64,
+}
+
+/// Enlace a un vídeo que no necesita el token (para VLC y otros reproductores).
+async fn enlace_firmado(
+    State(estado): State<Arc<Estado>>,
+    Extension(quien): Extension<Identidad>,
+    Json(p): Json<PeticionEnlace>,
+) -> Result<Response, ErrorApi> {
+    if estado.bd.clave_de(&p.ruta)?.is_none() {
+        return Ok((
+            StatusCode::NOT_FOUND,
+            "ese archivo no está en la biblioteca",
+        )
+            .into_response());
+    }
+    let query = estado.firmador.firmar(&p.ruta, quien, aw_comun::ahora());
+    Ok(Json(EnlaceFirmado {
+        url: format!(
+            "{PREFIJO_VER}/{}?{query}",
+            aw_comun::api::codificar_ruta(&p.ruta)
+        ),
+        caduca_en: crate::firmas::DURACION.as_secs(),
+    })
+    .into_response())
 }
 
 /// De quién es un token: el maestro de la configuración o el de un dispositivo vinculado.

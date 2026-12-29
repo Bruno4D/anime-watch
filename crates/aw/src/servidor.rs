@@ -46,6 +46,24 @@ impl Servidor {
     }
 
     /// URL de streaming de un archivo (necesita la cabecera de autenticación).
+    /// Enlace a un vídeo que no necesita el token (caduca en unas horas): para reproductores
+    /// que no pueden mandar la cabecera `Authorization`.
+    pub async fn enlace_firmado(&self, ruta: &str) -> Result<String> {
+        #[derive(serde::Deserialize)]
+        struct Enlace {
+            url: String,
+        }
+        let resp = self
+            .enviar(
+                reqwest::Method::POST,
+                "/enlace",
+                Some(&serde_json::json!({ "ruta": ruta })),
+                None,
+            )
+            .await?;
+        Ok(format!("{}{}", self.url, resp.json::<Enlace>().await?.url))
+    }
+
     pub fn url_ver(&self, ruta: &str) -> String {
         format!("{}{PREFIJO_VER}/{}", self.url, codificar_ruta(ruta))
     }

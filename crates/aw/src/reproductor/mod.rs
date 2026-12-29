@@ -1,5 +1,10 @@
-//! Reproducción de episodios. El reproductor (mpv) solo cuenta por dónde va; cuándo un
-//! episodio cuenta como visto se decide aquí, igual para cualquier reproductor.
+//! Reproducción de episodios. El reproductor solo cuenta por dónde va; cuándo un episodio
+//! cuenta como visto se decide aquí, igual para cualquiera.
+//!
+//! - mpv: el token va en una cabecera y la posición llega por su IPC.
+//! - VLC: con un enlace firmado (no puede mandar cabeceras) y la posición por su interfaz
+//!   HTTP, solo en 127.0.0.1 y con contraseña aleatoria.
+//! - Cualquier otro: enlace firmado y nada más; no se sabe por dónde va.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -8,13 +13,46 @@ use std::sync::{Arc, Mutex};
 use crate::config::ConfigReproductor;
 
 mod mpv;
+mod otro;
+mod vlc;
 
 pub use mpv::Mpv;
+pub use otro::Otro;
+pub use vlc::Vlc;
+
+use crate::servidor::Servidor;
+
+/// Qué clase de reproductor es (para `tipo` en la configuración; si no, por el nombre).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tipo {
+    Mpv,
+    Vlc,
+    Otro,
+}
+
+impl Tipo {
+    /// Por el nombre del ejecutable: «mpv», «mpv.net», «/usr/bin/vlc», «C:\…\vlc.exe»…
+    pub fn de_programa(programa: &str) -> Tipo {
+        let nombre = programa
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(programa)
+            .to_lowercase();
+        if nombre.contains("mpv") {
+            Tipo::Mpv
+        } else if nombre.contains("vlc") {
+            Tipo::Vlc
+        } else {
+            Tipo::Otro
+        }
+    }
+}
 
 /// Qué reproducir.
 pub struct Peticion {
     pub url: String,
-    /// Token del servidor, para la cabecera `Authorization`.
+    /// Token del servidor, para la cabecera `Authorization` (vacío con un enlace firmado).
     pub token: String,
     pub titulo: String,
     /// Segundo por el que empezar (para seguir por donde se dejó).
@@ -52,6 +90,16 @@ pub trait Reproductor: Send + Sync {
     /// Nombre para los mensajes («mpv»).
     fn nombre(&self) -> &str;
 
+    /// ¿Puede mandar la cabecera con el token? Si no, se le da un enlace firmado.
+    fn manda_cabeceras(&self) -> bool {
+        false
+    }
+
+    /// ¿Sabe por dónde va? Si no, aw no puede marcar el episodio como visto solo.
+    fn sigue_la_posicion(&self) -> bool {
+        true
+    }
+
     /// Reproduce y llama a `posicion` cada vez que cambia por dónde va. Termina cuando se
     /// cierra.
     fn reproducir<'a>(
@@ -63,9 +111,42 @@ pub trait Reproductor: Send + Sync {
 
 /// El reproductor que dice la configuración.
 pub fn desde_config(c: &ConfigReproductor) -> Arc<dyn Reproductor> {
-    Arc::new(Mpv {
-        programa: c.mpv.clone(),
-        argumentos: c.argumentos.clone(),
+    let (programa, argumentos) = (c.programa.clone(), c.argumentos.clone());
+    match c.tipo.unwrap_or_else(|| Tipo::de_programa(&c.programa)) {
+        Tipo::Mpv => Arc::new(Mpv {
+            programa,
+            argumentos,
+        }),
+        Tipo::Vlc => Arc::new(Vlc {
+            programa,
+            argumentos,
+        }),
+        Tipo::Otro => Arc::new(Otro {
+            programa,
+            argumentos,
+        }),
+    }
+}
+
+/// La petición para reproducir `ruta` del servidor: con el token en la cabecera si el
+/// reproductor puede mandarla, y si no con un enlace firmado que pide al servidor.
+pub async fn peticion(
+    reproductor: &dyn Reproductor,
+    servidor: &Servidor,
+    ruta: &str,
+    titulo: String,
+    inicio: Option<f64>,
+) -> anyhow::Result<Peticion> {
+    let (url, token) = if reproductor.manda_cabeceras() {
+        (servidor.url_ver(ruta), servidor.token().to_string())
+    } else {
+        (servidor.enlace_firmado(ruta).await?, String::new())
+    };
+    Ok(Peticion {
+        url,
+        token,
+        titulo,
+        inicio,
     })
 }
 
@@ -170,6 +251,32 @@ mod tests {
         })
         .await;
         vistos.into_inner().unwrap()
+    }
+
+    #[test]
+    fn tipo_por_el_programa() {
+        assert_eq!(Tipo::de_programa("mpv"), Tipo::Mpv);
+        assert_eq!(Tipo::de_programa("mpvnet.exe"), Tipo::Mpv);
+        assert_eq!(Tipo::de_programa("/usr/bin/vlc"), Tipo::Vlc);
+        assert_eq!(
+            Tipo::de_programa(r"C:\Program Files\VideoLAN\VLC\vlc.exe"),
+            Tipo::Vlc
+        );
+        assert_eq!(Tipo::de_programa("celluloid"), Tipo::Otro);
+        // Por la carpeta no: solo cuenta el ejecutable.
+        assert_eq!(Tipo::de_programa("/opt/mpv-cosas/mi-script"), Tipo::Otro);
+    }
+
+    #[test]
+    fn config_antigua_y_tipo() {
+        let c: ConfigReproductor = toml::from_str("mpv = \"/usr/bin/vlc\"").unwrap();
+        assert_eq!(c.programa, "/usr/bin/vlc");
+        assert_eq!(desde_config(&c).nombre(), "VLC");
+        let c: ConfigReproductor =
+            toml::from_str("programa = \"mi-script\"\ntipo = \"mpv\"").unwrap();
+        assert!(desde_config(&c).manda_cabeceras());
+        let c: ConfigReproductor = toml::from_str("programa = \"celluloid\"").unwrap();
+        assert!(!desde_config(&c).sigue_la_posicion());
     }
 
     #[tokio::test]

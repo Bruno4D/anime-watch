@@ -13,6 +13,7 @@ mod disco;
 mod dispositivos;
 mod emparejar;
 mod escaner;
+mod firmas;
 mod organizar;
 mod pistas;
 mod qbit;
@@ -51,6 +52,8 @@ pub struct Estado {
     pub aviso_vistos: tokio::sync::Notify,
     /// Por qué falló el último intento de anotarlos (None si está al día).
     error_anilist: std::sync::Mutex<Option<String>>,
+    /// Firma los enlaces a vídeos para reproductores sin cabeceras.
+    pub firmador: firmas::Firmador,
 }
 
 impl Estado {
@@ -149,6 +152,7 @@ impl Servicio {
                 .with_context(|| format!("no se pudo crear {}", dir.display()))?;
         }
         let bd = Bd::abrir(&config.bd)?;
+        let firmador = firmas::Firmador::new(bd.clave_firmas(firmas::Firmador::clave_nueva)?);
         let (tx, rx) = unbounded_channel();
         let qbit = qbit::Qbit::new(&config.qbittorrent);
         let estado = Arc::new(Estado {
@@ -165,6 +169,7 @@ impl Servicio {
             codigos: dispositivos::Codigos::default(),
             aviso_vistos: tokio::sync::Notify::new(),
             error_anilist: std::sync::Mutex::new(None),
+            firmador,
         });
         Ok(Servicio {
             estado,

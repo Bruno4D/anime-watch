@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::posiciones;
-use crate::reproductor::{Evento, Peticion};
+use crate::reproductor::Evento;
 
 /// Menú para gestionar los episodios descargados: verlos o borrarlos.
 pub struct ElegirEpisodio {
@@ -165,32 +165,42 @@ impl App {
             return;
         };
         if self.reproduciendo.is_some() {
-            return self.avisar_error(t!("Ya hay un episodio abierto en mpv").into());
+            return self.avisar_error(
+                t!(
+                    "Ya hay un episodio abierto en %{programa}",
+                    programa = self.reproductor.nombre()
+                )
+                .into(),
+            );
         }
         self.reproduciendo = Some((media_id, ep));
         let inicio = (media_id != 0)
             .then(|| self.posiciones.inicio(media_id, ep))
             .flatten();
-        let peticion = Peticion {
-            url: servidor.url_ver(&archivo.ruta),
-            token: servidor.token().to_string(),
-            titulo: format!("{titulo} — {ep}"),
-            inicio,
-        };
         let (rep, umbral) = (
             self.reproductor.clone(),
             self.config_reproductor.umbral_visto,
         );
-        let tx = self.tx.clone();
+        let (tx, ruta, titulo_ep) = (
+            self.tx.clone(),
+            archivo.ruta.clone(),
+            format!("{titulo} — {ep}"),
+        );
         tokio::spawn(async move {
-            reproductor::reproducir(&*rep, umbral, peticion, |evento| {
+            let avisar = |evento| {
                 let _ = tx.send(Mensaje::Reproductor {
                     media_id,
                     episodio: ep,
                     evento,
                 });
-            })
-            .await;
+            };
+            match reproductor::peticion(&*rep, &servidor, &ruta, titulo_ep, inicio).await {
+                Ok(peticion) => reproductor::reproducir(&*rep, umbral, peticion, avisar).await,
+                Err(e) => {
+                    avisar(Evento::Error(format!("{e:#}")));
+                    avisar(Evento::Cerrado);
+                }
+            }
         });
         let desde = inicio.map_or(String::new(), |s| {
             t!(
@@ -221,7 +231,19 @@ impl App {
                 self.marcar_visto(media_id, episodio);
             }
             Evento::Posicion(s) => self.posiciones.apuntar(media_id, episodio, s),
-            Evento::Cerrado => self.reproduciendo = None,
+            Evento::Cerrado => {
+                self.reproduciendo = None;
+                if !self.reproductor.sigue_la_posicion() && media_id != 0 {
+                    self.avisar(
+                        t!(
+                            "%{programa} no dice hasta dónde has visto: si terminaste el episodio %{ep}, márcalo con +",
+                            programa = self.reproductor.nombre(),
+                            ep = episodio
+                        )
+                        .into(),
+                    );
+                }
+            }
             Evento::Error(e) => self.avisar_error(e),
         }
     }

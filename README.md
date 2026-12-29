@@ -7,14 +7,15 @@ Se usa desde la terminal o desde el navegador.
 ## Instalar
 
 Descarga el binario de tu sistema de la [última versión](https://github.com/Bruno4D/anime-watch/releases/latest)
-(`aw-linux-x86_64`, `aw-windows-x86_64.exe` o `aw-macos-arm64`), o compílalo con Rust:
+(`aw-linux-x86_64`, `aw-linux-arm64`, `aw-windows-x86_64.exe` o `aw-macos-arm64`), o
+compílalo con Rust:
 
 ```sh
 cargo install --git https://github.com/Bruno4D/anime-watch aw
 ```
 
-Para ver los episodios necesitas además [mpv](https://mpv.io) (ver
-[Linux, macOS y Windows](#linux-macos-y-windows)).
+Para ver los episodios necesitas además un reproductor: [mpv](https://mpv.io) es el
+recomendado, pero también vale VLC u otro (ver [Otros reproductores](#otros-reproductores)).
 
 ## Empezar
 
@@ -66,6 +67,28 @@ Las rutas de este README son las de Linux. En los otros sistemas:
 | Servidor local en segundo plano | servicio de systemd | agente de launchd | `aw servidor` a mano |
 
 El servidor aparte (`aw servidor --config …` como servicio) sigue siendo solo para Linux.
+
+### Otros reproductores
+
+mpv es el que mejor va, pero puedes usar otro con `programa` en `[reproductor]` (o en
+Opciones, F6):
+
+```toml
+[reproductor]
+programa = "vlc"   # o 'C:\Program Files\VideoLAN\VLC\vlc.exe', "celluloid", "mpc-hc64"…
+```
+
+| | Sigue por dónde vas y marca lo visto | Cómo recibe el vídeo |
+|---|---|---|
+| mpv (y mpv.net) | sí | con el token en una cabecera |
+| VLC | sí, por su interfaz HTTP (solo en 127.0.0.1 y con una contraseña nueva cada vez) | enlace firmado |
+| Cualquier otro | no: márcalo con `+` al terminar | enlace firmado |
+
+Los que no son mpv no pueden mandar el token, así que aw le pide al servidor un **enlace
+firmado**: vale solo para ese archivo, caduca a las 12 horas, deja de valer si quitas el
+dispositivo que lo pidió y no lleva el token. El tipo se deduce del nombre del ejecutable; si
+usas un script o un nombre raro, indícalo con `tipo = "mpv"`, `"vlc"` u `"otro"`. Hace falta
+que el servidor también esté actualizado.
 
 ## Dos modos: servidor aparte o todo en tu PC
 
@@ -171,7 +194,7 @@ url = "http://IP-DEL-SERVIDOR:8081"
 token = "el token de /etc/aw-servidor/config.toml"
 
 [reproductor]
-# mpv = "mpv"
+# programa = "mpv"          # o "vlc", u otro (ver «Otros reproductores»)
 # argumentos = ["--fullscreen"]   # aw ya pasa --hwdec=auto-safe; "--hwdec=no" lo quita
 # umbral_visto = 0.85        # a partir del 85 % el episodio cuenta como visto
 ```
@@ -225,9 +248,9 @@ basta con descargar `aw.exe`, abrirlo una vez con doble clic y escribir un códi
 ### Enlaces `aw://`
 
 `aw enlaces` (también lo ofrecen `aw vincular` y `aw configurar`) hace que los enlaces
-`aw://ver/<anime>/<episodio>` se abran con este aw: reproduce el episodio en mpv desde tu
+`aw://ver/<anime>/<episodio>` se abran con este aw: reproduce el episodio en tu reproductor desde tu
 servidor, sigue por donde ibas y, al pasar del umbral, lo anota como visto (con la sesión del
-servidor si la tiene, y si no con la de este equipo). Así la web puede abrir mpv en el equipo
+servidor si la tiene, y si no con la de este equipo). Así la web puede abrir el reproductor en el equipo
 desde el que la usas. Se registra solo para tu usuario: en Linux con un `.desktop` y
 `mimeapps.list`, y en Windows en `HKEY_CURRENT_USER`. `aw enlaces quitar` lo deshace. En macOS
 aún no funciona.

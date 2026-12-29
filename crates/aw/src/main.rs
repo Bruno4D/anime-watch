@@ -218,7 +218,7 @@ async fn main() -> Result<()> {
             enlaces::registrar()?;
             println!(
                 "{}",
-                t!("✔ Los enlaces aw:// de la web abrirán los episodios en mpv con este aw.")
+                t!("✔ Los enlaces aw:// de la web abrirán los episodios con este aw.")
             );
             Ok(())
         }

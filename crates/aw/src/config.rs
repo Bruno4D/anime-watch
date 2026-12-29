@@ -179,10 +179,13 @@ pub fn dir_datos() -> Result<PathBuf> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigReproductor {
-    /// Ejecutable de mpv.
-    #[serde(default = "por_defecto_mpv")]
-    pub mpv: String,
-    /// Argumentos extra para mpv (p. ej. `["--fullscreen"]`).
+    /// Ejecutable del reproductor: mpv (recomendado), VLC u otro. Antes se llamaba `mpv`.
+    #[serde(default = "por_defecto_mpv", alias = "mpv")]
+    pub programa: String,
+    /// Qué reproductor es, si no se deduce del nombre del ejecutable (p. ej. un script).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tipo: Option<crate::reproductor::Tipo>,
+    /// Argumentos extra para el reproductor (p. ej. `["--fullscreen"]`).
     #[serde(default)]
     pub argumentos: Vec<String>,
     /// Fracción vista a partir de la cual el episodio cuenta como visto (0.85 = 85 %).
@@ -207,7 +210,8 @@ fn por_defecto_olvidar() -> u64 {
 impl Default for ConfigReproductor {
     fn default() -> Self {
         Self {
-            mpv: por_defecto_mpv(),
+            programa: por_defecto_mpv(),
+            tipo: None,
             argumentos: Vec::new(),
             umbral_visto: por_defecto_umbral(),
             retroceso: por_defecto_retroceso(),

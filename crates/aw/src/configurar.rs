@@ -1,7 +1,6 @@
 //! `aw configurar`: asistente para elegir dónde está la biblioteca (servidor aparte, este PC o
 //! ninguna) y dejarlo escrito en la configuración, comprobando que todo responde.
 
-use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -134,12 +133,12 @@ pub async fn vincular() -> Result<()> {
         )
     );
     registrar_enlaces();
-    if !existe_programa(&actual.reproductor.mpv) {
+    if !existe_programa(&actual.reproductor.programa) {
         println!(
             "{}",
             t!(
-                "✘ No encuentro mpv (%{mpv}): instálalo para ver los episodios (en Windows, `scoop install mpv`).",
-                mpv = actual.reproductor.mpv
+                "✘ No encuentro el reproductor (%{mpv}): instala mpv (en Windows, `scoop install mpv`) o elige otro en `[reproductor] programa`.",
+                mpv = actual.reproductor.programa
             )
         );
     }
@@ -150,7 +149,7 @@ fn registrar_enlaces() {
     match crate::enlaces::registrar() {
         Ok(()) => println!(
             "{}",
-            t!("✔ Los enlaces aw:// de la web abrirán los episodios en mpv con este aw.")
+            t!("✔ Los enlaces aw:// de la web abrirán los episodios con este aw.")
         ),
         Err(e) => println!("✘ {e:#}"),
     }
@@ -403,7 +402,7 @@ async fn configurar_local(actual: &Config) -> Result<Modo> {
     }
 
     for (programa, para) in [
-        ("mpv", t!("reproducir")),
+        (actual.reproductor.programa.as_str(), t!("reproducir")),
         ("ffprobe", t!("comprobar los subtítulos de lo descargado")),
     ] {
         if !existe_programa(programa) {
@@ -577,13 +576,31 @@ async fn qbit_responde(url: &str, credenciales: Option<(&str, &str)>) -> Result<
     }
 }
 
+/// ¿Está ese programa (una ruta, o un nombre que se busca en el PATH)? Sin ejecutarlo: algunos
+/// reproductores abrirían su ventana con `--version`.
 pub fn existe_programa(programa: &str) -> bool {
-    Command::new(programa)
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok()
+    let ruta = std::path::Path::new(programa);
+    if ruta.components().count() > 1 {
+        return ruta.is_file();
+    }
+    // En Windows, «mpv» puede ser mpv.exe, mpv.com, mpv.bat…
+    let extensiones: Vec<String> = if cfg!(windows) {
+        std::env::var("PATHEXT")
+            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into())
+            .split(';')
+            .map(str::to_string)
+            .chain([String::new()])
+            .collect()
+    } else {
+        vec![String::new()]
+    };
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|dir| {
+            extensiones
+                .iter()
+                .any(|ext| dir.join(format!("{programa}{ext}")).is_file())
+        })
+    })
 }
 
 /// Añade `http://` si falta y quita la barra final.
@@ -856,6 +873,15 @@ mod tests {
         let c: Config = toml::from_str(&nuevo).unwrap();
         assert!(c.servidor.is_none() && c.local.is_none());
         assert_eq!(c.anilist.client_id.as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn busca_programas_sin_ejecutarlos() {
+        assert!(existe_programa(if cfg!(windows) { "cmd" } else { "sh" }));
+        assert!(!existe_programa("aw-programa-que-no-existe"));
+        assert!(!existe_programa("/no/existe/mpv"));
+        let yo = std::env::current_exe().unwrap();
+        assert!(existe_programa(yo.to_str().unwrap()));
     }
 
     #[test]

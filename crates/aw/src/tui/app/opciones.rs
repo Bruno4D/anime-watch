@@ -107,7 +107,7 @@ impl Opcion {
             Opcion::Umbral => t!("Cuenta como visto al llegar al"),
             Opcion::Retroceso => t!("Al seguir un episodio, retroceder"),
             Opcion::Olvidar => t!("Olvidar por dónde ibas tras"),
-            Opcion::Mpv => t!("Programa mpv"),
+            Opcion::Mpv => t!("Reproductor"),
             Opcion::Subs => t!("Subtítulos exigidos"),
             Opcion::Resolucion => t!("Resolución preferida"),
             Opcion::Grupos => t!("Grupos preferidos"),
@@ -148,7 +148,10 @@ impl Opcion {
             Opcion::Olvidar => {
                 t!("Lo que lleva más de esto sin tocarse empieza desde el principio (al abrir aw).")
             }
-            Opcion::Mpv => t!("Nombre o ruta del ejecutable de mpv."),
+            Opcion::Mpv => t!(
+                "Nombre o ruta del ejecutable. mpv (recomendado) y VLC siguen por dónde vas y \
+                 marcan lo visto solos; con otro, márcalo con +."
+            ),
             Opcion::Subs => t!(
                 "Las descargas automáticas solo bajan episodios con estos subtítulos confirmados \
                  (las que actives o cambies desde ahora). También ordena Torrents y avisa de lo \
@@ -289,7 +292,7 @@ impl App {
             Opcion::Umbral => format!("{:.0} %", r.umbral_visto * 100.0),
             Opcion::Retroceso => t!("%{n} s", n = r.retroceso).into(),
             Opcion::Olvidar => t!("%{n} días", n = r.olvidar_dias).into(),
-            Opcion::Mpv => r.mpv.clone(),
+            Opcion::Mpv => r.programa.clone(),
             Opcion::Subs => crate::textos::exigencia(self.config_descargas.subs).into(),
             Opcion::Resolucion => self
                 .config_descargas
@@ -331,7 +334,7 @@ impl App {
             Opcion::Umbral => r.umbral_visto == dr.umbral_visto,
             Opcion::Retroceso => r.retroceso == dr.retroceso,
             Opcion::Olvidar => r.olvidar_dias == dr.olvidar_dias,
-            Opcion::Mpv => r.mpv == dr.mpv,
+            Opcion::Mpv => r.programa == dr.programa,
             Opcion::Subs => self.config_descargas.subs == Exigencia::default(),
             Opcion::Resolucion => self.config_descargas.resolucion.is_none(),
             Opcion::Grupos => self.config_descargas.grupos_preferidos.is_empty(),
@@ -360,7 +363,7 @@ impl App {
             if teclado.accion(Contexto::Escribiendo, &t) == Some(Accion::Confirmar) {
                 let texto = campo.trim().to_string();
                 if !texto.is_empty() {
-                    self.config_reproductor.mpv = texto;
+                    self.config_reproductor.programa = texto;
                     self.opcion_cambiada(Opcion::Mpv);
                 }
                 return;
@@ -381,7 +384,8 @@ impl App {
             Some(Accion::Siguiente) => self.cambiar_opcion(o, 1),
             Some(Accion::Elegir) => match o {
                 Opcion::Mpv => {
-                    self.opciones.editando = Some(Campo::new(self.config_reproductor.mpv.clone()))
+                    self.opciones.editando =
+                        Some(Campo::new(self.config_reproductor.programa.clone()))
                 }
                 Opcion::Grupos => self.abrir_grupos(),
                 Opcion::Teclas => self.opciones.teclas = Some(EditorTeclas::default()),
@@ -448,7 +452,7 @@ impl App {
             Opcion::Umbral => r.umbral_visto = dr.umbral_visto,
             Opcion::Retroceso => r.retroceso = dr.retroceso,
             Opcion::Olvidar => r.olvidar_dias = dr.olvidar_dias,
-            Opcion::Mpv => r.mpv = dr.mpv,
+            Opcion::Mpv => r.programa = dr.programa,
             Opcion::Subs => self.config_descargas.subs = Exigencia::default(),
             Opcion::AvisoEspacio => {
                 self.config_descargas.aviso_espacio_gb =
@@ -523,7 +527,11 @@ impl App {
                 "olvidar_dias",
                 (r.olvidar_dias as i64).into(),
             ),
-            Opcion::Mpv => ("reproductor", "mpv", r.mpv.as_str().into()),
+            Opcion::Mpv => {
+                // Antes se llamaba `mpv`: quitarla para que no estén las dos.
+                let _ = config::guardar_opcion("reproductor", "mpv", None);
+                ("reproductor", "programa", r.programa.as_str().into())
+            }
             Opcion::Subs => ("descargas", "subs", en_toml(&self.config_descargas.subs)),
             Opcion::AvisoEspacio => (
                 "descargas",
@@ -698,13 +706,13 @@ mod tests {
         pulsar(&mut app, KeyCode::Enter);
         pulsar(&mut app, KeyCode::Char('2'));
         pulsar(&mut app, KeyCode::Esc);
-        assert_eq!(app.config_reproductor.mpv, "mpv");
+        assert_eq!(app.config_reproductor.programa, "mpv");
         pulsar(&mut app, KeyCode::Enter);
         // Mientras se escribe, ni «?» abre la ayuda ni q sale.
         pulsar(&mut app, KeyCode::Char('?'));
         pulsar(&mut app, KeyCode::Char('q'));
         pulsar(&mut app, KeyCode::Enter);
-        assert_eq!(app.config_reproductor.mpv, "mpv?q");
+        assert_eq!(app.config_reproductor.programa, "mpv?q");
         assert!(!app.saliendo());
         let p = pantalla(&mut app, 100, 30);
         assert!(p.contains("mpv?q"), "{p}");

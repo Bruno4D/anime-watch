@@ -11,7 +11,7 @@ use aw_comun::anilist::Cliente;
 
 use crate::config::{Config, Sesion};
 use crate::posiciones::Posiciones;
-use crate::reproductor::{self, Evento, Peticion};
+use crate::reproductor::{self, Evento};
 use crate::servidor::{self, Servidor};
 
 /// Esquema de los enlaces.
@@ -85,13 +85,15 @@ pub async fn ejecutar(enlace: &str) -> Result<()> {
 
     let r = &config.reproductor;
     let mut posiciones = Posiciones::cargar(r.retroceso, r.olvidar_dias);
-    let peticion = Peticion {
-        url: servidor.url_ver(&archivo.ruta),
-        token: servidor.token().to_string(),
-        titulo: format!("{titulo} — {episodio}"),
-        inicio: posiciones.inicio(media_id, episodio),
-    };
     let reproductor = reproductor::desde_config(r);
+    let peticion = reproductor::peticion(
+        &*reproductor,
+        &servidor,
+        &archivo.ruta,
+        format!("{titulo} — {episodio}"),
+        posiciones.inicio(media_id, episodio),
+    )
+    .await?;
     let umbral = r.umbral_visto;
     let (tx, mut eventos) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(async move {

@@ -39,7 +39,7 @@ fn registrar_en(exe: &Path) -> Result<()> {
          Terminal=false\n\
          NoDisplay=true\n\
          MimeType={TIPO};\n",
-        t!("Abre en mpv los episodios de la web de aw"),
+        t!("Abre en tu reproductor los episodios de la web de aw"),
         exec_desktop(&exe.to_string_lossy()),
     );
     crate::config::escribir(&aplicaciones.join(DESKTOP), desktop.as_bytes(), false)?;

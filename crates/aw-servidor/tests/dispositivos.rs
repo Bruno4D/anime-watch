@@ -149,3 +149,89 @@ async fn tokens_falsos_no_entran() {
         assert_eq!(p.get("/estado", t).await.status(), StatusCode::UNAUTHORIZED);
     }
 }
+
+/// Enlaces firmados (para VLC y otros reproductores que no mandan el token).
+#[tokio::test]
+async fn enlaces_firmados_a_un_video() {
+    let p = Prueba::nueva().await;
+    let carpeta = p._dir.path().join("anime").join("Serie Rara");
+    std::fs::create_dir_all(&carpeta).unwrap();
+    std::fs::write(carpeta.join("[G] Serie Rara - 01.mkv"), b"0123456789").unwrap();
+    std::fs::write(carpeta.join("[G] Serie Rara - 02.mkv"), b"otro").unwrap();
+    let r = p
+        .http
+        .post(format!("{}/escanear", p.base))
+        .bearer_auth(&p.maestro)
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success(), "{}", r.status());
+    let raiz = p.base.trim_end_matches("/api").to_string();
+
+    let codigo = p.codigo(&p.maestro).await;
+    let disp: Vinculado = p.vincular(&codigo, "VLC").await.json().await.unwrap();
+    let pedir = |ruta: &str| {
+        p.http
+            .post(format!("{}/enlace", p.base))
+            .bearer_auth(&disp.token)
+            .json(&json!({ "ruta": ruta }))
+            .send()
+    };
+    assert_eq!(
+        pedir("Serie Rara/no existe.mkv").await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let r: serde_json::Value = pedir("Serie Rara/[G] Serie Rara - 01.mkv")
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let url = r["url"].as_str().unwrap().to_string();
+    assert!(
+        url.starts_with("/ver/Serie%20Rara/") && url.contains("firma="),
+        "{url}"
+    );
+    assert!(!url.contains(&disp.token));
+
+    // Sin token, con rangos (como piden los reproductores).
+    let r = p
+        .http
+        .get(format!("{raiz}{url}"))
+        .header("range", "bytes=2-5")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(r.text().await.unwrap(), "2345");
+
+    // La misma firma no vale para otro archivo, ni tocada.
+    let otro = url.replace("-%2001.mkv", "-%2002.mkv");
+    assert_ne!(otro, url);
+    let r = p.http.get(format!("{raiz}{otro}")).send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+    let tocada = url.replace("quien=", "quien=9");
+    let r = p.http.get(format!("{raiz}{tocada}")).send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+    // Ni para la API.
+    let q = url.split_once('?').unwrap().1;
+    let r = p
+        .http
+        .get(format!("{}/dispositivos?{q}", p.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+
+    // Quitar el dispositivo anula sus enlaces.
+    let r = p
+        .http
+        .delete(format!("{}/dispositivos/{}", p.base, disp.id))
+        .bearer_auth(&p.maestro)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::NO_CONTENT);
+    let r = p.http.get(format!("{raiz}{url}")).send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+}

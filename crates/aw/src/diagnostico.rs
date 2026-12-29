@@ -61,7 +61,7 @@ pub async fn ejecutar() -> Result<()> {
         },
     }
 
-    let mpv = config.reproductor.mpv.clone();
+    let mpv = config.reproductor.programa.clone();
 
     // El servidor (o el local).
     let local = config.local.is_some();
@@ -88,11 +88,15 @@ pub async fn ejecutar() -> Result<()> {
 
     // Lo que hace falta en este equipo para ver.
     if crate::configurar::existe_programa(&mpv) {
-        i.bien(t!("mpv: instalado"));
+        i.bien(t!("reproductor: %{programa}", programa = mpv));
     } else {
         i.mal(
-            t!("mpv: no lo encuentro («%{mpv}»)", mpv = mpv),
-            instalar("mpv"),
+            t!("reproductor: no encuentro «%{mpv}»", mpv = mpv),
+            format!(
+                "{} {}",
+                instalar("mpv"),
+                t!("(o pon otro en `[reproductor] programa`, como vlc)")
+            ),
         );
     }
     match crate::enlaces::registrado() {
