@@ -296,13 +296,18 @@ async fn viendo(State(estado): State<Arc<Estado>>) -> Result<Response, ErrorApi>
         Ok(c) => c,
         Err(r) => return Ok(r),
     };
-    let (lista, archivos) = tokio::join!(cliente.lista(usuario_id), crate::api::archivos(&estado));
+    let estados = [EstadoLista::Current, EstadoLista::Repeating];
+    let (lista, archivos) = tokio::join!(
+        cliente.lista_en(usuario_id, &estados),
+        crate::api::archivos(&estado)
+    );
     let mut lista = match lista {
         Ok(l) => l,
         Err(e) => return Ok(error_anilist(e)),
     };
     let descargados = aw_comun::api::agrupar(&archivos?);
-    lista.retain(|e| matches!(e.estado, EstadoLista::Current | EstadoLista::Repeating));
+    // Por si acaso: AniList ya las da filtradas.
+    lista.retain(|e| estados.contains(&e.estado));
     lista.sort_by_key(|e| std::cmp::Reverse(e.actualizado));
     let viendo: Vec<Viendo> = lista
         .into_iter()

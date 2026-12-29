@@ -29,9 +29,13 @@ async fn graphql(State(progreso): State<Progreso>, Json(p): Json<Value>) -> Json
     };
     let siete = entrada(7, "CURRENT", *progreso.lock().unwrap());
     Json(if query.contains("MediaListCollection") {
-        json!({ "data": { "MediaListCollection": { "lists": [
-            { "entries": [siete, entrada(8, "COMPLETED", 12)] }
-        ] } } })
+        // Como AniList: con `status_in`, solo esos estados.
+        let estados = p["variables"]["s"].as_array().cloned();
+        let entradas: Vec<Value> = [siete, entrada(8, "COMPLETED", 12)]
+            .into_iter()
+            .filter(|e| estados.as_ref().is_none_or(|s| s.contains(&e["status"])))
+            .collect();
+        json!({ "data": { "MediaListCollection": { "lists": [{ "entries": entradas }] } } })
     } else if query.contains("SaveMediaListEntry") {
         json!({ "data": { "SaveMediaListEntry": siete } })
     } else {
@@ -202,7 +206,7 @@ async fn entrar_y_usar_la_web() {
         .await
         .unwrap();
     let viendo = viendo.as_array().unwrap();
-    assert_eq!(viendo.len(), 1, "el completado no sale: {viendo:?}");
+    assert_eq!(viendo.len(), 1, "el completado no se pide: {viendo:?}");
     assert_eq!(viendo[0]["media_id"], 7);
     assert_eq!(viendo[0]["progreso"], 3);
     assert_eq!(viendo[0]["descargados"], json!([]));

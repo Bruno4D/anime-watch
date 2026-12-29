@@ -194,7 +194,7 @@ pub(super) fn lineas_datos(ficha: &Ficha) -> Vec<Line<'static>> {
     let plataformas = ficha.donde_se_emite();
     if !plataformas.is_empty() {
         v.push(Line::default());
-        v.push(encabezado(t!("Emitido en")).to_owned());
+        v.push(encabezado(t!("Emitido en")));
         for (web, idioma) in plataformas {
             v.push(Line::from(match idioma {
                 Some(i) => format!("• {web} ({})", textos::idioma(i)),

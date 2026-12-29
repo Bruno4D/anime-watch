@@ -626,13 +626,17 @@ const CAMPOS_ENTRADA: &str = r#"
 
 impl Cliente {
     pub fn new(token: Option<String>) -> Self {
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("aw/", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(20))
-            .build()
-            .expect("no se pudo crear el cliente HTTP");
+        // Uno para todo el proceso: reutiliza las conexiones (y el TLS) entre peticiones y
+        // entre clientes; clonarlo es barato.
+        static HTTP: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+            reqwest::Client::builder()
+                .user_agent(concat!("aw/", env!("CARGO_PKG_VERSION")))
+                .timeout(Duration::from_secs(20))
+                .build()
+                .expect("no se pudo crear el cliente HTTP")
+        });
         Self {
-            http,
+            http: HTTP.clone(),
             token,
             api: API_URL.into(),
         }
@@ -740,6 +744,11 @@ impl Cliente {
 
     /// Todas las entradas de anime del usuario.
     pub async fn lista(&self, usuario_id: u64) -> Resultado<Vec<Entrada>> {
+        self.lista_en(usuario_id, &[]).await
+    }
+
+    /// Las entradas del usuario con alguno de esos estados (todas, si no se da ninguno).
+    pub async fn lista_en(&self, usuario_id: u64, estados: &[Estado]) -> Resultado<Vec<Entrada>> {
         #[derive(Deserialize)]
         struct R {
             #[serde(rename = "MediaListCollection")]
@@ -753,10 +762,19 @@ impl Cliente {
         struct Lista {
             entries: Vec<Entrada>,
         }
+        let (decl, filtro, variables) = if estados.is_empty() {
+            ("", "", json!({ "u": usuario_id }))
+        } else {
+            (
+                ", $s: [MediaListStatus]",
+                ", status_in: $s",
+                json!({ "u": usuario_id, "s": estados }),
+            )
+        };
         let query = format!(
-            "query($u: Int) {{ MediaListCollection(userId: $u, type: ANIME) {{ lists {{ entries {{ {CAMPOS_ENTRADA} }} }} }} }}"
+            "query($u: Int{decl}) {{ MediaListCollection(userId: $u, type: ANIME{filtro}) {{ lists {{ entries {{ {CAMPOS_ENTRADA} }} }} }} }}"
         );
-        let r: R = self.consulta(&query, json!({ "u": usuario_id })).await?;
+        let r: R = self.consulta(&query, variables).await?;
         // Una entrada puede aparecer en listas personalizadas además de la suya: quitar duplicados.
         let mut vistas = std::collections::HashSet::new();
         Ok(r.coleccion

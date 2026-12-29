@@ -1187,7 +1187,7 @@ mod tests {
         // Cambiar la configuración reinicia el estado pero no lo descargado.
         bd.guardar_seguimiento(&Seguimiento {
             grupo: "SubsPlease".into(),
-            ..s.clone()
+            ..s
         })
         .unwrap();
         let v = bd.seguimientos().unwrap();
