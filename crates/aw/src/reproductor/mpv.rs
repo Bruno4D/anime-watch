@@ -132,13 +132,14 @@ impl Mpv {
         // Con el socket abierto, mpv ya ha leído sus opciones: el archivo sobra.
         drop(opciones);
         let (lectura, mut escritura) = tokio::io::split(conexion);
-        escritura
+        // Si no se puede es que mpv ya se está cerrando: por qué, lo dice al salir.
+        let _ = escritura
             .write_all(
                 b"{\"command\":[\"observe_property\",1,\"playlist-pos\"]}\n\
                   {\"command\":[\"observe_property\",2,\"percent-pos\"]}\n\
                   {\"command\":[\"observe_property\",3,\"time-pos\"]}\n",
             )
-            .await?;
+            .await;
 
         let (mut video, mut pct, mut seg) = (None, None, None);
         let mut lineas = BufReader::new(lectura).lines();
