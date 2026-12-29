@@ -1,0 +1,20 @@
+# Configuración de aw-servidor dentro de Docker. Cópiala a config.toml (se monta en
+# /config/config.toml).
+
+# La biblioteca, tal como se monta en el contenedor (la misma ruta que en qBittorrent).
+biblioteca = "/anime"
+
+# Dentro del contenedor, en todas las interfaces; qué se publica fuera lo decide `ports:`.
+escuchar = "0.0.0.0:8081"
+
+# Genera uno con:  docker compose run --rm aw servidor token
+token = "CAMBIAME"
+
+bd = "/data/aw.db"
+
+[qbittorrent]
+# Por el nombre del servicio del compose.
+url = "http://qbittorrent:8080"
+# Las credenciales de la interfaz web de qBittorrent (ver LEEME.md).
+usuario = "admin"
+"contraseña" = "CAMBIAME"

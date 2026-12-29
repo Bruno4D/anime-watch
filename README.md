@@ -155,7 +155,13 @@ no pueden estar a la vez.
 
 `aw servidor` vigila la carpeta de anime (inotify), identifica cada serie buscándola en AniList
 (solo acepta coincidencias exactas; lo dudoso queda «sin identificar» para que lo vincules tú)
-y sirve los vídeos por HTTP con token para que mpv los reproduzca, también desde fuera de casa.
+y sirve los vídeos por HTTP con token para que tu reproductor los abra, también desde fuera de
+casa.
+
+### Con Docker (NAS o cualquier sistema)
+
+`despliegue/docker/` tiene un `compose.yaml` con aw-servidor y qBittorrent, y una
+configuración de ejemplo; los pasos están en su [LEEME](despliegue/docker/LEEME.md).
 
 ### Instalación en Ubuntu
 

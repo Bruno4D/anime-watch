@@ -1,0 +1,37 @@
+# aw-servidor y qBittorrent con Docker Compose. Instrucciones en LEEME.md (al lado).
+#
+# La biblioteca se monta en la MISMA ruta (/anime) en los dos contenedores: aw le dice a
+# qBittorrent dónde guardar y reconoce lo que está bajando por su ruta.
+
+services:
+  aw:
+    build: ../..
+    image: aw
+    restart: unless-stopped
+    # Usuario dueño de la carpeta del anime (en el host: `id -u` y `id -g`).
+    user: "1000:1000"
+    ports:
+      # Solo para tu red o tu VPN: no lo abras en el router.
+      - "8081:8081"
+    volumes:
+      - ./config.toml:/config/config.toml:ro
+      - ./datos:/data
+      - /ruta/a/tu/anime:/anime
+    depends_on:
+      - qbittorrent
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    restart: unless-stopped
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: Europe/Madrid
+      WEBUI_PORT: "8080"
+    ports:
+      - "8080:8080"         # interfaz web de qBittorrent
+      - "6881:6881"
+      - "6881:6881/udp"
+    volumes:
+      - ./qbittorrent:/config
+      - /ruta/a/tu/anime:/anime
