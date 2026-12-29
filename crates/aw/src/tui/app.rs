@@ -139,6 +139,14 @@ impl Seccion {
     }
 }
 
+/// La ventana de la nota.
+pub struct Puntuando {
+    pub media_id: u64,
+    pub texto: String,
+    /// Se abre sola porque acabas de terminar el anime.
+    pub terminado: bool,
+}
+
 pub enum Modo {
     Normal,
     Filtro,
@@ -147,7 +155,7 @@ pub enum Modo {
     OrdenTorrents(ListState),
     Grupos(Box<EditorGrupos>),
     Organizar(Box<PlanOrganizar>),
-    Puntuacion(String),
+    Puntuacion(Puntuando),
     Vincular(Box<Vinculo>),
     Confirmar(Box<Confirmacion>),
     Descargar(Box<ConfirmarDescarga>),
@@ -618,6 +626,7 @@ impl App {
         let Some(id) = self.objetivo().map(|i| self.mi_lista.entradas[i].media.id) else {
             return self.avisar_error(t!("Este anime no está en tu lista").into());
         };
+        let antes = self.entrada(id).map(|e| e.estado);
         if let Some(c) = self.mi_lista.sumar_progreso(id, delta)
             && let Some(estado) = c.estado
         {
@@ -630,6 +639,7 @@ impl App {
                 .into(),
             );
             self.ajustar_seleccion();
+            self.ofrecer_nota(id, antes);
         }
     }
 
@@ -638,7 +648,8 @@ impl App {
         let Some(id) = self.media_objetivo() else {
             return;
         };
-        let en_lista = self.entrada(id).is_some();
+        let antes = self.entrada(id).map(|e| e.estado);
+        let en_lista = antes.is_some();
         let datos = self.datos_anime(id);
         let episodios = datos.as_ref().and_then(|d| d.episodios);
         if self
@@ -659,6 +670,7 @@ impl App {
                 .into(),
             );
             self.ajustar_seleccion();
+            self.ofrecer_nota(id, antes);
         } else {
             self.avisar(
                 t!(
@@ -671,14 +683,33 @@ impl App {
         }
     }
 
-    fn cambiar_puntuacion(&mut self, texto: &str) {
+    fn cambiar_puntuacion(&mut self, media_id: u64, texto: &str) {
         let texto = texto.trim().replace(',', ".");
         let valor = match texto.parse::<f64>() {
             Ok(v) if (0.0..=10.0).contains(&v) => (v * 10.0).round() as u32,
             _ => return self.avisar_error(t!("La nota debe ser un número entre 0 y 10").into()),
         };
-        if let Some(id) = self.objetivo().map(|i| self.mi_lista.entradas[i].media.id) {
-            self.mi_lista.puntuar(id, valor);
+        self.mi_lista.puntuar(media_id, valor);
+    }
+
+    /// Si `media_id` acaba de pasar a Completado (antes estaba en `antes`) y no tiene nota,
+    /// abre la ventana para ponérsela. Se quita en Opciones.
+    pub(super) fn ofrecer_nota(&mut self, media_id: u64, antes: Option<Estado>) {
+        if !self.config_interfaz.nota_al_terminar
+            || antes == Some(Estado::Completed)
+            || !matches!(self.modo, Modo::Normal)
+        {
+            return;
+        }
+        if self
+            .entrada(media_id)
+            .is_some_and(|e| e.estado == Estado::Completed && e.puntuacion <= 0.0)
+        {
+            self.modo = Modo::Puntuacion(Puntuando {
+                media_id,
+                texto: String::new(),
+                terminado: true,
+            });
         }
     }
 
@@ -871,9 +902,13 @@ impl App {
             }
             Accion::Puntuar => {
                 if let Some(i) = self.objetivo() {
-                    let actual = entradas::texto_puntuacion(&self.mi_lista.entradas[i]);
-                    let texto = if actual == "-" { String::new() } else { actual };
-                    self.modo = Modo::Puntuacion(texto);
+                    let e = &self.mi_lista.entradas[i];
+                    let actual = entradas::texto_puntuacion(e);
+                    self.modo = Modo::Puntuacion(Puntuando {
+                        media_id: e.media.id,
+                        texto: if actual == "-" { String::new() } else { actual },
+                        terminado: false,
+                    });
                 }
             }
             Accion::AbrirAnilist => {
@@ -953,25 +988,27 @@ impl App {
         }
     }
 
-    fn tecla_puntuacion(&mut self, t: KeyEvent, mut texto: String) {
+    fn tecla_puntuacion(&mut self, t: KeyEvent, mut p: Puntuando) {
         if t.code == KeyCode::Esc {
             return;
         }
         match self.teclado.accion(Contexto::Escribiendo, &t) {
-            Some(Accion::Confirmar) => return self.cambiar_puntuacion(&texto),
+            // Intro sin escribir nada al terminar un anime: sin nota, como Esc.
+            Some(Accion::Confirmar) if p.terminado && p.texto.trim().is_empty() => return,
+            Some(Accion::Confirmar) => return self.cambiar_puntuacion(p.media_id, &p.texto),
             _ if self.teclado.accion(Contexto::Campo, &t) == Some(Accion::BorrarAtras) => {
-                texto.pop();
-                return self.modo = Modo::Puntuacion(texto);
+                p.texto.pop();
             }
-            _ => {}
-        }
-        match t.code {
-            KeyCode::Char(c) if (c.is_ascii_digit() || c == '.' || c == ',') && texto.len() < 4 => {
-                texto.push(c);
-                self.modo = Modo::Puntuacion(texto);
+            _ => {
+                if let KeyCode::Char(c) = t.code
+                    && (c.is_ascii_digit() || c == '.' || c == ',')
+                    && p.texto.len() < 4
+                {
+                    p.texto.push(c);
+                }
             }
-            _ => self.modo = Modo::Puntuacion(texto),
         }
+        self.modo = Modo::Puntuacion(p);
     }
 }
 

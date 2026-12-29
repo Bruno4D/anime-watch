@@ -113,16 +113,40 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
             let opciones = OrdenTorrents::TODOS.map(|o| (o.nombre(), o.descripcion()));
             dibujar_menu_orden(f, estado, &opciones, 14, 70);
         }
-        Modo::Puntuacion(texto) => {
-            let area = centrado(f.area(), 30, 3);
-            let p = Paragraph::new(Line::from(vec![
+        Modo::Puntuacion(p) => {
+            let campo = Line::from(vec![
                 Span::raw(t!(" Nota (0-10): ")),
-                Span::styled(texto.clone(), Style::new().bold()),
+                Span::styled(p.texto.clone(), Style::new().bold()),
                 Span::styled("▏", Style::new().fg(ACENTO)),
-            ]))
-            .block(bloque(t!(" Puntuar ")));
+            ]);
+            let (area, parrafo) = if p.terminado {
+                let titulo = app
+                    .mi_lista
+                    .entrada(p.media_id)
+                    .map(|e| e.media.titulo.visible().to_string())
+                    .unwrap_or_default();
+                let lineas = vec![
+                    Line::from(Span::styled(format!(" {titulo}"), Style::new().bold())),
+                    Line::raw(""),
+                    campo,
+                    Line::raw(""),
+                    Line::from(Span::styled(
+                        t!(" Esc: sin nota · se puede desactivar en Opciones"),
+                        Style::new().dark_gray(),
+                    )),
+                ];
+                (
+                    centrado(f.area(), 56, 7),
+                    Paragraph::new(lineas).block(bloque(t!(" ¡Terminado! ¿Qué nota le pones? "))),
+                )
+            } else {
+                (
+                    centrado(f.area(), 30, 3),
+                    Paragraph::new(campo).block(bloque(t!(" Puntuar "))),
+                )
+            };
             f.render_widget(Clear, area);
-            f.render_widget(p, area);
+            f.render_widget(parrafo, area);
         }
         Modo::Vincular(_) => biblioteca::dibujar_vincular(f, app),
         Modo::Confirmar(c) => dibujar_confirmacion(f, t, c),

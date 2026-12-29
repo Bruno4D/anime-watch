@@ -296,6 +296,10 @@ episodios · `e` estado · `s` nota ·
 `/` filtrar (en todas las pestañas) · `o` elegir orden (título, emisión, próximo episodio,
 actualizado, nota, descargados: primero los que tienen el siguiente episodio en el servidor) · `a` abrir en AniList · `r` recargar · `?` ayuda · `q` salir
 
+Al terminar un anime que aún no tiene nota (con mpv, con `+` o pasándolo a Completado), se abre
+una ventana para ponérsela; `Esc` o `Intro` sin escribir nada la cierran sin nota. Se desactiva
+en Opciones → «Pedir nota al terminar un anime» (`nota_al_terminar = false` en `[interfaz]`).
+
 `u` (en cualquier sección) deshace el último cambio de episodio, estado o nota de esta sesión,
 también lo marcado como visto desde mpv; varias veces, los anteriores (hasta 20). Deshacer
 «añadir a tu lista» lo quita de tu lista en AniList.

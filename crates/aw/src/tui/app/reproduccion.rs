@@ -230,6 +230,7 @@ impl App {
     fn marcar_visto(&mut self, media_id: u64, episodio: u32) {
         // Antes de cambiar nada: el cambio de estado puede sacarla de la pestaña.
         let id_sel = self.seleccionada().map(|e| e.media.id);
+        let antes = self.entrada(media_id).map(|e| e.estado);
         let Some(c) = self.mi_lista.marcar_visto(media_id, episodio) else {
             return;
         };
@@ -244,6 +245,7 @@ impl App {
             .into(),
         );
         self.reseleccionar(id_sel);
+        self.ofrecer_nota(media_id, antes);
     }
 }
 
@@ -290,6 +292,78 @@ mod tests {
         assert_eq!(m.lista.selected(), Some(0));
         pulsar(&mut app, KeyCode::Esc);
         assert!(matches!(app.modo, Modo::Normal));
+    }
+
+    /// Dandadan con 12 episodios, por el 11.
+    fn casi_terminado() -> App {
+        let mut app = app();
+        let e = &mut app.mi_lista.entradas[0];
+        e.media.episodios = Some(12);
+        e.progreso = 11;
+        app
+    }
+
+    #[test]
+    fn al_terminar_pide_nota() {
+        let mut app = casi_terminado();
+        // Seleccionado otro: la nota va al que se ha terminado.
+        app.lista.tabla.select(Some(1));
+        app.marcar_visto(7, 12);
+        let Modo::Puntuacion(p) = &app.modo else {
+            panic!("debe abrirse la ventana de la nota");
+        };
+        assert!(p.terminado && p.media_id == 7 && p.texto.is_empty());
+        let pant = pantalla(&mut app, 100, 30);
+        assert!(
+            pant.contains("Terminado") && pant.contains("Dandadan"),
+            "{pant}"
+        );
+        pulsar(&mut app, KeyCode::Char('8'));
+        pulsar(&mut app, KeyCode::Char(','));
+        pulsar(&mut app, KeyCode::Char('5'));
+        pulsar(&mut app, KeyCode::Enter);
+        assert!(matches!(app.modo, Modo::Normal));
+        assert_eq!(app.entrada(7).unwrap().puntuacion, 85.0);
+        assert_eq!(app.entrada(8).unwrap().puntuacion, 0.0);
+    }
+
+    #[test]
+    fn esc_o_intro_vacio_dejan_sin_nota() {
+        for tecla in [KeyCode::Esc, KeyCode::Enter] {
+            let mut app = casi_terminado();
+            app.marcar_visto(7, 12);
+            pulsar(&mut app, tecla);
+            assert!(matches!(app.modo, Modo::Normal));
+            assert_eq!(app.entrada(7).unwrap().puntuacion, 0.0);
+            assert!(!app.aviso.as_ref().is_some_and(|a| a.error), "{tecla:?}");
+        }
+    }
+
+    #[test]
+    fn no_pide_nota_si_ya_tiene_o_esta_desactivado() {
+        let mut app = casi_terminado();
+        app.mi_lista.entradas[0].puntuacion = 70.0;
+        app.marcar_visto(7, 12);
+        assert!(matches!(app.modo, Modo::Normal));
+
+        let mut app = casi_terminado();
+        app.config_interfaz.nota_al_terminar = false;
+        app.marcar_visto(7, 12);
+        assert!(matches!(app.modo, Modo::Normal));
+
+        // Un episodio que no es el último, tampoco.
+        let mut app = casi_terminado();
+        app.marcar_visto(7, 11);
+        app.mi_lista.entradas[0].progreso = 10;
+        app.marcar_visto(7, 11);
+        assert!(matches!(app.modo, Modo::Normal));
+    }
+
+    #[test]
+    fn con_mas_tambien_pide_nota() {
+        let mut app = casi_terminado();
+        pulsar(&mut app, KeyCode::Char('+'));
+        assert!(matches!(&app.modo, Modo::Puntuacion(p) if p.terminado && p.media_id == 7));
     }
 
     #[test]

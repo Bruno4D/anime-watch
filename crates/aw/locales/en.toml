@@ -1056,3 +1056,7 @@ _version = 1
 "servidor (%{modo}, %{url}): versión %{version}, %{n} archivos" = "server (%{modo}, %{url}): version %{version}, %{n} files"
 "servidor aparte" = "separate server"
 "si la sesión caducó, vuelve a dársela con `aw login` o desde la web" = "if the session expired, share it again with `aw login` or from the web app"
+"Pedir nota al terminar un anime" = "Ask for a score when finishing an anime"
+"Al pasar a Completado un anime sin nota, se abre una ventana para ponérsela (Esc la cierra sin nota)." = "When an anime without a score becomes Completed, a window opens to score it (Esc closes it without a score)."
+" Esc: sin nota · se puede desactivar en Opciones" = " Esc: no score · can be turned off in Options"
+" ¡Terminado! ¿Qué nota le pones? " = " Finished! What score do you give it? "

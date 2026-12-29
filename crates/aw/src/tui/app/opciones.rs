@@ -19,6 +19,7 @@ pub enum Opcion {
     Seccion,
     Lista,
     Orden,
+    NotaAlTerminar,
     IntervaloBiblioteca,
     IntervaloDescargas,
     Umbral,
@@ -53,12 +54,13 @@ impl Apartado {
 }
 
 impl Opcion {
-    pub const TODAS: [Opcion; 16] = [
+    pub const TODAS: [Opcion; 17] = [
         Opcion::Idioma,
         Opcion::Titulos,
         Opcion::Seccion,
         Opcion::Lista,
         Opcion::Orden,
+        Opcion::NotaAlTerminar,
         Opcion::IntervaloBiblioteca,
         Opcion::IntervaloDescargas,
         Opcion::Umbral,
@@ -79,6 +81,7 @@ impl Opcion {
             | Opcion::Seccion
             | Opcion::Lista
             | Opcion::Orden
+            | Opcion::NotaAlTerminar
             | Opcion::IntervaloBiblioteca
             | Opcion::IntervaloDescargas => Apartado::Interfaz,
             Opcion::Umbral | Opcion::Retroceso | Opcion::Olvidar | Opcion::Mpv => {
@@ -98,6 +101,7 @@ impl Opcion {
             Opcion::Seccion => t!("Sección al abrir aw"),
             Opcion::Lista => t!("Pestaña de la Lista al abrir"),
             Opcion::Orden => t!("Orden de la Lista al abrir"),
+            Opcion::NotaAlTerminar => t!("Pedir nota al terminar un anime"),
             Opcion::IntervaloBiblioteca => t!("Actualizar la biblioteca cada"),
             Opcion::IntervaloDescargas => t!("Actualizar las descargas cada"),
             Opcion::Umbral => t!("Cuenta como visto al llegar al"),
@@ -125,6 +129,10 @@ impl Opcion {
             Opcion::Orden => {
                 t!("Cómo se ordena la Lista al abrir aw.")
             }
+            Opcion::NotaAlTerminar => t!(
+                "Al pasar a Completado un anime sin nota, se abre una ventana para ponérsela \
+                 (Esc la cierra sin nota)."
+            ),
             Opcion::IntervaloBiblioteca => {
                 t!("Cada cuánto se pregunta al servidor qué hay en la biblioteca.")
             }
@@ -236,6 +244,10 @@ fn en_toml<T: serde::Serialize>(v: &T) -> toml_edit::Value {
     }
 }
 
+fn si_no(v: bool) -> String {
+    if v { t!("sí") } else { t!("no") }.into()
+}
+
 fn segundos(n: u64) -> String {
     if n >= 60 && n.is_multiple_of(60) {
         t!("%{n} min", n = n / 60).into()
@@ -271,6 +283,7 @@ impl App {
             Opcion::Seccion => i.seccion.nombre().into(),
             Opcion::Lista => i.lista.nombre().into(),
             Opcion::Orden => i.orden.nombre().into(),
+            Opcion::NotaAlTerminar => si_no(i.nota_al_terminar),
             Opcion::IntervaloBiblioteca => segundos(i.intervalo_biblioteca),
             Opcion::IntervaloDescargas => segundos(i.intervalo_descargas),
             Opcion::Umbral => format!("{:.0} %", r.umbral_visto * 100.0),
@@ -312,6 +325,7 @@ impl App {
             Opcion::Seccion => i.seccion == di.seccion,
             Opcion::Lista => i.lista == di.lista,
             Opcion::Orden => i.orden == di.orden,
+            Opcion::NotaAlTerminar => i.nota_al_terminar == di.nota_al_terminar,
             Opcion::IntervaloBiblioteca => i.intervalo_biblioteca == di.intervalo_biblioteca,
             Opcion::IntervaloDescargas => i.intervalo_descargas == di.intervalo_descargas,
             Opcion::Umbral => r.umbral_visto == dr.umbral_visto,
@@ -387,6 +401,7 @@ impl App {
             Opcion::Seccion => i.seccion = ciclo(&Seccion::TODAS, i.seccion, d),
             Opcion::Lista => i.lista = ciclo(&Grupo::TODOS, i.lista, d),
             Opcion::Orden => i.orden = ciclo(&Orden::TODOS, i.orden, d),
+            Opcion::NotaAlTerminar => i.nota_al_terminar = !i.nota_al_terminar,
             Opcion::IntervaloBiblioteca => {
                 i.intervalo_biblioteca = escala(&INTERVALOS_BIBLIOTECA, i.intervalo_biblioteca, d)
             }
@@ -427,6 +442,7 @@ impl App {
             Opcion::Seccion => i.seccion = di.seccion,
             Opcion::Lista => i.lista = di.lista,
             Opcion::Orden => i.orden = di.orden,
+            Opcion::NotaAlTerminar => i.nota_al_terminar = di.nota_al_terminar,
             Opcion::IntervaloBiblioteca => i.intervalo_biblioteca = di.intervalo_biblioteca,
             Opcion::IntervaloDescargas => i.intervalo_descargas = di.intervalo_descargas,
             Opcion::Umbral => r.umbral_visto = dr.umbral_visto,
@@ -489,6 +505,7 @@ impl App {
             Opcion::Seccion => ("interfaz", "seccion", en_toml(&i.seccion)),
             Opcion::Lista => ("interfaz", "lista", en_toml(&i.lista)),
             Opcion::Orden => ("interfaz", "orden", en_toml(&i.orden)),
+            Opcion::NotaAlTerminar => ("interfaz", "nota_al_terminar", i.nota_al_terminar.into()),
             Opcion::IntervaloBiblioteca => (
                 "interfaz",
                 "intervalo_biblioteca",

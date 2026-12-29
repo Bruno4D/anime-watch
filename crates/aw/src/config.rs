@@ -67,6 +67,8 @@ pub struct ConfigInterfaz {
     pub intervalo_biblioteca: u64,
     /// Cada cuántos segundos se actualizan las descargas de qBittorrent (en Torrents).
     pub intervalo_descargas: u64,
+    /// Al terminar un anime sin nota, abrir la ventana para ponérsela.
+    pub nota_al_terminar: bool,
 }
 
 impl Default for ConfigInterfaz {
@@ -79,6 +81,7 @@ impl Default for ConfigInterfaz {
             orden: Default::default(),
             intervalo_biblioteca: 60,
             intervalo_descargas: 3,
+            nota_al_terminar: true,
         }
     }
 }
