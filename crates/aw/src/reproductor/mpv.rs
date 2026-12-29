@@ -100,30 +100,33 @@ impl Mpv {
             .spawn()
             .with_context(|| {
                 t!(
-                    "no se pudo ejecutar «%{programa}»; ¿está instalado mpv?",
+                    "no se pudo ejecutar «%{programa}»; ¿está instalado?",
                     programa = self.programa
                 )
                 .to_string()
             })?;
 
-        // Esperar a que mpv cree el socket.
+        // Esperar a que mpv cree el socket (la primera vez que se abre puede tardar).
         let mut conexion = None;
-        for _ in 0..50 {
+        for _ in 0..200 {
             if let Ok(c) = conectar(&socket).await {
                 conexion = Some(c);
                 break;
             }
             if let Ok(Some(estado)) = hijo.try_wait() {
-                anyhow::bail!(
-                    "{}",
-                    t!("mpv se cerró al arrancar (%{estado})", estado = estado)
-                );
+                let motivo = self.fallo(estado.code());
+                anyhow::bail!(motivo.unwrap_or_else(|| {
+                    t!("se cerró al arrancar (%{estado})", estado = estado).into()
+                }));
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         let Some(conexion) = conexion else {
             let _ = hijo.wait().await;
-            anyhow::bail!("{}", t!("no se pudo conectar con mpv"));
+            anyhow::bail!(
+                "{}",
+                t!("no dijo por dónde ibas: marca el episodio con + si lo terminaste")
+            );
         };
 
         // Con el socket abierto, mpv ya ha leído sus opciones: el archivo sobra.
@@ -159,11 +162,27 @@ impl Mpv {
                 });
             }
         }
-        let _ = hijo.wait().await;
+        let estado = hijo.wait().await;
         if cfg!(unix) {
             let _ = std::fs::remove_file(&socket);
         }
-        Ok(())
+        match estado.ok().and_then(|e| self.fallo(e.code())) {
+            Some(motivo) => anyhow::bail!(motivo),
+            None => Ok(()),
+        }
+    }
+
+    /// Qué ha ido mal, según el código con el que sale mpv (0 si lo cierra quien lo ve).
+    fn fallo(&self, codigo: Option<i32>) -> Option<String> {
+        let motivo = match codigo? {
+            1 if !self.argumentos.is_empty() => t!(
+                "no ha podido arrancar: mira que las opciones de `argumentos` ([reproductor]) estén bien"
+            ),
+            2 => t!("no ha podido abrir el vídeo"),
+            3 => t!("no ha podido abrir alguno de los vídeos"),
+            _ => return None,
+        };
+        Some(motivo.into())
     }
 }
 
@@ -312,17 +331,67 @@ mod tests {
         );
     }
 
-    /// Con mpv de verdad (sin ventana ni sonido) y dos vídeos de 3 s hechos con ffmpeg.
+    fn hay(programa: &str) -> bool {
+        let version = if programa == "mpv" {
+            "--version"
+        } else {
+            "-version"
+        };
+        let hay = std::process::Command::new(programa)
+            .arg(version)
+            .output()
+            .is_ok();
+        if !hay {
+            eprintln!("{programa} no está instalado: prueba omitida");
+        }
+        hay
+    }
+
+    /// mpv sin ventana, sonido ni la configuración del usuario.
+    fn mpv(otro_argumento: Option<&str>) -> Mpv {
+        Mpv {
+            programa: "mpv".into(),
+            argumentos: ["--no-config", "--vo=null", "--ao=null"]
+                .into_iter()
+                .chain(otro_argumento)
+                .map(String::from)
+                .collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn dice_por_que_no_se_ha_visto() {
+        if !hay("mpv") {
+            return;
+        }
+        let error = async |mpv: Mpv| {
+            let peticion = Peticion {
+                token: "t".into(),
+                videos: vec![Video {
+                    url: "/no/existe.mkv".into(),
+                    titulo: "Serie — 1".into(),
+                    inicio: None,
+                }],
+            };
+            let r = mpv.reproducir(peticion, &|p| panic!("{p:?}"));
+            let r = tokio::time::timeout(Duration::from_secs(30), r).await;
+            r.unwrap().unwrap_err().to_string()
+        };
+        assert_eq!(error(mpv(None)).await, "no ha podido abrir el vídeo");
+        let mal = error(mpv(Some("--no-existe"))).await;
+        assert!(mal.contains("`argumentos`"), "{mal}");
+        let otro = Mpv {
+            programa: "este-programa-no-existe".into(),
+            argumentos: vec![],
+        };
+        let mal = error(otro).await;
+        assert!(mal.contains("¿está instalado?"), "{mal}");
+    }
+
+    /// Con mpv de verdad y dos vídeos de 3 s hechos con ffmpeg.
     #[tokio::test]
     async fn sigue_una_lista_con_mpv() {
-        let hay = |p: &str| {
-            std::process::Command::new(p)
-                .arg(if p == "mpv" { "--version" } else { "-version" })
-                .output()
-                .is_ok()
-        };
         if !hay("mpv") || !hay("ffmpeg") {
-            eprintln!("mpv o ffmpeg no están instalados: prueba omitida");
             return;
         }
         let dir = std::env::temp_dir().join(format!("aw-prueba-lista-{}", std::process::id()));
@@ -346,22 +415,19 @@ mod tests {
                 }
             })
             .collect();
-        let mpv = Mpv {
-            programa: "mpv".into(),
-            argumentos: ["--no-config", "--vo=null", "--ao=null"]
-                .map(String::from)
-                .into(),
-        };
         let vistas = std::sync::Mutex::new(Vec::new());
         let peticion = Peticion {
             token: "t".into(),
             videos,
         };
         let anotar = |p: Posicion| vistas.lock().unwrap().push(p);
-        tokio::time::timeout(Duration::from_secs(30), mpv.reproducir(peticion, &anotar))
-            .await
-            .unwrap()
-            .unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            mpv(None).reproducir(peticion, &anotar),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         let vistas = vistas.into_inner().unwrap();
         assert!(vistas.is_sorted_by_key(|p| p.video), "{vistas:?}");

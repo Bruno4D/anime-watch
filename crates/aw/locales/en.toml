@@ -178,9 +178,12 @@ _version = 1
 "no se pudo abrir qBittorrent" = "could not open qBittorrent"
 
 # reproductor/mpv.rs
-"no se pudo ejecutar «%{programa}»; ¿está instalado mpv?" = "could not run “%{programa}”; is mpv installed?"
-"mpv se cerró al arrancar (%{estado})" = "mpv closed on startup (%{estado})"
-"no se pudo conectar con mpv" = "could not connect to mpv"
+"no se pudo ejecutar «%{programa}»; ¿está instalado?" = "could not run “%{programa}”; is it installed?"
+"se cerró al arrancar (%{estado})" = "closed on startup (%{estado})"
+"no dijo por dónde ibas: marca el episodio con + si lo terminaste" = "didn't report your progress: mark the episode with + if you finished it"
+"no ha podido arrancar: mira que las opciones de `argumentos` ([reproductor]) estén bien" = "could not start: check that the options in `argumentos` ([reproductor]) are right"
+"no ha podido abrir el vídeo" = "could not open the video"
+"no ha podido abrir alguno de los vídeos" = "could not open some of the videos"
 
 # servicio.rs
 "agente de launchd" = "launchd agent"
@@ -1090,8 +1093,6 @@ _version = 1
 "Nombre o ruta del ejecutable. mpv (recomendado) y VLC siguen por dónde vas y marcan lo visto solos; con otro, márcalo con +." = "Executable name or path. mpv (recommended) and VLC track where you are and mark episodes watched on their own; with others, mark them with +."
 "Reproductor" = "Player"
 "Ya hay un episodio abierto en %{programa}" = "An episode is already open in %{programa}"
-"no se pudo ejecutar «%{programa}»" = "could not run “%{programa}”"
-"no se pudo ejecutar «%{programa}»; ¿está instalado VLC?" = "could not run “%{programa}”; is VLC installed?"
 "reproductor: %{programa}" = "player: %{programa}"
 "reproductor: no encuentro «%{mpv}»" = "player: can't find “%{mpv}”"
 "✔ Los enlaces aw:// de la web abrirán los episodios con este aw." = "✔ aw:// links from the web app will open episodes with this aw."
@@ -1100,7 +1101,7 @@ _version = 1
 "sin inglés" = "no English"
 "reproductor: %{programa} (no dice por dónde vas: marca los episodios con +)" = "player: %{programa} (doesn't report progress: mark episodes with +)"
 "no se pudo pedir el enlace del vídeo (los reproductores que no son mpv necesitan un servidor actualizado)" = "could not get the video link (players other than mpv need an updated server)"
-"VLC no dijo por dónde ibas (¿tiene la interfaz web, el módulo «lua»?): marca el episodio con + si lo terminaste" = "VLC didn't report your progress (does it have the web interface, the “lua” module?): mark the episode with + if you finished it"
+"no dijo por dónde ibas (¿tiene la interfaz web, el módulo «lua»?): marca el episodio con + si lo terminaste" = "didn't report your progress (does it have the web interface, the “lua” module?): mark the episode with + if you finished it"
 
 # diagnostico.rs (nekoBT)
 "nekoBT: busca primero allí" = "nekoBT: searched first"

@@ -46,7 +46,7 @@ impl Reproductor for Otro {
                 .await
                 .with_context(|| {
                     t!(
-                        "no se pudo ejecutar «%{programa}»",
+                        "no se pudo ejecutar «%{programa}»; ¿está instalado?",
                         programa = self.programa
                     )
                     .to_string()

@@ -52,7 +52,7 @@ impl Vlc {
             .stderr(std::process::Stdio::null());
         let mut hijo = orden.spawn().with_context(|| {
             t!(
-                "no se pudo ejecutar «%{programa}»; ¿está instalado VLC?",
+                "no se pudo ejecutar «%{programa}»; ¿está instalado?",
                 programa = self.programa
             )
             .to_string()
@@ -73,7 +73,7 @@ impl Vlc {
                     if !respondio && empezo.elapsed() > SIN_RESPUESTA {
                         anyhow::bail!(
                             "{}",
-                            t!("VLC no dijo por dónde ibas (¿tiene la interfaz web, el módulo «lua»?): marca el episodio con + si lo terminaste")
+                            t!("no dijo por dónde ibas (¿tiene la interfaz web, el módulo «lua»?): marca el episodio con + si lo terminaste")
                         );
                     }
                     return Ok(());
