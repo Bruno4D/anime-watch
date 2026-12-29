@@ -115,3 +115,8 @@ summary { cursor: pointer; font-size: .9rem; }
 }
 .nota { color: var(--suave); font-size: .9rem; }
 #codigo strong { font-size: 1.3rem; letter-spacing: .08em; font-family: ui-monospace, monospace; }
+
+form.controles { flex-wrap: wrap; }
+.campo-nota { width: 6rem; flex: 0 0 auto; }
+button.secundario { background: var(--tarjeta); color: inherit; border-color: var(--borde); }
+.cabecera .nota { margin-left: auto; }

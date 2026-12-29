@@ -205,8 +205,9 @@ maestro y no se puede revocar salvo cambiándolo ahí.
 El servidor sirve una página en su propia dirección (p. ej. `http://10.8.0.1:8081/`), pensada
 para los equipos donde no usas la terminal. Tiene tres pestañas:
 
-- **Viendo**: lo que ves en AniList, con el progreso (− / +) y ▶ para abrir el siguiente
-  episodio en mpv si ya está descargado.
+- **Viendo**: lo que ves en AniList, con el progreso (− / +), la nota y ▶ para abrir el
+  siguiente episodio en mpv si ya está descargado. Al terminar uno sin nota con `+`, la fila
+  te la pide (o «Sin nota»).
 - **Dispositivos**: lista, revoca y crea códigos de vinculación.
 - **AniList**: da tu sesión al servidor o se la quita.
 

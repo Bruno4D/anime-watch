@@ -61,6 +61,7 @@ pub fn api() -> Router<Arc<Estado>> {
         .route("/inicio", get(inicio))
         .route("/viendo", get(viendo))
         .route("/progreso", post(progreso))
+        .route("/nota", post(nota))
         .route("/salir", post(salir))
 }
 
@@ -240,6 +241,8 @@ struct Viendo {
     titulo: String,
     estado: EstadoLista,
     progreso: u32,
+    /// Nota de 0 a 100 (0 = sin nota).
+    puntuacion: f64,
     episodios: Option<u32>,
     /// Último episodio emitido, si aún está en emisión.
     emitido: Option<u32>,
@@ -259,6 +262,7 @@ impl Viendo {
             titulo: e.media.titulo.preferido,
             estado: e.estado,
             progreso: e.progreso,
+            puntuacion: e.puntuacion,
             episodios: e.media.episodios,
             descargados,
         }
@@ -343,6 +347,35 @@ async fn progreso(
         };
     }
     Ok(Json(Viendo::nuevo(entrada, Vec::new())).into_response())
+}
+
+#[derive(Deserialize)]
+struct CambioNota {
+    media_id: u64,
+    /// De 0 a 10, con decimales.
+    nota: f64,
+}
+
+/// Pone la nota de un anime de tu lista.
+async fn nota(
+    State(estado): State<Arc<Estado>>,
+    Json(p): Json<CambioNota>,
+) -> Result<Response, ErrorApi> {
+    if p.media_id == 0 || !(0.0..=10.0).contains(&p.nota) {
+        return Ok((StatusCode::BAD_REQUEST, "la nota debe ir de 0 a 10").into_response());
+    }
+    let (cliente, _) = match cliente(&estado)? {
+        Ok(c) => c,
+        Err(r) => return Ok(r),
+    };
+    let cambios = anilist::Cambios {
+        puntuacion: Some((p.nota * 10.0).round() as u32),
+        ..Default::default()
+    };
+    Ok(match cliente.guardar(p.media_id, &cambios).await {
+        Ok(e) => Json(Viendo::nuevo(e, Vec::new())).into_response(),
+        Err(e) => error_anilist(e),
+    })
 }
 
 #[cfg(test)]

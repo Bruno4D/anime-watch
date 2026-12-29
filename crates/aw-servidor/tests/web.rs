@@ -224,6 +224,19 @@ async fn entrar_y_usar_la_web() {
         .unwrap();
     assert_eq!(r.status(), StatusCode::BAD_REQUEST);
 
+    let r = mismo(reqwest::Method::POST, "/api/web/nota")
+        .json(&json!({ "media_id": 7, "nota": 8.5 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let r = mismo(reqwest::Method::POST, "/api/web/nota")
+        .json(&json!({ "media_id": 7, "nota": 11 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+
     // Salir revoca este navegador.
     let r = mismo(reqwest::Method::POST, "/api/web/salir")
         .send()

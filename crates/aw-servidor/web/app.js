@@ -97,7 +97,9 @@ function filaAnime(a) {
       });
       a.progreso = nuevo.progreso;
       a.estado = nuevo.estado;
-      fila.replaceWith(filaAnime(a));
+      // Terminado y sin nota: ponérsela ahí mismo.
+      const terminado = a.estado === "COMPLETED" && !a.puntuacion;
+      fila.replaceWith(terminado ? filaNota(a) : filaAnime(a));
     });
 
   const siguiente = a.progreso + 1;
@@ -129,6 +131,7 @@ function filaAnime(a) {
       { class: "cabecera" },
       elemento("span", { class: "nombre", textContent: a.titulo }),
       a.estado === "REPEATING" ? elemento("span", { class: "etiqueta", textContent: "reviendo" }) : null,
+      textoNota(a) ? elemento("span", { class: "nota", textContent: textoNota(a) }) : null,
     ),
     elemento(
       "div",
@@ -140,6 +143,51 @@ function filaAnime(a) {
     ),
     lista,
   );
+  return fila;
+}
+
+function textoNota(a) {
+  return a.puntuacion ? `nota ${(a.puntuacion / 10).toLocaleString("es")}` : null;
+}
+
+// Fila de un anime recién terminado: pedir la nota.
+function filaNota(a) {
+  const campo = elemento("input", {
+    type: "number", min: "0", max: "10", step: "0.5", required: true,
+    placeholder: "0-10", ariaLabel: "Nota de 0 a 10", class: "campo-nota",
+  });
+  const fila = elemento(
+    "li",
+    {},
+    elemento(
+      "div",
+      { class: "cabecera" },
+      elemento("span", { class: "nombre", textContent: a.titulo }),
+      elemento("span", { class: "etiqueta", textContent: "Completado · Puntuar" }),
+    ),
+    elemento(
+      "form",
+      {
+        class: "controles",
+        onsubmit: accion(async (ev) => {
+          ev.preventDefault();
+          const e = await api("POST", "/api/web/nota", { media_id: a.media_id, nota: Number(campo.value) });
+          fila.replaceWith(
+            elemento("li", { class: "nota", textContent: `${a.titulo}: completado, ${textoNota(e)}.` }),
+          );
+        }),
+      },
+      campo,
+      elemento("button", { textContent: "Guardar" }),
+      elemento("button", {
+        type: "button",
+        class: "secundario",
+        textContent: "Sin nota",
+        onclick: () => fila.replaceWith(elemento("li", { class: "nota", textContent: `${a.titulo}: completado.` })),
+      }),
+    ),
+  );
+  setTimeout(() => campo.focus());
   return fila;
 }
 
