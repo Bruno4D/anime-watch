@@ -53,8 +53,8 @@ pub async fn ejecutar(sesion: Sesion, config: Config) -> Result<()> {
     if sin_guardar > 0 {
         eprintln!(
             "{}",
-            t!(
-                "%{n} cambio(s) no se pudieron enviar a AniList; se reintentará al abrir aw.",
+            crate::textos::plural!(
+                "%{n} cambio(s) sin enviar a AniList: se reintentará al abrir aw.",
                 n = sin_guardar
             )
         );

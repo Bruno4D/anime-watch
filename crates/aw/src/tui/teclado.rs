@@ -623,10 +623,10 @@ pub const DEFS: &[Def] = &[
     d(C::Vincular, A::AbrirAnilist, "abrir_anilist", &["ctrl+a"]),
     d(C::Vincular, A::VerArchivo, "ver_archivo", &["ctrl+p"]),
     // Diálogos
-    d(C::Confirmar, A::Si, "si", &["s", "S"]),
-    d(C::Descargar, A::Si, "si", &["enter", "s", "S"]),
+    d(C::Confirmar, A::Si, "si", &["s", "S", "y", "Y"]),
+    d(C::Descargar, A::Si, "si", &["enter", "s", "S", "y", "Y"]),
     d(C::Descargar, A::AbrirNyaa, "abrir_nyaa", &["a"]),
-    d(C::Seguir, A::Si, "si", &["enter", "s", "S"]),
+    d(C::Seguir, A::Si, "si", &["enter", "s", "S", "y", "Y"]),
     d(C::Seguir, A::Quitar, "quitar", &["d", "x", "delete"]),
     // Gestionar las descargas automáticas
     d(C::Automaticas, A::Cerrar, "cerrar", &["q"]),
@@ -637,6 +637,10 @@ pub const DEFS: &[Def] = &[
     d(C::Automaticas, A::Recargar, "revisar", &["r"]),
     d(C::Automaticas, A::Quitar, "quitar", &["d", "x", "delete"]),
 ];
+
+fn en_ingles() -> bool {
+    &*rust_i18n::locale() == "en"
+}
 
 /// Una tecla con sus modificadores (Ctrl, Alt, Mayús).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -650,7 +654,7 @@ impl Combo {
     pub fn texto(&self) -> String {
         // Nombres de teclas según el idioma de la interfaz (fuera de las traducciones porque
         // «Inicio» y «Fin» ya son otras claves con otro sentido).
-        let en = &*rust_i18n::locale() == "en";
+        let en = en_ingles();
         let n = |es: &'static str, ing: &'static str| if en { ing } else { es };
         let mut t = String::new();
         if self.mods.contains(KeyModifiers::CONTROL) {
@@ -942,8 +946,14 @@ impl Teclado {
 
     /// La tecla principal de una acción, para las pistas («Intro: ver ficha»).
     pub fn texto(&self, contexto: Contexto, accion: Accion) -> String {
-        self.teclas(contexto, accion)
-            .first()
+        let teclas = self.teclas(contexto, accion);
+        // «s» de sí o «y» de yes: valen las dos, y se enseña la del idioma.
+        let de_yes = |c: &&Combo| c.code == KeyCode::Char('y') && en_ingles();
+        let yes = match (contexto, accion) {
+            (C::Confirmar, A::Si) => teclas.iter().find(de_yes),
+            _ => None,
+        };
+        yes.or(teclas.first())
             .map_or_else(|| SIN_TECLA.into(), Combo::texto)
     }
 
@@ -1100,6 +1110,19 @@ mod tests {
         assert_eq!(t.texto(C::Grupos, A::MoverArriba), "Mayús+↑");
         assert_eq!(t.texto(C::Biblioteca, A::Marcar), "espacio");
         assert_eq!(t.texto(C::Lista, A::Marcar), SIN_TECLA);
+    }
+
+    #[test]
+    fn se_confirma_con_la_s_o_con_la_y() {
+        let t = Teclado::default();
+        for contexto in [C::Confirmar, C::Descargar, C::Seguir] {
+            for tecla in ['s', 'S', 'y', 'Y'] {
+                let tecla = k(KeyCode::Char(tecla), KeyModifiers::NONE);
+                assert_eq!(t.accion(contexto, &tecla), Some(A::Si));
+            }
+        }
+        assert_eq!(t.texto(C::Confirmar, A::Si), "s");
+        assert_eq!(t.texto(C::Descargar, A::Si), "Intro");
     }
 
     #[test]

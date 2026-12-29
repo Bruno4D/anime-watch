@@ -5,6 +5,9 @@
 //! enviar al salir se guarda en disco y se envía la próxima vez. `MiLista` decide qué enviar y
 //! cuándo; quien la usa hace las peticiones y le devuelve las respuestas.
 //!
+//! Si AniList no responde, se vuelve a intentar cada vez más de tarde en tarde: cargar la lista,
+//! si es lo que falló, y enviar lo pendiente.
+//!
 //! También recuerda cómo estaba cada anime antes de los últimos cambios de esta sesión, para
 //! deshacerlos: deshacer es un cambio más, que se envía igual.
 
@@ -17,8 +20,10 @@ use crate::{config, entradas};
 
 /// Espera antes de enviar un cambio, para agrupar pulsaciones seguidas de `+`.
 const ESPERA_ENVIO: Duration = Duration::from_millis(1200);
-/// Espera antes de reintentar un envío fallido.
-const ESPERA_REINTENTO: Duration = Duration::from_secs(20);
+/// Espera antes de reintentar lo que falla. Cada vez es el doble…
+const ESPERA_REINTENTO: Duration = Duration::from_secs(15);
+/// …hasta esta.
+const ESPERA_MAXIMA: Duration = Duration::from_secs(300);
 /// Cuántos cambios se pueden deshacer.
 const MAX_DESHACER: usize = 20;
 
@@ -31,13 +36,34 @@ struct Pendiente {
 pub enum Guardado {
     /// AniList lo aceptó.
     Hecho,
-    /// Falló por algo pasajero; se reintentará sola.
-    Reintento(anilist::Error),
+    /// No se ha podido; se reintentará solo. Con `nuevo`, hasta ahora AniList respondía.
+    Reintento { error: anilist::Error, nuevo: bool },
     /// AniList lo rechazó: hay que volver a cargar la lista para ver qué quedó.
     Rechazado(anilist::Error),
     /// Se guardó algo que mientras tanto se deshizo (añadirlo a la lista): hay que quitar
     /// de AniList esta entrada (id de entrada).
     Quitar(u64),
+}
+
+/// Qué va mal con AniList.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fallo {
+    NoResponde,
+    /// Demasiadas peticiones: dice cuánto hay que esperar.
+    PideEsperar,
+    /// Hay que volver a iniciar sesión.
+    SesionCaducada,
+    Otro,
+}
+
+/// Lo que va mal con AniList, hasta que algo vuelve a salir bien.
+pub struct Caida {
+    pub fallo: Fallo,
+    /// Por qué, para contarlo.
+    pub motivo: String,
+    espera: Duration,
+    /// Cuándo volver a intentarlo.
+    hasta: Instant,
 }
 
 /// Cómo estaba un anime antes de un cambio.
@@ -49,13 +75,8 @@ struct Antes {
 
 /// Qué se deshizo.
 pub enum Deshecho {
-    /// Vuelve a como estaba (ya aplicado y encolado).
-    Valores {
-        titulo: String,
-        progreso: u32,
-        total: Option<u32>,
-        estado: Estado,
-    },
+    /// El anime vuelve a como estaba (ya aplicado y encolado).
+    Valores(u64),
     /// No estaba en tu lista: se quita. Con `borrar`, hay que quitar ya esa entrada de
     /// AniList (id de entrada); sin él, se quitará cuando AniList confirme el envío.
     Quitado {
@@ -67,7 +88,6 @@ pub enum Deshecho {
 
 /// Resultado de un cambio local, para avisar al usuario.
 pub struct Cambio {
-    pub titulo: String,
     /// Nuevo estado, si ha cambiado.
     pub estado: Option<Estado>,
 }
@@ -80,6 +100,9 @@ pub struct MiLista {
     pub enviando: usize,
     /// Cargando la lista entera.
     pub cargando: bool,
+    /// No se pudo cargar la última vez: hay que volver a intentarlo.
+    sin_cargar: bool,
+    caida: Option<Caida>,
     /// Cómo estaba todo antes de los últimos cambios (el último, al final).
     historial: Vec<Antes>,
     /// Añadidos a la lista que se han deshecho: si AniList confirma el envío, hay que
@@ -138,9 +161,59 @@ impl MiLista {
         self.pendientes.len()
     }
 
+    /// Lo que va mal con AniList, si algo va mal.
+    pub fn caida(&self) -> Option<&Caida> {
+        self.caida.as_ref()
+    }
+
     /// ¿No queda nada por enviar ni en camino?
     pub fn al_dia(&self) -> bool {
         self.pendientes.is_empty() && self.enviando == 0
+    }
+
+    // ---------- si AniList no responde ----------
+
+    /// Algo ha fallado. Devuelve cuándo volver a intentarlo y si es nuevo (hasta ahora
+    /// respondía).
+    fn ha_fallado(&mut self, e: &anilist::Error) -> (Instant, bool) {
+        let ahora = Instant::now();
+        let fallo = match e {
+            anilist::Error::Red(_) | anilist::Error::Caido(_) => Fallo::NoResponde,
+            anilist::Error::Limite(_) => Fallo::PideEsperar,
+            anilist::Error::NoAutorizado => Fallo::SesionCaducada,
+            _ => Fallo::Otro,
+        };
+        let nuevo = self.caida.as_ref().is_none_or(|c| c.fallo != fallo);
+        let (espera, hasta) = match (e, &self.caida) {
+            (anilist::Error::Limite(s), _) => {
+                let espera = Duration::from_secs(*s);
+                (espera, ahora + espera)
+            }
+            // Varias cosas a la vez, o un cambio nuevo entre medias: no se espera más por eso.
+            (_, Some(c)) if ahora < c.hasta => (c.espera, c.hasta),
+            (_, c) => {
+                let doble = |c: &Caida| (c.espera * 2).min(ESPERA_MAXIMA);
+                let espera = c.as_ref().map_or(ESPERA_REINTENTO, doble);
+                (espera, ahora + espera)
+            }
+        };
+        self.caida = Some(Caida {
+            fallo,
+            motivo: e.to_string(),
+            espera,
+            hasta,
+        });
+        (hasta, nuevo)
+    }
+
+    /// AniList responde: lo que esperaba a que lo hiciera, ya.
+    fn responde(&mut self) {
+        if self.caida.take().is_some() {
+            let pronto = Instant::now() + ESPERA_ENVIO;
+            for p in self.pendientes.values_mut() {
+                p.enviar_en = p.enviar_en.min(pronto);
+            }
+        }
     }
 
     // ---------- envíos ----------
@@ -170,6 +243,12 @@ impl MiLista {
         r: Result<Entrada, anilist::Error>,
     ) -> Guardado {
         self.enviando = self.enviando.saturating_sub(1);
+        // Con un rechazo también ha respondido.
+        let rechazo =
+            |e: &anilist::Error| matches!(e, anilist::Error::Api(_) | anilist::Error::NoEncontrado);
+        if r.as_ref().err().is_none_or(rechazo) {
+            self.responde();
+        }
         let e = match r {
             Ok(entrada) if self.por_quitar.contains(&media_id) => {
                 return Guardado::Quitar(entrada.id);
@@ -187,17 +266,15 @@ impl MiLista {
             }
             Err(e) => e,
         };
-        if matches!(e, anilist::Error::NoAutorizado | anilist::Error::Api(_)) {
+        if rechazo(&e) {
             return Guardado::Rechazado(e);
         }
+        // Lo demás no se pierde, ni con la sesión caducada: se envía cuando haya otra.
+        let (enviar_en, nuevo) = self.ha_fallado(&e);
         if self.por_quitar.contains(&media_id) {
             // Ya no hace falta: se deshizo.
             return Guardado::Hecho;
         }
-        let espera = match e {
-            anilist::Error::Limite(s) => Duration::from_secs(s),
-            _ => ESPERA_REINTENTO,
-        };
         // Lo que se cambió mientras tanto manda sobre lo que falló.
         let previos = self
             .pendientes
@@ -205,15 +282,32 @@ impl MiLista {
             .map(|p| p.cambios)
             .unwrap_or_default();
         let cambios = entradas::combinar(cambios, previos);
-        let enviar_en = Instant::now() + espera;
         self.pendientes
             .insert(media_id, Pendiente { cambios, enviar_en });
-        Guardado::Reintento(e)
+        Guardado::Reintento { error: e, nuevo }
+    }
+
+    // ---------- la lista entera ----------
+
+    /// ¿Toca volver a cargar la lista, porque la última vez no se pudo?
+    pub fn por_cargar(&self, ahora: Instant) -> bool {
+        let esperando = self.caida.as_ref().is_some_and(|c| ahora < c.hasta);
+        self.sin_cargar && !self.cargando && !esperando
+    }
+
+    /// No se ha podido cargar: se sigue viendo la que había. ¿Es nuevo (hasta ahora AniList
+    /// respondía)?
+    pub fn no_recibida(&mut self, e: &anilist::Error) -> bool {
+        self.cargando = false;
+        self.sin_cargar = true;
+        self.ha_fallado(e).1
     }
 
     /// La lista recién descargada, con los cambios aún no enviados aplicados encima.
     pub fn recibida(&mut self, entradas: Vec<Entrada>) {
         self.cargando = false;
+        self.sin_cargar = false;
+        self.responde();
         self.entradas = entradas;
         self.aplicar_pendientes_locales();
         let _ = config::guardar_cache_lista(&self.entradas);
@@ -299,16 +393,10 @@ impl MiLista {
                 puntuacion: (e.puntuacion != puntuacion).then_some(puntuacion.round() as u32),
             };
             (e.progreso, e.estado, e.puntuacion) = (progreso, estado, puntuacion);
-            let deshecho = Deshecho::Valores {
-                titulo: e.media.titulo.visible().to_string(),
-                progreso,
-                total: e.media.episodios,
-                estado,
-            };
             if cambios != Cambios::default() {
                 self.encolar(id, cambios);
             }
-            return Some(deshecho);
+            return Some(Deshecho::Valores(id));
         }
     }
 
@@ -321,7 +409,6 @@ impl MiLista {
         let e = self.entrada_mut(media_id)?;
         let cambios = e.cambiar_progreso(i64::from(e.progreso) + delta)?;
         let cambio = Cambio {
-            titulo: e.media.titulo.visible().to_string(),
             estado: (e.estado != antes.valores?.1).then_some(e.estado),
         };
         self.encolar(media_id, cambios);
@@ -365,12 +452,12 @@ impl MiLista {
         Some(())
     }
 
-    /// Pone la nota (0-100). None si no está en la lista.
+    /// Pone la nota (0-100). None si no está en la lista o ya la tenía.
     pub fn puntuar(&mut self, media_id: u64, valor: u32) -> Option<()> {
         let antes = self.foto(media_id);
         let e = self.entrada_mut(media_id)?;
         if e.puntuacion == f64::from(valor) {
-            return Some(());
+            return None;
         }
         e.puntuacion = f64::from(valor);
         self.encolar(
@@ -391,8 +478,7 @@ impl MiLista {
         let e = self.entrada_mut(media_id)?;
         let cambios = e.ver_episodio(episodio)?;
         let cambio = Cambio {
-            titulo: e.media.titulo.visible().to_string(),
-            estado: Some(e.estado),
+            estado: (e.estado != antes.valores?.1).then_some(e.estado),
         };
         self.encolar(media_id, cambios);
         self.apuntar(antes);
@@ -450,7 +536,7 @@ mod tests {
         // Mientras se envía, se puntúa.
         l.puntuar(1, 80).unwrap();
         let r = l.guardado(id, cambios, Err(anilist::Error::Limite(5)));
-        assert!(matches!(r, Guardado::Reintento(_)));
+        assert!(matches!(r, Guardado::Reintento { .. }));
         assert_eq!(l.enviando, 0);
         let (_, juntos) = l.por_enviar(mas_tarde(), false).remove(0);
         assert_eq!(juntos.progreso, Some(1));
@@ -460,6 +546,64 @@ mod tests {
         let r = l.guardado(1, juntos, Err(anilist::Error::Api("no".into())));
         assert!(matches!(r, Guardado::Rechazado(_)));
         assert!(l.al_dia());
+    }
+
+    #[test]
+    fn con_la_sesion_caducada_no_se_pierde_nada() {
+        let mut l = mi_lista();
+        l.sumar_progreso(1, 1).unwrap();
+        let (id, cambios) = l.por_enviar(mas_tarde(), true).remove(0);
+        let r = l.guardado(id, cambios, Err(anilist::Error::NoAutorizado));
+        assert!(matches!(r, Guardado::Reintento { nuevo: true, .. }));
+        assert_eq!(l.caida().unwrap().fallo, Fallo::SesionCaducada);
+        assert!(l.sin_guardar(1));
+        // Al recargar la lista, lo cambiado sigue ahí.
+        l.recibida(vec![entrada(1, "Uno")]);
+        assert_eq!(l.entradas[0].progreso, 1);
+        assert!(l.caida().is_none());
+    }
+
+    /// Como si ya hubiera pasado la espera.
+    fn pasa_la_espera(l: &mut MiLista) {
+        l.caida.as_mut().unwrap().hasta = Instant::now();
+    }
+
+    #[test]
+    fn si_no_responde_se_repite_cada_vez_mas_tarde() {
+        let falla = || anilist::Error::Caido(503);
+        let mut l = mi_lista();
+        l.cargando = true;
+        assert!(l.no_recibida(&falla()), "es nuevo");
+        assert!(!l.por_cargar(Instant::now()), "todavía no");
+        let mut esperas = Vec::new();
+        for _ in 0..6 {
+            esperas.push(l.caida().unwrap().espera.as_secs());
+            pasa_la_espera(&mut l);
+            assert!(l.por_cargar(Instant::now()));
+            // Lo pendiente falla a la vez: eso no alarga la espera ni es nuevo.
+            assert!(!l.no_recibida(&falla()));
+            l.sumar_progreso(1, 1);
+            l.sumar_progreso(1, -1);
+            let (id, c) = l.por_enviar(mas_tarde(), true).remove(0);
+            let r = l.guardado(id, c, Err(falla()));
+            assert!(matches!(r, Guardado::Reintento { nuevo: false, .. }));
+        }
+        assert_eq!(esperas, [15, 30, 60, 120, 240, 300]);
+
+        // En cuanto algo sale bien se carga la lista y se envía lo demás.
+        let mut otra = entrada(2, "Dos");
+        otra.id = 2;
+        l.entradas.push(otra);
+        l.sumar_progreso(2, 1).unwrap();
+        let (id, c) = l
+            .por_enviar(mas_tarde(), false)
+            .into_iter()
+            .find(|(id, _)| *id == 2)
+            .unwrap();
+        l.guardado(id, c, Ok(entrada(2, "Dos")));
+        assert!(l.caida().is_none() && l.por_cargar(Instant::now()));
+        l.recibida(vec![entrada(1, "Uno")]);
+        assert!(!l.por_cargar(mas_tarde()));
     }
 
     #[test]
@@ -508,13 +652,9 @@ mod tests {
         l.puntuar(1, 80).unwrap();
         l.sumar_progreso(1, 2).unwrap(); // 3/3: Completado
         let _ = l.por_enviar(mas_tarde(), true);
-        let Some(Deshecho::Valores {
-            progreso, estado, ..
-        }) = l.deshacer()
-        else {
-            panic!()
-        };
-        assert_eq!((progreso, estado), (1, Estado::Current));
+        assert!(matches!(l.deshacer(), Some(Deshecho::Valores(1))));
+        let e = &l.entradas[0];
+        assert_eq!((e.progreso, e.estado), (1, Estado::Current));
         // Se envía el valor antiguo como un cambio más.
         let (_, c) = l.por_enviar(mas_tarde(), true).remove(0);
         assert_eq!(c.progreso, Some(1));

@@ -21,16 +21,16 @@ pub(super) fn estado(app: &App) -> Line<'static> {
             .filter(|a| marcados.contains(&a.ruta))
             .map(|a| a.tamaño)
             .sum();
-        Line::from(t!(
+        Line::from(plural!(
             "◆ %{n} marcado(s), %{valor} ",
             n = marcados.len(),
             valor = crate::servidor::texto_tamaño(bytes)
         ))
         .red()
     } else if app.emparejando > 0 {
-        Line::from(t!(
-            "buscando %{emparejando} serie(s) en AniList… ",
-            emparejando = app.emparejando
+        Line::from(plural!(
+            "buscando %{n} serie(s) en AniList… ",
+            n = app.emparejando
         ))
         .fg(ACENTO)
     } else if app.ffprobe == Some(false) {
@@ -121,7 +121,9 @@ fn dibujar_archivos(f: &mut Frame, app: &mut App, area: Rect) {
 
     if vacio {
         let texto = match (&app.estado_servidor, app.biblioteca.pestaña) {
-            (EstadoServidor::SinConexion(e), _) => t!("Sin conexión con el servidor: %{e}", e = e),
+            (EstadoServidor::SinConexion(e), _) => {
+                no_se_pudo_aun(app, &primera_mayuscula(e)).into()
+            }
             (EstadoServidor::Conectando, _) => t!("Conectando con el servidor…"),
             (_, pestaña) => nada_coincide(app).unwrap_or_else(|| match pestaña {
                 PestañaBiblioteca::SinIdentificar => t!("Todo está identificado. ✓"),
@@ -236,11 +238,20 @@ pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App, v: &mut Vinculo) {
         PasoVinculo::Buscar => {
             let [entrada, lista] =
                 Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).areas(cuerpo);
-            let aviso = Line::from_iter(aviso_busqueda(v.buscando, v.error.as_deref()));
+            let sin_candidatos = v.sin_candidatos();
+            // Sin ninguno, ya se dice en su sitio que se está buscando.
+            let buscando = v.buscando && sin_candidatos.is_none();
+            let aviso = Line::from_iter(aviso_busqueda(buscando, v.error.as_deref()));
             let campo = |ancho| linea_campo(t!("Buscar"), &v.consulta, ancho);
             let [izq, der] = campo_y_aviso(entrada, campo(u16::MAX).width(), &aviso);
             f.render_widget(campo(izq.width), izq);
             f.render_widget(linea_recortada(aviso, der.width.into()), der);
+            let mut lista = lista;
+            if let Some(texto) = sin_candidatos {
+                f.render_widget(Line::from(texto).dark_gray(), lista);
+                lista = lista.inner(Margin::new(0, 1));
+                lista.y += 1;
+            }
 
             let elegido = v.lista.selected();
             let candidatos = v.candidatos.iter().enumerate().map(|(i, c)| {
@@ -429,7 +440,7 @@ fn dibujar_vista_previa(
         datos.push(año.to_string());
     }
     if let Some(n) = ficha.episodes {
-        datos.push(t!("%{n} eps", n = n).to_string());
+        datos.push(plural!("%{n} ep(s)", n = n));
     }
     datos.push(textos::emision(ficha.status.as_deref().unwrap_or("")).to_string());
     lineas.push(Line::from(datos.join(" · ")));

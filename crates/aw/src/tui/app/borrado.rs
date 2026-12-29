@@ -5,6 +5,7 @@
 use aw_comun::api::{PeticionOrganizar, nombre_de};
 
 use super::*;
+use crate::textos::plural;
 
 /// Qué se va a borrar (para el texto de la confirmación).
 enum QueBorrar {
@@ -19,6 +20,8 @@ pub struct Confirmacion {
     pub titulo: String,
     pub lineas: Vec<String>,
     pub rutas: Vec<String>,
+    /// El menú de episodios desde el que se pidió: se vuelve a él si no se borra.
+    pub volver: Option<Box<ElegirEpisodio>>,
 }
 
 impl App {
@@ -108,13 +111,10 @@ impl App {
         rutas.extend_from_slice(&extras);
         let mut avisos = Vec::new();
         if !extras.is_empty() {
-            avisos.push(
-                t!(
-                    "Incluye %{n} extra(s) ignorado(s) de sus carpetas (openings, endings…).",
-                    n = extras.len()
-                )
-                .to_string(),
-            );
+            avisos.push(plural!(
+                "Incluye %{n} extra(s) ignorado(s) de sus carpetas (openings, endings…).",
+                n = extras.len()
+            ));
         }
         if self.seguimiento(id).is_some() {
             avisos.push(
@@ -193,33 +193,29 @@ impl App {
         let n = rutas.len();
         let tamaño = servidor::texto_tamaño(bytes);
         let titulo = match &que {
-            QueBorrar::Vistos(t) => t!(
+            QueBorrar::Vistos(t) => plural!(
                 "¿Borrar del servidor %{n} episodio(s) visto(s) de «%{t}» (%{tamaño})?",
                 n = n,
                 t = t,
                 tamaño = tamaño
-            )
-            .to_string(),
-            QueBorrar::Episodios(t) => t!(
+            ),
+            QueBorrar::Episodios(t) => plural!(
                 "¿Borrar del servidor %{n} archivo(s) de «%{t}» (%{tamaño})?",
                 n = n,
                 t = t,
                 tamaño = tamaño
-            )
-            .to_string(),
-            QueBorrar::Anime(t) => t!(
+            ),
+            QueBorrar::Anime(t) => plural!(
                 "¿Borrar del servidor TODO «%{t}»: %{n} archivo(s), %{tamaño}?",
                 t = t,
                 n = n,
                 tamaño = tamaño
-            )
-            .to_string(),
-            QueBorrar::Archivos => t!(
+            ),
+            QueBorrar::Archivos => plural!(
                 "¿Borrar %{n} archivo(s) del servidor (%{tamaño})?",
                 n = n,
                 tamaño = tamaño
-            )
-            .to_string(),
+            ),
         };
         const MOSTRAR: usize = 10;
         let mut lineas: Vec<String> = avisos;
@@ -231,16 +227,34 @@ impl App {
             titulo,
             lineas,
             rutas,
+            volver: None,
         }));
+    }
+
+    /// Pide confirmación para borrar desde el menú de episodios: si no se borra (o no hay nada
+    /// que borrar), sigue abierto.
+    pub(super) fn borrar_desde(
+        &mut self,
+        menu: Box<ElegirEpisodio>,
+        preparar: impl FnOnce(&mut Self, &ElegirEpisodio),
+    ) {
+        preparar(self, &menu);
+        match &mut self.modo {
+            Modo::Confirmar(c) => c.volver = Some(menu),
+            modo => *modo = Modo::Episodios(menu),
+        }
     }
 
     pub(super) fn tecla_confirmar(&mut self, t: KeyEvent, c: Confirmacion) {
         // Solo «sí» confirma; cualquier otra tecla cancela.
         if self.teclado.accion(Contexto::Confirmar, &t) != Some(Accion::Si) {
+            if let Some(menu) = c.volver {
+                self.modo = Modo::Episodios(menu);
+            }
             return self.avisar(t!("Borrado cancelado").into());
         }
         let rutas = c.rutas;
-        let aviso = t!("Borrando %{n} archivo(s)…", n = rutas.len()).to_string();
+        let aviso = plural!("Borrando %{n} archivo(s)…", n = rutas.len());
         if self.al_servidor(
             move |s| async move { s.borrar(rutas).await },
             Mensaje::Borrado,
@@ -256,24 +270,18 @@ impl App {
                     self.biblioteca.marcados.remove(ruta);
                 }
                 match r.errores.first() {
-                    None => self.avisar(
-                        t!(
-                            "Borrados %{n} archivo(s), %{valor} liberados",
-                            n = r.borrados.len(),
-                            valor = servidor::texto_tamaño(r.bytes_liberados)
-                        )
-                        .to_string(),
-                    ),
-                    Some((ruta, motivo)) => self.avisar_error(
-                        t!(
-                            "Borrados %{n}, fallaron %{n2}: %{valor} (%{motivo})",
-                            n = r.borrados.len(),
-                            n2 = r.errores.len(),
-                            valor = nombre_de(ruta),
-                            motivo = motivo
-                        )
-                        .to_string(),
-                    ),
+                    None => self.avisar(plural!(
+                        "Borrado(s) %{n} archivo(s), %{valor} liberados",
+                        n = r.borrados.len(),
+                        valor = servidor::texto_tamaño(r.bytes_liberados)
+                    )),
+                    Some((ruta, motivo)) => self.avisar_error(plural!(
+                        "%{n} borrado(s) y %{n2} con error: %{valor} (%{motivo})",
+                        n = r.borrados.len(),
+                        n2 = r.errores.len(),
+                        valor = nombre_de(ruta),
+                        motivo = motivo
+                    )),
                 }
                 self.refrescar_biblioteca();
             }
@@ -321,11 +329,10 @@ impl App {
                 let extra = if p.omitidos.is_empty() {
                     String::new()
                 } else {
-                    t!(
-                        " (%{n} archivo(s) no se pueden mover)",
+                    plural!(
+                        " (%{n} archivo(s) no se puede(n) mover)",
                         n = p.omitidos.len()
                     )
-                    .to_string()
                 };
                 self.avisar(
                     t!("La biblioteca ya está organizada%{extra}", extra = extra).to_string(),
@@ -371,25 +378,19 @@ impl App {
 
     pub(super) fn organizado_recibido(&mut self, r: Result<ResultadoOrganizar, String>) {
         match r {
-            Ok(r) if r.errores.is_empty() => self.avisar(
-                t!(
-                    "Organizado: %{movidos} archivo(s) movido(s)",
-                    movidos = r.movidos
-                )
-                .to_string(),
-            ),
+            Ok(r) if r.errores.is_empty() => self.avisar(plural!(
+                "Organizado: %{movidos} archivo(s) movido(s)",
+                movidos = r.movidos
+            )),
             Ok(r) => {
                 let (ruta, motivo) = &r.errores[0];
-                self.avisar_error(
-                    t!(
-                        "%{movidos} movido(s), %{n} con error (p. ej. %{valor}: %{motivo})",
-                        movidos = r.movidos,
-                        n = r.errores.len(),
-                        valor = nombre_de(ruta),
-                        motivo = motivo
-                    )
-                    .to_string(),
-                )
+                self.avisar_error(plural!(
+                    "%{movidos} movido(s), %{n} con error (p. ej. %{valor}: %{motivo})",
+                    movidos = r.movidos,
+                    n = r.errores.len(),
+                    valor = nombre_de(ruta),
+                    motivo = motivo
+                ))
             }
             Err(e) => self.avisar_error(t!("No se pudo organizar: %{e}", e = e).to_string()),
         }
@@ -417,6 +418,29 @@ mod tests {
         pulsar(&mut app, KeyCode::Enter);
         assert!(matches!(app.modo, Modo::Normal));
     }
+
+    #[test]
+    fn cancelar_vuelve_al_menu_de_episodios() {
+        let mut app = app_con_servidor();
+        app.descargados = servidor::agrupar(&app.archivos);
+        for t in ['v', ' ', 'd'] {
+            pulsar(&mut app, KeyCode::Char(t));
+        }
+        assert!(matches!(app.modo, Modo::Confirmar(_)));
+        pulsar(&mut app, KeyCode::Esc);
+        // Con lo marcado.
+        let Modo::Episodios(m) = &app.modo else {
+            panic!("debería seguir el menú")
+        };
+        assert!(m.marcados.iter().eq([&3]));
+        assert_eq!(app.aviso.as_ref().unwrap().texto, "Borrado cancelado");
+        // Si no hay nada que borrar, tampoco se cierra.
+        app.mi_lista.entradas[0].progreso = 0;
+        pulsar(&mut app, KeyCode::Char('x'));
+        assert!(matches!(app.modo, Modo::Episodios(_)));
+        assert!(app.aviso.as_ref().is_some_and(|a| a.error));
+    }
+
     #[test]
     fn borrar_el_anime_entero() {
         let mut app = app_con_servidor();

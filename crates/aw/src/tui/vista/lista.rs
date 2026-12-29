@@ -75,12 +75,29 @@ fn dibujar_entradas(f: &mut Frame, app: &mut App, area: Rect) {
     dibujar_tabla(f, area, marco, columnas, filas, &mut app.lista.tabla);
 
     if vacio {
-        let texto = if app.mi_lista.cargando && app.mi_lista.entradas.is_empty() {
-            t!("Cargando lista de AniList…")
-        } else {
-            nada_coincide(app).unwrap_or_else(|| t!("No hay nada aquí."))
-        };
-        mensaje_centrado(f, area, texto);
+        mensaje_centrado(f, area, por_que_vacia(app));
+    }
+}
+
+fn por_que_vacia(app: &App) -> Cow<'static, str> {
+    let l = &app.mi_lista;
+    if !l.entradas.is_empty() {
+        return nada_coincide(app).unwrap_or_else(|| t!("No hay nada aquí."));
+    }
+    if l.cargando {
+        return t!("Cargando lista de AniList…");
+    }
+    let Some(c) = l.caida() else {
+        return t!(
+            "Tu lista está vacía. En Buscar (%{buscar}) se añade anime con %{estado}.",
+            buscar = app.teclado.texto(C::Global, A::IrBuscar),
+            estado = app.teclado.texto(C::Anime, A::CambiarEstado)
+        );
+    };
+    let que = t!("No se pudo cargar la lista: %{e}", e = c.motivo);
+    match c.fallo {
+        Fallo::SesionCaducada => no_se_pudo(app, &que).into(),
+        _ => no_se_pudo_aun(app, &que).into(),
     }
 }
 
@@ -115,7 +132,7 @@ fn texto_servidor<'a>(app: &App, e: &Entrada) -> Span<'a> {
     };
     let mut texto = crate::servidor::rangos(eps.keys().copied()).replace(", ", ",");
     if texto.chars().count() > ANCHO_SERVIDOR as usize {
-        texto = t!("%{n} eps", n = eps.len()).to_string();
+        texto = plural!("%{n} ep(s)", n = eps.len());
     }
     let color = if app.siguiente_descargado(e) {
         COLOR_DESCARGADO
@@ -142,7 +159,7 @@ pub(super) fn detalle_de(app: &App, e: Option<&Entrada>) -> Vec<Line<'static>> {
         info.push(t!("%{n} sin ver", n = n).into());
     }
     if let Some(d) = app.texto_descargados(e.media.id) {
-        info.push(t!("en el servidor: %{d}", d = d).into());
+        info.push(t!("en el servidor: ep %{d}", d = d).into());
     }
     if let Some(s) = app.seguimiento(e.media.id) {
         info.push(t!("descarga automática: %{grupo}", grupo = s.grupo).into());

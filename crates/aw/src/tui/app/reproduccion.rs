@@ -100,7 +100,7 @@ impl App {
                 self.modo = Modo::Episodios(m);
             }
             // Borrar los episodios ya vistos (como «x» en la Lista).
-            Some(Accion::BorrarVistos) => self.borrar_vistos(),
+            Some(Accion::BorrarVistos) => self.borrar_desde(m, |app, _| app.borrar_vistos()),
             // Borrar los marcados o, si no hay ninguno, el seleccionado.
             Some(Accion::Borrar) => {
                 let eps: Vec<u32> = if m.marcados.is_empty() {
@@ -112,7 +112,9 @@ impl App {
                 } else {
                     m.marcados.iter().copied().collect()
                 };
-                self.borrar_episodios(m.media_id, m.titulo.clone(), &eps);
+                self.borrar_desde(m, |app, m| {
+                    app.borrar_episodios(m.media_id, m.titulo.clone(), &eps);
+                });
             }
             _ => {
                 if let Some(d) = self.teclado.desplazamiento(&t) {
@@ -291,7 +293,15 @@ impl App {
                     );
                 }
             }
-            Evento::Error(e) => self.avisar_error(e),
+            Evento::Error(e) => {
+                // El reproductor solo sabe que no ha podido abrir el vídeo. Si es porque el
+                // servidor no responde, se dice eso (ya, o al comprobarlo).
+                self.avisar_error(match &self.estado_servidor {
+                    EstadoServidor::SinConexion(motivo) => crate::textos::primera_mayuscula(motivo),
+                    _ => e,
+                });
+                self.refrescar_biblioteca();
+            }
         }
     }
 
@@ -303,16 +313,22 @@ impl App {
             app.mi_lista.marcar_visto(media_id, episodio)
         });
         let Some(c) = cambio else { return };
-        let estado = c.estado.map_or("".into(), |e| e.nombre());
-        self.avisar(
-            t!(
-                "«%{titulo}»: episodio %{ep} visto (%{estado})",
-                titulo = c.titulo,
-                ep = episodio,
-                estado = estado
+        let titulo = self.titulo_visible(media_id);
+        self.avisar(match c.estado {
+            None => t!(
+                "«%{titulo}»: episodio %{ep} visto",
+                titulo = titulo,
+                ep = episodio
             )
             .into(),
-        );
+            Some(estado) => t!(
+                "«%{titulo}»: episodio %{ep} visto, pasa a %{estado}",
+                titulo = titulo,
+                ep = episodio,
+                estado = estado.nombre()
+            )
+            .into(),
+        });
         self.ofrecer_nota(media_id, antes);
     }
 }
@@ -494,7 +510,7 @@ mod tests {
             panic!("debería seguir el menú")
         };
         assert_eq!(m.marcados.iter().copied().collect::<Vec<_>>(), [1, 3]);
-        assert!(pantalla(&mut app, 120, 20).contains("2 marcado(s)"));
+        assert!(pantalla(&mut app, 120, 20).contains("2 marcados"));
         pulsar(&mut app, KeyCode::Char('d'));
         let Modo::Confirmar(c) = &app.modo else {
             panic!("debería pedir confirmación")

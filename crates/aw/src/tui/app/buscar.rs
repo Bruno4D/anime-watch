@@ -189,6 +189,13 @@ impl App {
         }
     }
 
+    /// Vuelve a pedir lo que se ve, sin perder la fila elegida.
+    pub(super) fn repetir_busqueda(&mut self) {
+        self.buscar.buscado = None;
+        self.lanzar_busqueda();
+        self.buscar.repetida = true;
+    }
+
     pub(super) fn tick_buscar(&mut self, ahora: Instant) {
         if self.buscar.buscar_en.is_some_and(|t| t <= ahora) {
             self.lanzar_busqueda();
@@ -205,11 +212,7 @@ impl App {
             Accion::Filtros => self.abrir_filtros(),
             Accion::Temporada => self.alternar_temporada(),
             // «r» repite la búsqueda (como en Torrents) en vez de recargar tu lista.
-            Accion::Recargar => {
-                self.buscar.buscado = None;
-                self.lanzar_busqueda();
-                self.buscar.repetida = true;
-            }
+            Accion::Recargar => self.repetir_busqueda(),
             _ => {}
         }
     }

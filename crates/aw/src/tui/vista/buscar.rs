@@ -76,7 +76,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
     if vacio {
         let b = &app.buscar;
         let texto = if let Some(e) = &b.error {
-            t!("No se pudo buscar: %{e}", e = e)
+            no_se_pudo(app, &t!("No se pudo buscar: %{e}", e = e)).into()
         } else if b.buscando {
             t!("Buscando…")
         } else {

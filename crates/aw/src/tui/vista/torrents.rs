@@ -7,12 +7,15 @@ use aw_comun::nyaa::{Fuente, Resultado};
 use aw_comun::subs::Exigencia;
 
 use crate::tui::app::{
-    ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, GestorAutomaticas, etiqueta_subs,
+    ConfirmarDescarga, ConfirmarSeguir, Duda, EditorGrupos, GestorAutomaticas, YaEsta,
+    etiqueta_subs,
 };
 
 /// Marca de los torrents de anime que estás viendo: verde si es un episodio que aún no has
 /// visto, gris si ya lo viste.
 const MARCA_VIENDO: &str = "★ ";
+/// Marca de los que ya están bajados.
+const MARCA_BAJADO: &str = "✓ ";
 const COLOR_LATINO: Color = Color::Rgb(250, 165, 60);
 
 /// «Erai-raws 1080p · desde ep 5»
@@ -113,6 +116,10 @@ pub(super) fn marcas(subs: Exigencia) -> Vec<(Span<'static>, Cow<'static, str>)>
     v.push((
         Span::raw(MARCA_VIENDO.trim_end()).green(),
         t!("lo estás viendo"),
+    ));
+    v.push((
+        Span::raw(MARCA_BAJADO.trim_end()).green(),
+        t!("ya lo tienes"),
     ));
     v
 }
@@ -390,7 +397,9 @@ pub(super) fn dibujar_confirmar_seguir(f: &mut Frame, app: &App, c: &ConfirmarSe
         || c.titulo_anime.clone(),
         |id| app.titulo_visible_o(id, &c.titulo_anime),
     );
-    let mut lineas = vec![Line::from(titulo).bold(), Line::default()];
+    let mut lineas = vec![Line::from(titulo).bold()];
+    lineas.extend(linea_duda(app, c.duda.as_ref()));
+    lineas.push(Line::default());
     if let Some(a) = &c.actual {
         lineas.push(dato(t!("Ahora"), texto_seguimiento(a)));
         if let Some(e) = &a.estado {
@@ -495,6 +504,15 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
                 let color = if nuevo { Color::Green } else { Color::Gray };
                 titulo.push(Span::raw(MARCA_VIENDO).fg(color).bold());
             }
+            match app.ya_esta(r) {
+                Some(YaEsta::Bajando(p)) => {
+                    titulo.push(Span::raw(format!("⬇ {:.0}% ", p * 100.0)).fg(ACENTO));
+                }
+                Some(YaEsta::Bajado | YaEsta::EnServidor) => {
+                    titulo.push(Span::raw(MARCA_BAJADO).green());
+                }
+                None => {}
+            }
             // El grupo, resaltado si es uno de tus preferidos.
             match (app.grupo_preferido(r), r.titulo.find(']')) {
                 (Some(_), Some(fin)) if r.titulo.starts_with('[') => {
@@ -547,7 +565,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
     if vacio {
         let t = &app.torrents;
         let texto = if let Some(e) = &t.error {
-            t!("No se pudo buscar: %{e}", e = e)
+            no_se_pudo(app, &t!("No se pudo buscar: %{e}", e = e)).into()
         } else if t.buscando {
             t!("Buscando…")
         } else {
@@ -631,7 +649,13 @@ fn detalle_de(app: &App, r: Option<&Resultado>) -> Vec<Line<'static>> {
             ))
             .green(),
         );
+    } else if app.duda_de(r) == Some(Duda::EsDeOtro)
+        && let Some(o) = app.objetivo_de(r)
+    {
+        let titulo = app.titulo_visible_o(o.media_id, &o.titulo);
+        datos.push(Span::raw(t!("es de «%{titulo}»", titulo = titulo)).yellow());
     }
+    datos.extend(app.ya_esta(r).map(texto_ya_esta));
     datos.push(Span::raw(t!("%{descargas} descargas", descargas = r.descargas)).gray());
     if r.trusted {
         datos.push(Span::raw(t!("uploader de confianza")).gray());
@@ -646,6 +670,32 @@ fn detalle_de(app: &App, r: Option<&Resultado>) -> Vec<Line<'static>> {
         .collect();
     let datos = Line::from(datos[..datos.len() - 1].to_vec());
     vec![Line::from(r.titulo.clone()).bold(), subs, datos]
+}
+
+fn texto_ya_esta(y: YaEsta) -> Span<'static> {
+    match y {
+        YaEsta::Bajando(_) => Span::raw(t!("se está bajando")).fg(ACENTO),
+        YaEsta::Bajado => Span::raw(t!("✓ ya está en qBittorrent")).green(),
+        YaEsta::EnServidor => Span::raw(t!("✓ ya lo tienes en el servidor")).green(),
+    }
+}
+
+/// Aviso de que el torrent puede no ser del anime que se buscaba.
+fn linea_duda(app: &App, duda: Option<&Duda>) -> Option<Line<'static>> {
+    let texto = match duda? {
+        Duda::EsDeOtro => {
+            let o = app.torrents.objetivo.as_ref()?;
+            t!(
+                "⚠ No es «%{titulo}», el que buscabas: lo dice su título.",
+                titulo = app.titulo_visible_o(o.media_id, &o.titulo)
+            )
+        }
+        Duda::Temporada(n) => t!(
+            "⚠ En su título pone temporada %{n}: comprueba que es este anime.",
+            n = n
+        ),
+    };
+    Some(Line::from(texto).yellow())
 }
 
 fn dibujar_descargas(f: &mut Frame, app: &App, area: Rect) {
@@ -742,6 +792,11 @@ pub(super) fn dibujar_confirmar_descarga(f: &mut Frame, app: &App, c: &Confirmar
                 titulo = app.titulo_visible_o(o.media_id, &o.titulo)
             ),
         ));
+    }
+    lineas.extend(linea_duda(app, c.duda.as_ref()));
+    if let Some(y) = app.ya_esta(r) {
+        lineas.push(Line::default());
+        lineas.push(texto_ya_esta(y).bold().into());
     }
     let pistas = Pistas::new(&app.teclado)
         .una(C::Descargar, A::Si, t!("descargar"))

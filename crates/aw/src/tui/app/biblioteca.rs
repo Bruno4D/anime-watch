@@ -6,7 +6,12 @@ use super::busqueda::{ESPERA_BUSQUEDA, Vuelta};
 use super::orden::OrdenBiblioteca;
 use super::*;
 use crate::entradas::Buscado;
+use crate::textos::plural;
 
+/// Si el servidor no responde, cuándo volver a intentarlo. Cada vez es el doble…
+pub(super) const ESPERA_SERVIDOR: Duration = Duration::from_secs(5);
+/// …hasta esto.
+const ESPERA_SERVIDOR_MAXIMA: Duration = Duration::from_secs(30);
 /// Retraso antes de cargar la vista previa del candidato seleccionado.
 const ESPERA_FICHA: Duration = Duration::from_millis(250);
 
@@ -93,6 +98,20 @@ impl Vinculo {
 
     pub fn elegido(&self) -> Option<&Candidato> {
         self.candidatos.get(self.lista.selected()?)
+    }
+
+    /// Lo que se dice si no hay ningún anime que elegir. (Si no se ha podido buscar, ya se ve
+    /// por qué.)
+    pub fn sin_candidatos(&self) -> Option<Cow<'static, str>> {
+        if self.error.is_some() || self.candidatos.iter().any(|c| c.media_id.is_some()) {
+            None
+        } else if self.consulta.trim().is_empty() {
+            Some(t!("Escribe el título del anime."))
+        } else if self.buscando || self.buscar_en.is_some() {
+            Some(t!("Buscando…"))
+        } else {
+            Some(t!("Sin resultados. Prueba con otro título."))
+        }
     }
 
     /// ¿Tiene sentido pedir el episodio? (hay episodio en el nombre y no se va a ignorar)
@@ -194,6 +213,7 @@ impl App {
                 self.qbit_interfaz_web = b.qbit_interfaz_web;
                 self.espacio = b.espacio;
                 self.estado_servidor = EstadoServidor::Conectado;
+                self.espera_servidor = ESPERA_SERVIDOR;
                 self.avisar_sin_castellano();
                 self.revisar_espacio();
                 // Mientras el servidor busca en AniList, recargar más a menudo.
@@ -202,8 +222,13 @@ impl App {
                 }
             }
             Err(e) => {
+                // Se dice una vez; luego ya se ve arriba.
+                if !matches!(self.estado_servidor, EstadoServidor::SinConexion(_)) {
+                    self.avisar_error(crate::textos::primera_mayuscula(&e));
+                }
                 self.estado_servidor = EstadoServidor::SinConexion(e);
-                self.proxima_biblioteca = Instant::now() + Duration::from_secs(30);
+                self.proxima_biblioteca = Instant::now() + self.espera_servidor;
+                self.espera_servidor = (self.espera_servidor * 2).min(ESPERA_SERVIDOR_MAXIMA);
             }
         }
     }
@@ -394,10 +419,10 @@ impl App {
         self.reproducir(archivo, 0, 0, archivo.nombre());
     }
 
-    /// Candidatos: coincidencias en tu lista, luego resultados de AniList y por último «ignorar».
+    /// Candidatos: coincidencias en tu lista, luego resultados de AniList y por último «ignorar»,
+    /// que solo se elige a propósito: nunca está elegido de antemano.
     fn reconstruir_candidatos(&self, v: &mut Vinculo) {
-        // Conservar la selección solo si era un anime (no «Ignorar», que siempre está).
-        let elegido = v.elegido().and_then(|c| c.media_id);
+        let elegido = v.elegido().map(|c| c.media_id);
         let mut c: Vec<Candidato> = Vec::new();
         let consulta = v.consulta.trim();
         if !consulta.is_empty() {
@@ -428,7 +453,7 @@ impl App {
                 detalle.push(a.to_string());
             }
             if let Some(n) = r.episodes {
-                detalle.push(t!("%{n} eps", n = n).into());
+                detalle.push(plural!("%{n} ep(s)", n = n));
             }
             c.push(Candidato {
                 media_id: Some(r.id),
@@ -446,10 +471,10 @@ impl App {
             en_lista: false,
         });
         let pos = elegido
-            .and_then(|id| c.iter().position(|x| x.media_id == Some(id)))
-            .unwrap_or(0);
+            .and_then(|id| c.iter().position(|x| x.media_id == id))
+            .or_else(|| c.iter().position(|x| x.media_id.is_some()));
         v.candidatos = c;
-        v.lista.select(Some(pos));
+        v.lista.select(pos);
         Self::previsualizar_candidato(v);
     }
 
@@ -552,7 +577,7 @@ impl App {
         match self.teclado.accion(Contexto::Vincular, &t) {
             Some(Accion::AbrirAnilist) => {
                 if let Some(id) = v.elegido().and_then(|c| c.media_id) {
-                    crate::abrir_url(&format!("https://anilist.co/anime/{id}"));
+                    self.abrir_en_anilist(id);
                 }
                 self.modo = Modo::Vincular(v);
                 return;
@@ -582,6 +607,7 @@ impl App {
                 _ => {
                     if v.consulta.tecla(&t, &self.teclado) == Edicion::Cambiado {
                         v.buscar_en = Some(Instant::now() + ESPERA_BUSQUEDA);
+                        v.lista.select(None);
                         self.reconstruir_candidatos(&mut v);
                     }
                 }
@@ -836,6 +862,82 @@ mod tests {
     }
 
     #[test]
+    fn si_se_pierde_el_servidor_se_dice_una_vez() {
+        let mut app = app_con_servidor();
+        app.recibir(con_archivos(vec![archivo_de("Serie/04.mkv", 7, 4)]));
+        let caido = || Mensaje::Biblioteca(Err("el servidor no responde".into()));
+        app.recibir(caido());
+        assert_eq!(app.aviso.take().unwrap().texto, "El servidor no responde");
+        assert!(pantalla(&mut app, 100, 20).contains("● servidor sin conexión"));
+        // Se vuelve a intentar solo, cada vez más tarde y sin repetirlo.
+        let mut antes = app.espera_servidor;
+        for _ in 0..5 {
+            app.recibir(caido());
+            assert!(app.aviso.is_none());
+            assert!(app.espera_servidor >= antes);
+            antes = app.espera_servidor;
+        }
+        assert_eq!(app.espera_servidor, ESPERA_SERVIDOR_MAXIMA);
+        // Cuando vuelve, como al principio.
+        app.recibir(con_archivos(vec![]));
+        assert_eq!(app.espera_servidor, ESPERA_SERVIDOR);
+        app.recibir(caido());
+        assert!(app.aviso.is_some());
+    }
+
+    #[tokio::test]
+    async fn ignorar_solo_se_elige_a_proposito() {
+        let mut app = app_con(config_con_servidor());
+        app.mi_lista.entradas = vec![pruebas::entrada(7, "Rara")];
+        app.archivos = vec![archivo("[A] Desconocida - 01.mkv")];
+        app.seccion = Seccion::Biblioteca;
+        app.biblioteca.tabla.select(Some(0));
+        let elegido = |app: &App| match &app.modo {
+            Modo::Vincular(v) => v.elegido().map(|c| c.media_id),
+            _ => panic!("debería seguir la ventana"),
+        };
+        let llegan = |app: &mut App, ids: &[u64]| {
+            let r = |&id: &u64| ResultadoBusqueda {
+                id,
+                titulo: pruebas::entrada(id, "Otra").media.titulo,
+                synonyms: vec![],
+                format: None,
+                episodes: Some(1),
+                season_year: None,
+                status: None,
+                nota_media: None,
+            };
+            app.recibir(Mensaje::Resultados(
+                app.busquedas,
+                Ok(ids.iter().map(r).collect()),
+            ));
+        };
+        pulsar(&mut app, KeyCode::Enter);
+        // Aún no hay nada que elegir: Intro no hace nada.
+        assert_eq!(elegido(&app), None);
+        assert!(pantalla(&mut app, 100, 24).contains("Buscando…"));
+        pulsar(&mut app, KeyCode::Enter);
+        assert!(matches!(&app.modo, Modo::Vincular(v) if v.paso == PasoVinculo::Buscar));
+        llegan(&mut app, &[]);
+        assert_eq!(elegido(&app), None);
+        assert!(pantalla(&mut app, 100, 24).contains("Sin resultados."));
+        // Los que lleguen después no cambian el que ya has elegido.
+        llegan(&mut app, &[20, 21]);
+        assert_eq!(elegido(&app), Some(Some(20)));
+        pulsar(&mut app, KeyCode::Down);
+        llegan(&mut app, &[22, 21]);
+        assert_eq!(elegido(&app), Some(Some(21)));
+        // Con otro texto se empieza de nuevo, por lo de tu lista.
+        escribir(&mut app, "rara");
+        assert_eq!(elegido(&app), Some(Some(7)));
+        // Y a propósito, sí: es el último.
+        for _ in 0..5 {
+            pulsar(&mut app, KeyCode::Down);
+        }
+        assert_eq!(elegido(&app), Some(None));
+    }
+
+    #[test]
     fn se_abre_por_todos_si_no_queda_nada_por_identificar() {
         let todo = || vec![archivo_de("Serie/01.mkv", 7, 1)];
         let con_uno = || [todo(), vec![archivo("[A] Rara - 01.mkv")]].concat();
@@ -904,7 +1006,7 @@ mod tests {
         })));
         let pantalla = pantalla(&mut app, 110, 34);
         for texto in [
-            "Se moverán 3 archivo(s) a 2 carpeta(s)",
+            "Se moverán 3 archivos a 2 carpetas",
             "Sousou no Frieren/  (2)",
             "Dandadan/  (1)",
             "qBittorrent",

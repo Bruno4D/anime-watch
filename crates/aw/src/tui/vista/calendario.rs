@@ -77,7 +77,10 @@ fn dibujar_emisiones(f: &mut Frame, app: &mut App, area: Rect) {
     };
     let mensaje = match &c.datos {
         None | Some(Carga::Cargando) => Some(t!("Cargando el calendario de AniList…")),
-        Some(Carga::Error(e)) => Some(t!("No se pudo cargar el calendario: %{e}", e = e)),
+        Some(Carga::Error(e)) => {
+            let que = t!("No se pudo cargar el calendario: %{e}", e = e);
+            Some(no_se_pudo(app, &que).into())
+        }
         Some(Carga::Lista(v)) if v.is_empty() => Some(match c.semana {
             0 => t!("Nada de lo que estás viendo se emite esta semana."),
             _ => t!("Nada de lo que estás viendo se emite esa semana."),

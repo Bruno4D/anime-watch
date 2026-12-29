@@ -10,7 +10,9 @@ pub(super) fn dibujar_ficha(f: &mut Frame, app: &mut App, area: Rect) {
         Some(Carga::Lista(ficha)) => ficha.clone(),
         otro => {
             let texto = match otro {
-                Some(Carga::Error(e)) => t!("No se pudo cargar la ficha: %{e}", e = e).to_string(),
+                Some(Carga::Error(e)) => {
+                    no_se_pudo(app, &t!("No se pudo cargar la ficha: %{e}", e = e))
+                }
                 _ => t!("Cargando ficha…").to_string(),
             };
             f.render_widget(bloque(t!(" Ficha ")), area);
@@ -236,7 +238,7 @@ fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> {
         None => Line::from(t!("No está en tu lista")).dark_gray(),
     });
     if let Some(d) = app.texto_descargados(ficha.id) {
-        v.push(dato(t!("En el servidor"), t!("episodios %{d}", d = d)));
+        v.push(dato(t!("En el servidor"), t!("ep %{d}", d = d)));
     }
     if let Some(s) = app.seguimiento(ficha.id) {
         let mut linea = dato(t!("Descarga automática"), torrents::texto_seguimiento(s));

@@ -612,16 +612,42 @@ fn escenas() -> Vec<(&'static str, App)> {
 
     let mut a = app(Lista);
     a.modo = Modo::Puntuacion(Puntuando {
-        media_id: 2,
-        nota: Campo::default(),
         terminado: true,
+        ..Puntuando::new(2, String::new())
     });
     v.push(("lista-terminado", a));
+    let mut a = con(Lista, &[Down, Char('s')]);
+    escribir(&mut a, "85");
+    pulsar(&mut a, Enter);
+    v.push(("lista-nota-mal", a));
+    // AniList no responde: con la lista de la última vez y sin nada.
+    let mut a = app(Lista);
+    a.recibir(Mensaje::Lista(Err(anilist::Error::Caido(503))));
+    pulsar(&mut a, Down);
+    a.mi_lista.sumar_progreso(2, 1);
+    a.avisar_error(
+        "No se pudo descargar: qBittorrent no puede guardar en «Dandadan 3rd Season»: no hay \
+         espacio en el disco del servidor (quedan 312 MB y el torrent ocupa 1.4 GB)"
+            .into(),
+    );
+    v.push(("lista-anilist-caido", a));
+    let mut a = app_con(Config::default());
+    a.recibir(Mensaje::Lista(Err(anilist::Error::Caido(503))));
+    a.aviso = None;
+    v.push(("lista-sin-cargar", a));
+    let mut a = app_con(Config::default());
+    a.recibir(Mensaje::Lista(Err(anilist::Error::NoAutorizado)));
+    a.aviso = None;
+    v.push(("lista-sesion-caducada", a));
+    let mut a = app_con(config_con_servidor());
+    a.seccion = Biblioteca;
+    a.biblioteca_recibida(Err("el servidor no responde: conexión rechazada".into()));
+    v.push(("biblioteca-sin-conexion", a));
     let mut a = app(Lista);
     a.lista.filtros.formato = Some("TV".into());
     a.lista.filtros.generos = vec!["Action".into()];
     a.lista.filtros.generos_excluidos = vec!["Comedy".into()];
-    a.avisar_error("No se pudo guardar (tiempo agotado); se reintentará".into());
+    a.avisar_error("No se pudo guardar: tiempo agotado; se reintentará".into());
     v.push(("lista-filtrada", a));
     let mut a = app_con(Config::default());
     a.seccion = Biblioteca;

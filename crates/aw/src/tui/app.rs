@@ -24,7 +24,7 @@ use crate::entradas;
 use crate::posiciones::Posiciones;
 use crate::reproductor;
 use crate::servidor::{self, Descargados, Servidor};
-use crate::sincro::{Deshecho, Guardado, MiLista};
+use crate::sincro::{self, Deshecho, Fallo, Guardado, MiLista};
 use crate::tui::campo::{Campo, Edicion};
 use crate::tui::teclado::{Accion, Combo, Contexto, Teclado};
 
@@ -62,8 +62,8 @@ pub use opciones::{Conexion, Opcion, VistaOpciones};
 pub use orden::Orden;
 pub use reproduccion::ElegirEpisodio;
 pub use torrents::{
-    ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, GestorAutomaticas, VistaTorrents,
-    etiqueta_subs,
+    ConfirmarDescarga, ConfirmarSeguir, Duda, EditorGrupos, GestorAutomaticas, VistaTorrents,
+    YaEsta, etiqueta_subs,
 };
 
 /// Tiempo máximo esperando a que terminen los envíos al salir.
@@ -195,6 +195,31 @@ pub struct Puntuando {
     pub nota: Campo,
     /// Se abre sola porque acabas de terminar el anime.
     pub terminado: bool,
+    /// Se ha intentado guardar, y lo escrito no es una nota.
+    pub no_vale: bool,
+}
+
+impl Puntuando {
+    fn new(media_id: u64, nota: String) -> Self {
+        Self {
+            media_id,
+            nota: Campo::con_valor(nota),
+            terminado: false,
+            no_vale: false,
+        }
+    }
+
+    /// La nota escrita, de 0 a 100 (sin nada, 0: sin nota). None si no lo es.
+    fn valor(&self) -> Option<u32> {
+        let texto = self.nota.trim().replace(',', ".");
+        if texto.is_empty() {
+            return Some(0);
+        }
+        let nota = texto.parse::<f64>().ok()?;
+        (0.0..=10.0)
+            .contains(&nota)
+            .then(|| (nota * 10.0).round() as u32)
+    }
 }
 
 pub enum Modo {
@@ -232,10 +257,28 @@ pub struct Portada {
     pub protocolo: Option<(Size, Protocol)>,
 }
 
+/// Lo que se dice abajo, en el sitio de las teclas, durante unos segundos.
 pub struct Aviso {
     pub texto: String,
     pub error: bool,
+    /// Desde aquí ya ha dado tiempo a leerlo: se quita al pulsar una tecla.
+    leido: Instant,
+    /// Aquí se quita solo.
     hasta: Instant,
+}
+
+impl Aviso {
+    fn new(texto: String, error: bool) -> Self {
+        let ahora = Instant::now();
+        let leerlo = Duration::from_millis(700 + 45 * texto.chars().count() as u64);
+        let dura = Duration::from_secs(if error { 8 } else { 4 });
+        Self {
+            texto,
+            error,
+            leido: ahora + leerlo,
+            hasta: ahora + dura.max(leerlo + Duration::from_secs(2)),
+        }
+    }
 }
 
 pub struct App {
@@ -293,6 +336,8 @@ pub struct App {
     subs_vistos: Option<HashSet<String>>,
     cargando_biblioteca: bool,
     proxima_biblioteca: Instant,
+    /// Cuánto se espera para volver a llamar al servidor, si no responde.
+    espera_servidor: Duration,
     busquedas: u64,
 
     // Reproducción
@@ -305,6 +350,9 @@ pub struct App {
     pub(super) guardar_config: bool,
 
     pub aviso: Option<Aviso>,
+
+    /// Se ha pedido volver a cargar la lista: si falla, hay que decirlo.
+    recarga_pedida: bool,
 
     saliendo: Option<Instant>,
     forzar_salida: bool,
@@ -363,6 +411,7 @@ impl App {
             subs_vistos: None,
             cargando_biblioteca: false,
             proxima_biblioteca: Instant::now(),
+            espera_servidor: biblioteca::ESPERA_SERVIDOR,
             busquedas: 0,
             reproductor: reproductor::desde_config(&config.reproductor),
             conexion: match (&config.local, &config.servidor) {
@@ -377,6 +426,7 @@ impl App {
             posiciones: Posiciones::default(),
             guardar_config: false,
             aviso: None,
+            recarga_pedida: false,
             saliendo: None,
             forzar_salida: false,
         };
@@ -484,9 +534,25 @@ impl App {
         if self.mi_lista.cargando {
             return;
         }
+        self.releer_sesion();
         self.mi_lista.cargando = true;
         let (cliente, usuario) = (self.cliente.clone(), self.sesion.usuario_id);
         self.lanzar(async move { Mensaje::Lista(cliente.lista(usuario).await) });
+    }
+
+    /// Con la sesión caducada, por si entre tanto se ha ejecutado `aw login` en otra ventana.
+    fn releer_sesion(&mut self) {
+        let caducada = |c: &sincro::Caida| c.fallo == Fallo::SesionCaducada;
+        if !self.guardar_config || !self.mi_lista.caida().is_some_and(caducada) {
+            return;
+        }
+        if let Ok(Some(s)) = Sesion::cargar()
+            && s.usuario_id == self.sesion.usuario_id
+            && s.token != self.sesion.token
+        {
+            self.cliente = Cliente::new(Some(s.token.clone()));
+            self.sesion = s;
+        }
     }
 
     fn enviar(&mut self, media_id: u64, cambios: Cambios) {
@@ -529,12 +595,17 @@ impl App {
         true
     }
 
+    /// Pide la ficha y su portada, si no están ya.
     fn pedir_ficha(&mut self, media_id: u64) {
-        if matches!(
-            self.fichas.get(&media_id),
-            Some(Carga::Lista(_) | Carga::Cargando)
-        ) {
-            return;
+        match self.fichas.get(&media_id) {
+            Some(Carga::Cargando) => return,
+            Some(Carga::Lista(f)) => {
+                if let Some(url) = url_portada(f) {
+                    self.pedir_portada(media_id, url);
+                }
+                return;
+            }
+            Some(Carga::Error(_)) | None => {}
         }
         self.fichas.insert(media_id, Carga::Cargando);
         let cliente = self.cliente.clone();
@@ -544,7 +615,10 @@ impl App {
     }
 
     fn pedir_portada(&mut self, media_id: u64, url: String) {
-        if self.portadas.contains_key(&media_id) {
+        if matches!(
+            self.portadas.get(&media_id),
+            Some(Carga::Lista(_) | Carga::Cargando)
+        ) {
             return;
         }
         self.portadas.insert(media_id, Carga::Cargando);
@@ -576,6 +650,9 @@ impl App {
         for (id, cambios) in self.mi_lista.por_enviar(ahora, self.saliendo.is_some()) {
             self.enviar(id, cambios);
         }
+        if self.mi_lista.por_cargar(ahora) {
+            self.refrescar();
+        }
         if self.aviso.as_ref().is_some_and(|a| a.hasta <= ahora) {
             self.aviso = None;
         }
@@ -591,14 +668,16 @@ impl App {
     pub fn recibir(&mut self, msg: Mensaje) {
         match msg {
             Mensaje::Lista(Ok(entradas)) => {
+                self.recarga_pedida = false;
                 self.conservando_fila(Seccion::Lista, |app| app.mi_lista.recibida(entradas));
-                if matches!(self.calendario.datos, Some(Carga::Cargando)) {
-                    self.pedir_calendario();
-                }
+                self.repetir_lo_que_fallo();
             }
             Mensaje::Lista(Err(e)) => {
-                self.mi_lista.cargando = false;
-                self.avisar_error(t!("No se pudo cargar la lista: %{e}", e = e).into());
+                // Los reintentos, sin repetirlo: ya se ve abajo que no responde.
+                let nuevo = self.mi_lista.no_recibida(&e);
+                if std::mem::take(&mut self.recarga_pedida) || nuevo {
+                    self.avisar_error(t!("No se pudo cargar la lista: %{e}", e = e).into());
+                }
             }
             Mensaje::Guardado(id, cambios, r) => self.guardado(id, cambios, *r),
             Mensaje::Quitado(Ok(())) => {}
@@ -610,11 +689,7 @@ impl App {
             }
             Mensaje::Ficha(id, r) => match *r {
                 Ok(ficha) => {
-                    let url = ficha
-                        .portada
-                        .muy_grande
-                        .clone()
-                        .or(ficha.portada.grande.clone());
+                    let url = url_portada(&ficha);
                     self.fichas.insert(id, Carga::Lista(ficha));
                     if let Some(url) = url {
                         self.pedir_portada(id, url);
@@ -658,6 +733,20 @@ impl App {
         }
     }
 
+    /// Ha llegado la lista: AniList responde. Se pide lo que esperaba a tenerla o no se pudo
+    /// cargar.
+    fn repetir_lo_que_fallo(&mut self) {
+        if let Some(Carga::Cargando | Carga::Error(_)) = self.calendario.datos {
+            self.pedir_calendario();
+        }
+        if self.buscar.error.is_some() {
+            self.repetir_busqueda();
+        }
+        if let Some(id) = self.ficha().map(|f| f.media_id) {
+            self.pedir_ficha(id);
+        }
+    }
+
     fn guardado(&mut self, id: u64, cambios: Cambios, r: Result<Entrada, anilist::Error>) {
         let hecho =
             self.conservando_fila(Seccion::Lista, |app| app.mi_lista.guardado(id, cambios, r));
@@ -668,12 +757,14 @@ impl App {
                 self.avisar_error(t!("AniList rechazó el cambio: %{e}", e = e).into());
                 self.refrescar();
             }
-            Guardado::Reintento(e) => {
+            Guardado::Reintento { error: e, nuevo } => {
                 if self.saliendo.is_some() {
                     // No esperar al reintento: se guardará en disco.
                     self.forzar_salida = self.mi_lista.enviando == 0;
                 }
-                self.avisar_error(t!("No se pudo guardar (%{e}); se reintentará", e = e).into());
+                if nuevo {
+                    self.avisar_error(t!("No se pudo guardar: %{e}; se reintentará", e = e).into());
+                }
             }
         }
     }
@@ -779,19 +870,35 @@ impl App {
         // El cambio de estado puede sacarla de la pestaña.
         let cambio =
             self.conservando_fila(Seccion::Lista, |app| app.mi_lista.sumar_progreso(id, delta));
-        if let Some(c) = cambio
-            && let Some(estado) = c.estado
-        {
+        let Some(e) = self.entrada(id) else { return };
+        let (titulo, progreso) = (e.media.titulo.visible(), entradas::texto_progreso(e));
+        let Some(c) = cambio else {
+            let texto = t!(
+                "«%{titulo}» ya va por %{progreso}",
+                titulo = titulo,
+                progreso = progreso
+            );
+            return self.avisar_error(texto.into());
+        };
+        if let Some(estado) = c.estado {
             self.avisar(
                 t!(
                     "«%{titulo}» pasa a %{estado}",
-                    titulo = c.titulo,
+                    titulo = titulo,
                     estado = estado.nombre()
                 )
                 .into(),
             );
             self.ofrecer_nota(id, antes);
+        } else if !self.se_ve_el_progreso() {
+            self.avisar(format!("«{titulo}»: {progreso}"));
         }
+    }
+
+    /// ¿Se ve ahí mismo por qué episodio vas del anime sobre el que actúan las teclas? En la
+    /// Biblioteca y el Calendario, no.
+    fn se_ve_el_progreso(&self) -> bool {
+        self.ficha().is_some() || matches!(self.seccion, Seccion::Lista | Seccion::Buscar)
     }
 
     /// Cambia el estado del anime objetivo, o lo añade a tu lista si no está.
@@ -831,13 +938,22 @@ impl App {
         }
     }
 
-    fn cambiar_puntuacion(&mut self, media_id: u64, texto: &str) {
-        let texto = texto.trim().replace(',', ".");
-        let valor = match texto.parse::<f64>() {
-            Ok(v) if (0.0..=10.0).contains(&v) => (v * 10.0).round() as u32,
-            _ => return self.avisar_error(t!("La nota debe ser un número entre 0 y 10").into()),
+    fn puntuar(&mut self, media_id: u64, valor: u32) {
+        let hecho =
+            self.conservando_fila(Seccion::Lista, |app| app.mi_lista.puntuar(media_id, valor));
+        let Some(e) = hecho.and_then(|()| self.entrada(media_id)) else {
+            return;
         };
-        self.mi_lista.puntuar(media_id, valor);
+        let titulo = e.media.titulo.visible();
+        let texto = match valor {
+            0 => t!("«%{titulo}»: sin nota", titulo = titulo),
+            _ => t!(
+                "«%{titulo}»: nota %{nota}",
+                titulo = titulo,
+                nota = entradas::texto_puntuacion(e)
+            ),
+        };
+        self.avisar(texto.into());
     }
 
     /// Si `media_id` acaba de pasar a Completado (antes estaba en `antes`) y no tiene nota,
@@ -854,9 +970,8 @@ impl App {
             .is_some_and(|e| e.estado == Estado::Completed && e.puntuacion <= 0.0)
         {
             self.modo = Modo::Puntuacion(Puntuando {
-                media_id,
-                nota: Campo::default(),
                 terminado: true,
+                ..Puntuando::new(media_id, String::new())
             });
         }
     }
@@ -866,19 +981,17 @@ impl App {
         let hecho = self.conservando_fila(Seccion::Lista, |app| app.mi_lista.deshacer());
         let texto = match hecho {
             None => return self.avisar_error(t!("No hay nada que deshacer").into()),
-            Some(Deshecho::Valores {
-                titulo,
-                progreso,
-                total,
-                estado,
-            }) => {
-                let total = total.map_or("?".into(), |t| t.to_string());
+            Some(Deshecho::Valores(id)) => {
+                // Que se vea cuál es, si está en la pestaña.
+                if self.seccion == Seccion::Lista {
+                    self.elegir_fila(Seccion::Lista, Some(&filas::Fila::Anime(id)));
+                }
+                let Some(e) = self.entrada(id) else { return };
                 t!(
-                    "Deshecho: «%{titulo}» vuelve a %{progreso}/%{total} · %{estado}",
-                    titulo = titulo,
-                    progreso = progreso,
-                    total = total,
-                    estado = estado.nombre()
+                    "Deshecho: «%{titulo}» vuelve a %{progreso} · %{estado}",
+                    titulo = e.media.titulo.visible(),
+                    progreso = entradas::texto_progreso(e),
+                    estado = e.estado.nombre()
                 )
                 .into()
             }
@@ -923,21 +1036,11 @@ impl App {
     // ---------- avisos ----------
 
     fn avisar(&mut self, texto: String) {
-        let hasta = Instant::now() + Duration::from_secs(4);
-        self.aviso = Some(Aviso {
-            texto,
-            error: false,
-            hasta,
-        });
+        self.aviso = Some(Aviso::new(texto, false));
     }
 
     fn avisar_error(&mut self, texto: String) {
-        let hasta = Instant::now() + Duration::from_secs(8);
-        self.aviso = Some(Aviso {
-            texto,
-            error: true,
-            hasta,
-        });
+        self.aviso = Some(Aviso::new(texto, true));
     }
 
     // ---------- teclado ----------
@@ -956,6 +1059,11 @@ impl App {
             }
             self.salir();
             return;
+        }
+        // Al seguir a lo tuyo, vuelven las teclas.
+        let ahora = Instant::now();
+        if self.aviso.as_ref().is_some_and(|a| a.leido <= ahora) {
+            self.aviso = None;
         }
         match std::mem::replace(&mut self.modo, Modo::Normal) {
             Modo::Normal => self.tecla_normal(tecla),
@@ -1082,21 +1190,22 @@ impl App {
                         n if n > 0.0 => entradas::texto_puntuacion(e),
                         _ => String::new(),
                     };
-                    self.modo = Modo::Puntuacion(Puntuando {
-                        media_id: e.media.id,
-                        nota: Campo::con_valor(nota),
-                        terminado: false,
-                    });
+                    self.modo = Modo::Puntuacion(Puntuando::new(e.media.id, nota));
                 }
             }
             Accion::AbrirAnilist => {
                 if let Some(id) = self.media_o_aviso() {
-                    crate::abrir_url(&format!("https://anilist.co/anime/{id}"));
+                    self.abrir_en_anilist(id);
                 }
             }
             Accion::Recargar => {
+                self.recarga_pedida = true;
                 self.refrescar();
                 self.refrescar_biblioteca();
+                // Si no se pudo cargar; si no, no hace nada.
+                if let Some(id) = self.ficha().map(|f| f.media_id) {
+                    self.pedir_ficha(id);
+                }
             }
             Accion::Reproducir => self.reproducir_siguiente(),
             Accion::GestionarEpisodios => self.elegir_episodio(),
@@ -1106,6 +1215,20 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    /// Abre la página del anime en AniList.
+    fn abrir_en_anilist(&mut self, media_id: u64) {
+        self.abrir_en_el_navegador(&format!("https://anilist.co/anime/{media_id}"));
+    }
+
+    fn abrir_en_el_navegador(&mut self, url: &str) {
+        match crate::abrir_url(url) {
+            Ok(()) => self.avisar(t!("Abriendo %{url}", url = url).into()),
+            Err(e) => {
+                self.avisar_error(t!("No se pudo abrir %{url}: %{e}", url = url, e = e).into())
+            }
+        }
     }
 
     fn tecla_estado(&mut self, t: KeyEvent, mut lista: ListState) {
@@ -1121,17 +1244,23 @@ impl App {
             return;
         }
         if self.teclado.accion(Contexto::Escribiendo, &t) == Some(Accion::Confirmar) {
-            // Intro sin escribir nada al terminar un anime: sin nota, como Esc.
-            if !(p.terminado && p.nota.trim().is_empty()) {
-                self.cambiar_puntuacion(p.media_id, &p.nota);
+            match p.valor() {
+                Some(valor) => return self.puntuar(p.media_id, valor),
+                None => p.no_vale = true,
             }
-            return;
+        } else {
+            p.no_vale = false;
+            p.nota.tecla_de(&t, &self.teclado, 4, |c| {
+                c.is_ascii_digit() || c == '.' || c == ','
+            });
         }
-        p.nota.tecla_de(&t, &self.teclado, 4, |c| {
-            c.is_ascii_digit() || c == '.' || c == ','
-        });
         self.modo = Modo::Puntuacion(p);
     }
+}
+
+fn url_portada(f: &Ficha) -> Option<String> {
+    let p = &f.portada;
+    p.muy_grande.clone().or_else(|| p.grande.clone())
 }
 
 /// Mueve un texto `delta` líneas. Por abajo, el límite se le pone al dibujarlo: depende de lo
@@ -1167,4 +1296,165 @@ fn tecla_menu(teclado: &Teclado, t: KeyEvent, lista: &mut ListState, n: usize) -
         mover_lista(lista, n, d);
     }
     Menu::Abierto
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pruebas::{app_con, entrada, escribir, pantalla, pulsar};
+    use super::*;
+
+    /// App con tres anime en «Viendo»; el segundo, por el 12 de 12.
+    fn app() -> App {
+        let mut app = app_con(Config::default());
+        let mut acabado = entrada(2, "Beta");
+        (acabado.progreso, acabado.media.episodios) = (12, Some(12));
+        app.mi_lista.entradas = vec![entrada(1, "Alfa"), acabado, entrada(3, "Gamma")];
+        app.lista.tabla.select(Some(0));
+        app
+    }
+
+    fn aviso(app: &App) -> &str {
+        app.aviso.as_ref().map_or("", |a| &a.texto)
+    }
+
+    fn caido() -> Mensaje {
+        Mensaje::Lista(Err(anilist::Error::Caido(503)))
+    }
+
+    #[tokio::test]
+    async fn si_anilist_no_responde_se_dice_una_vez() {
+        let mut app = app();
+        app.recibir(caido());
+        assert!(aviso(&app).contains("No se pudo cargar la lista"));
+        // Los reintentos, callados: abajo se sigue viendo que no responde.
+        app.aviso = None;
+        app.recibir(caido());
+        assert!(app.aviso.is_none());
+        app.mi_lista.sumar_progreso(1, 1);
+        let p = pantalla(&mut app, 120, 20);
+        assert!(p.contains("⚠ AniList no responde · 1 sin guardar"), "{p}");
+        // Si lo has pedido tú, sí se dice.
+        pulsar(&mut app, KeyCode::Char('r'));
+        assert!(app.mi_lista.cargando);
+        app.recibir(caido());
+        assert!(aviso(&app).contains("No se pudo cargar la lista"));
+        // En cuanto responde, deja de verse.
+        app.recibir(Mensaje::Lista(Ok(app.mi_lista.entradas.clone())));
+        let p = pantalla(&mut app, 120, 20);
+        assert!(!p.contains("no responde") && p.contains("1 sin guardar"));
+    }
+
+    #[tokio::test]
+    async fn al_volver_anilist_se_repite_lo_que_fallo() {
+        let mut app = app();
+        app.calendario.datos = Some(Carga::Error("no responde".into()));
+        app.buscar.error = Some("no responde".into());
+        app.fichas.insert(1, Carga::Error("no responde".into()));
+        app.abrir_ficha(1);
+        app.fichas.insert(1, Carga::Error("no responde".into()));
+        app.recibir(Mensaje::Lista(Ok(app.mi_lista.entradas.clone())));
+        assert!(matches!(app.calendario.datos, Some(Carga::Cargando)));
+        assert!(app.buscar.buscando);
+        assert!(matches!(app.fichas.get(&1), Some(Carga::Cargando)));
+    }
+
+    #[test]
+    fn la_lista_vacia_dice_por_que() {
+        let ver = |app: &mut App| pantalla(app, 100, 20);
+        let mut app = app_con(Config::default());
+        assert!(
+            ver(&mut app).contains("Tu lista está vacía. En Buscar (F4) se añade anime con e.")
+        );
+        app.recibir(caido());
+        app.aviso = None;
+        let p = ver(&mut app);
+        assert!(p.contains("No se pudo cargar la lista: AniList no funciona ahora mismo"));
+        assert!(p.contains("Se volverá a intentar solo. Con r, ahora mismo."));
+        app.recibir(Mensaje::Lista(Err(anilist::Error::NoAutorizado)));
+        app.aviso = None;
+        let p = ver(&mut app);
+        assert!(p.contains("⚠ sesión caducada") && p.contains("ejecuta `aw login`"));
+        assert!(p.contains("Pulsa r para volver a intentarlo."), "{p}");
+    }
+
+    #[test]
+    fn deshacer_lleva_a_la_fila() {
+        let mut app = app();
+        pulsar(&mut app, KeyCode::Char('+'));
+        pulsar(&mut app, KeyCode::Down);
+        pulsar(&mut app, KeyCode::Down);
+        assert_eq!(app.media_objetivo(), Some(3));
+        pulsar(&mut app, KeyCode::Char('u'));
+        assert_eq!(app.media_objetivo(), Some(1));
+        assert_eq!(aviso(&app), "Deshecho: «Alfa» vuelve a 0/? · Viendo");
+        // No queda nada más.
+        pulsar(&mut app, KeyCode::Char('u'));
+        assert_eq!(aviso(&app), "No hay nada que deshacer");
+    }
+
+    #[test]
+    fn si_no_se_puede_sumar_mas_se_dice() {
+        let mut app = app();
+        pulsar(&mut app, KeyCode::Char('-'));
+        assert_eq!(aviso(&app), "«Alfa» ya va por 0/?");
+        pulsar(&mut app, KeyCode::Down);
+        pulsar(&mut app, KeyCode::Char('+'));
+        assert_eq!(aviso(&app), "«Beta» ya va por 12/12");
+        // En la Lista se ve el número: al sumar no hace falta decirlo.
+        app.aviso = None;
+        pulsar(&mut app, KeyCode::Up);
+        pulsar(&mut app, KeyCode::Char('+'));
+        assert!(app.aviso.is_none());
+        assert_eq!(app.entrada(1).unwrap().progreso, 1);
+    }
+
+    #[test]
+    fn la_nota_se_confirma_y_si_no_vale_se_puede_corregir() {
+        let mut app = app();
+        let nota = |app: &App| app.entrada(1).unwrap().puntuacion;
+        pulsar(&mut app, KeyCode::Char('s'));
+        escribir(&mut app, "85");
+        pulsar(&mut app, KeyCode::Enter);
+        // Sigue abierta, con lo escrito.
+        let p = pantalla(&mut app, 100, 20);
+        assert!(p.contains("Tiene que ser un número entre 0 y 10"), "{p}");
+        pulsar(&mut app, KeyCode::Backspace);
+        assert!(!pantalla(&mut app, 100, 20).contains("Tiene que ser"));
+        escribir(&mut app, ",5");
+        pulsar(&mut app, KeyCode::Enter);
+        assert!(matches!(app.modo, Modo::Normal));
+        assert_eq!(nota(&app), 85.0);
+        assert_eq!(aviso(&app), "«Alfa»: nota 8.5");
+        // Borrarla la quita.
+        pulsar(&mut app, KeyCode::Char('s'));
+        for _ in 0..3 {
+            pulsar(&mut app, KeyCode::Backspace);
+        }
+        pulsar(&mut app, KeyCode::Enter);
+        assert_eq!(nota(&app), 0.0);
+        assert_eq!(aviso(&app), "«Alfa»: sin nota");
+        // Aceptar la que ya había no hace nada.
+        app.aviso = None;
+        pulsar(&mut app, KeyCode::Char('s'));
+        pulsar(&mut app, KeyCode::Enter);
+        assert!(app.aviso.is_none());
+    }
+
+    #[test]
+    fn un_aviso_se_ve_entero_y_se_quita_al_seguir() {
+        let mut app = app();
+        let texto = "No se pudo descargar: qBittorrent no puede guardar en esa carpeta porque no \
+                     hay espacio en el disco del servidor, y el torrent ocupa más de lo que queda";
+        app.avisar_error(texto.into());
+        let palabras = |s: &str| s.replace(['"', '\n'], " ");
+        let juntas = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let p = pantalla(&mut app, 80, 24);
+        assert!(juntas(&palabras(&p)).contains(texto), "{p}");
+        // Recién puesto, una tecla no lo quita: no ha dado tiempo a leerlo.
+        pulsar(&mut app, KeyCode::Down);
+        assert_eq!(aviso(&app), texto);
+        app.aviso.as_mut().unwrap().leido = Instant::now();
+        pulsar(&mut app, KeyCode::Down);
+        assert!(app.aviso.is_none());
+    }
 }

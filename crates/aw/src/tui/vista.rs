@@ -5,12 +5,12 @@
 use aw_comun::anilist::{Entrada, Estado, Ficha};
 use ratatui::{
     Frame,
-    layout::{Alignment, Constraint, Layout, Rect, Size},
+    layout::{Alignment, Constraint, Layout, Margin, Rect, Size},
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span},
     widgets::{
         Block, BorderType, Clear, List, ListItem, ListState, Padding, Paragraph, Row, Table,
-        TableState, Tabs, Wrap,
+        TableState, Wrap,
     },
 };
 use std::borrow::Cow;
@@ -20,8 +20,8 @@ use ratatui_image::picker::Picker;
 use ratatui_image::{FilterType, Image, Resize};
 
 use super::app::{
-    App, Carga, Confirmacion, ElegirEpisodio, EstadoServidor, Grupo, Modo, Portada, Puntuando,
-    Seccion,
+    App, Aviso, Carga, Confirmacion, ElegirEpisodio, EstadoServidor, Grupo, Modo, Portada,
+    Puntuando, Seccion,
 };
 use super::campo::Campo;
 use super::teclado::{Accion as A, Contexto as C, Teclado};
@@ -37,7 +37,8 @@ mod opciones;
 mod teclas;
 mod torrents;
 use crate::entradas::{self, Emision};
-use crate::textos;
+use crate::sincro::Fallo;
+use crate::textos::{self, plural, primera_mayuscula};
 use teclas::Pistas;
 
 const ACENTO: Color = Color::Cyan;
@@ -134,7 +135,7 @@ fn dibujar_ventana(f: &mut Frame, app: &mut App, modo: &mut Modo) {
         }
         Modo::Puntuacion(p) => dibujar_nota(f, app, p),
         Modo::Vincular(v) => biblioteca::dibujar_vincular(f, app, v),
-        Modo::Confirmar(c) => dibujar_confirmacion(f, &app.teclado, c),
+        Modo::Confirmar(c) => dibujar_confirmacion(f, app, c),
         Modo::Organizar(p) => dibujar_plan_organizar(f, &app.teclado, p),
         Modo::Grupos(ed) => torrents::dibujar_editor_grupos(f, &app.teclado, ed),
         Modo::Seguir(c) => torrents::dibujar_confirmar_seguir(f, app, c),
@@ -151,21 +152,7 @@ fn dibujar_ventana(f: &mut Frame, app: &mut App, modo: &mut Modo) {
 fn dibujar_nav(f: &mut Frame, app: &App, area: Rect) {
     let [fila, linea] =
         Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
-    let mut spans = vec![Span::styled(
-        " aw ",
-        Style::new().fg(Color::Black).bg(ACENTO).bold(),
-    )];
-    spans.push(Span::raw("  "));
-    for s in Seccion::TODAS {
-        let estilo = if s == app.seccion {
-            Style::new().fg(ACENTO).bold().underlined()
-        } else {
-            Style::new().dark_gray()
-        };
-        spans.push(Span::styled(format!(" {} ", s.nombre()), estilo));
-        spans.push(Span::raw(" "));
-    }
-
+    let secciones = secciones(app.seccion, fila.width.into());
     let (texto, color) = match &app.estado_servidor {
         EstadoServidor::NoConfigurado => (t!("sin servidor"), Color::DarkGray),
         EstadoServidor::Conectando => (t!("● servidor"), Color::Yellow),
@@ -178,8 +165,7 @@ fn dibujar_nav(f: &mut Frame, app: &App, area: Rect) {
         EstadoServidor::NoConfigurado => Line::default(),
         _ => Line::from(vec![servidor("●".into()), Span::raw(" ")]),
     };
-    // Las secciones, siempre enteras; de lo de la derecha, lo que quepa.
-    let secciones = Line::from(spans);
+    // De lo de la derecha, lo que quepa.
     let libre = usize::from(fila.width).saturating_sub(secciones.width());
     let derecha = [
         Line::from(vec![servidor(texto.clone()), Span::raw(" "), usuario]),
@@ -194,6 +180,71 @@ fn dibujar_nav(f: &mut Frame, app: &App, area: Rect) {
 
     let separador = "─".repeat(linea.width as usize);
     f.render_widget(Paragraph::new(separador).dark_gray(), linea);
+}
+
+/// Las secciones, con la que se ve subrayada. Si no hay sitio, primero más juntas y, si ni así,
+/// las que quepan.
+fn secciones(actual: Seccion, ancho: usize) -> Line<'static> {
+    let nombre = |s: Seccion, margen: &str| {
+        let estilo = if s == actual {
+            Style::new().fg(ACENTO).bold().underlined()
+        } else {
+            Style::new().dark_gray()
+        };
+        Span::styled(format!("{margen}{}{margen}", s.nombre()), estilo)
+    };
+    let logo = Style::new().fg(Color::Black).bg(ACENTO).bold();
+    let mut linea = Line::from(vec![Span::styled(" aw ", logo), Span::raw("  ")]);
+    let nombres = Seccion::TODAS.map(|s| nombre(s, " "));
+    linea.extend(nombres.into_iter().flat_map(|n| [n, Span::raw(" ")]));
+    if linea.width() <= ancho {
+        return linea;
+    }
+    let nombres = Seccion::TODAS.map(|s| nombre(s, ""));
+    let elegida = Seccion::TODAS.iter().position(|&s| s == actual);
+    linea_de_pestañas(nombres.into(), Span::raw(" "), elegida.unwrap_or(0), ancho)
+}
+
+/// Unas pestañas en una línea. Si no caben todas, las que quepan junto a la elegida, con «…»
+/// donde sigue habiendo.
+fn linea_de_pestañas(
+    pestañas: Vec<Span<'static>>,
+    separador: Span<'static>,
+    elegida: usize,
+    ancho: usize,
+) -> Line<'static> {
+    let ocupan = |desde: usize, hasta: usize| {
+        let nombres: usize = pestañas[desde..hasta].iter().map(Span::width).sum();
+        nombres + separador.width() * (hasta - desde).saturating_sub(1)
+    };
+    let n = pestañas.len();
+    let (mut desde, mut hasta) = (0, n);
+    if ocupan(0, n) > ancho {
+        let libre = ancho.saturating_sub(2);
+        hasta = elegida + 1;
+        while desde < elegida && ocupan(desde, hasta) > libre {
+            desde += 1;
+        }
+        while hasta < n && ocupan(desde, hasta + 1) <= libre {
+            hasta += 1;
+        }
+    }
+    let mas = || Span::raw("…").dark_gray();
+    let mut linea = Line::default();
+    if desde > 0 {
+        linea.push_span(mas());
+    }
+    let quedan = pestañas.into_iter().take(hasta).skip(desde);
+    for (i, nombre) in quedan.enumerate() {
+        if i > 0 {
+            linea.push_span(separador.clone());
+        }
+        linea.push_span(nombre);
+    }
+    if hasta < n {
+        linea.push_span(mas());
+    }
+    linea
 }
 
 /// La Biblioteca y Torrents, si no hay servidor: cómo ponerlo.
@@ -318,12 +369,19 @@ fn aviso_busqueda(buscando: bool, error: Option<&str>) -> Option<Span<'static>> 
 /// Las pestañas de la sección, con cuántas filas tiene cada una.
 fn dibujar_pestañas(f: &mut Frame, app: &App, area: Rect) {
     let (pestañas, actual) = app.pestañas();
-    let titulos: Vec<Line> = pestañas
+    let titulos: Vec<Span> = pestañas
         .into_iter()
-        .map(|(nombre, n)| Line::from(format!("{nombre} {n}")))
+        .enumerate()
+        .map(|(i, (nombre, n))| {
+            let estilo = if i == actual {
+                Style::new().fg(ACENTO).bold()
+            } else {
+                Style::new()
+            };
+            Span::styled(format!(" {nombre} {n} "), estilo)
+        })
         .collect();
-    // Las que hay, con un espacio a cada lado y el separador en medio.
-    let ancho: usize = titulos.iter().map(|t| t.width() + 3).sum();
+    let ancho: usize = titulos.iter().map(|t| t.width() + 1).sum();
     let estado = match app.seccion {
         Seccion::Biblioteca => biblioteca::estado(app),
         _ => Line::default(),
@@ -333,11 +391,9 @@ fn dibujar_pestañas(f: &mut Frame, app: &App, area: Rect) {
         Constraint::Length(estado.width() as u16),
     ])
     .areas(area);
-    let tabs = Tabs::new(titulos)
-        .select(actual)
-        .highlight_style(Style::new().fg(ACENTO).bold())
-        .divider(Span::raw("·").dark_gray());
-    f.render_widget(tabs, izq);
+    let separador = Span::raw("·").dark_gray();
+    let pestañas = linea_de_pestañas(titulos, separador, actual, izq.width.into());
+    f.render_widget(pestañas, izq);
     f.render_widget(estado, der);
 }
 
@@ -638,14 +694,42 @@ fn detalle_anime(titulo: &str, datos: &[String], otros: &[&str]) -> Vec<Line<'st
 /// Mensaje gris centrado en `area` (tabla vacía, cargando…).
 fn mensaje_centrado<'a>(f: &mut Frame, area: Rect, texto: impl Into<Cow<'a, str>>) {
     let texto = texto.into();
-    let ancho = (ancho_de(&texto) as u16).min(area.width.saturating_sub(4));
-    let area = centrado(area, ancho, 2);
-    f.render_widget(
-        Paragraph::new(texto.into_owned())
-            .dark_gray()
-            .wrap(Wrap { trim: true }),
-        area,
+    let ancho = texto.lines().map(ancho_de).max().unwrap_or(0) as u16;
+    let ancho = ancho.min(area.width.saturating_sub(4));
+    let texto = Paragraph::new(texto.into_owned())
+        .dark_gray()
+        .wrap(Wrap { trim: true });
+    // Una línea se ve un poco más arriba del centro.
+    let alto = texto.line_count(ancho).max(2) as u16;
+    f.render_widget(texto, centrado(area, ancho, alto));
+}
+
+/// Lo que se ve donde iba la tabla o la ficha si no se han podido cargar, con la tecla que lo
+/// vuelve a intentar.
+fn no_se_pudo(app: &App, que: &str) -> String {
+    let luego = t!(
+        "Pulsa %{tecla} para volver a intentarlo.",
+        tecla = tecla_recargar(app)
     );
+    format!("{}.\n{luego}", que.trim_end_matches('.'))
+}
+
+/// Lo mismo, donde se vuelve a intentar solo.
+fn no_se_pudo_aun(app: &App, que: &str) -> String {
+    let luego = t!(
+        "Se volverá a intentar solo. Con %{tecla}, ahora mismo.",
+        tecla = tecla_recargar(app)
+    );
+    format!("{}.\n{luego}", que.trim_end_matches('.'))
+}
+
+fn tecla_recargar(app: &App) -> String {
+    let contexto = match app.seccion {
+        _ if app.ficha().is_some() => C::Anime,
+        Seccion::Lista => C::Anime,
+        s => s.contexto(),
+    };
+    app.teclado.texto(contexto, A::Recargar)
 }
 
 /// Por qué está vacía la tabla, si es por lo que se busca o se filtra.
@@ -660,8 +744,7 @@ fn nada_coincide(app: &App) -> Option<Cow<'static, str>> {
 
 fn texto_episodios(n: Option<u32>) -> String {
     match n {
-        Some(1) => t!("1 episodio").into(),
-        Some(n) => t!("%{n} episodios", n = n).to_string(),
+        Some(n) => plural!("%{n} episodio(s)", n = n),
         None => t!("episodios: ?").into(),
     }
 }
@@ -839,17 +922,26 @@ fn linea_campo(nombre: impl std::fmt::Display, campo: &Campo, ancho: u16) -> Lin
     linea
 }
 
-fn primera_mayuscula(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(p) => p.to_uppercase().chain(c).collect(),
-        None => String::new(),
-    }
-}
-
 /// Columnas que ocupa un texto (los títulos en japonés, dos por letra).
 fn ancho_de(texto: &str) -> usize {
     Span::raw(texto).width()
+}
+
+/// El texto en líneas de hasta `ancho` columnas, partido por los espacios.
+fn en_lineas(texto: &str, ancho: usize) -> Vec<String> {
+    let mut lineas = Vec::new();
+    let mut linea = String::new();
+    for palabra in texto.split(' ') {
+        if !linea.is_empty() && ancho_de(&linea) + 1 + ancho_de(palabra) > ancho {
+            lineas.push(std::mem::take(&mut linea));
+        }
+        if !linea.is_empty() {
+            linea.push(' ');
+        }
+        linea.push_str(palabra);
+    }
+    lineas.push(linea);
+    lineas
 }
 
 /// El texto o, si ocupa más de `maximo` columnas, su principio y «…».
@@ -916,12 +1008,18 @@ fn dibujar_nota(f: &mut Frame, app: &App, p: &Puntuando) {
     let pistas = Pistas::new(&app.teclado)
         .una(C::Escribiendo, A::Confirmar, t!("guardar"))
         .esc(sin);
-    let ancho = (ancho_de(&titulo) as u16 + 2).max(50).min(ancho_dialogo(f));
-    let mut lineas = vec![linea_campo(t!("Nota (0–10)"), &p.nota, ancho)];
-    if p.terminado {
-        lineas.push(Line::default());
-        lineas.push(Line::from(t!("En Opciones se puede quitar esta ventana.")).dark_gray());
-    }
+    let ancho = (ancho_de(&titulo) as u16 + 2).max(56).min(ancho_dialogo(f));
+    let mut lineas = vec![
+        linea_campo(t!("Nota (0–10)"), &p.nota, ancho),
+        Line::default(),
+    ];
+    lineas.push(if p.no_vale {
+        Line::from(t!("Tiene que ser un número entre 0 y 10, como 8 o 7,5.")).red()
+    } else if p.terminado {
+        Line::from(t!("En Opciones se puede quitar esta ventana.")).dark_gray()
+    } else {
+        Line::from(t!("Vacío o 0: sin nota.")).dark_gray()
+    });
     dibujar_dialogo(f, ventana(titulo, pistas, ancho), lineas, ancho);
 }
 
@@ -963,7 +1061,7 @@ fn dibujar_episodios(f: &mut Frame, t: &Teclado, m: &mut ElegirEpisodio) {
         .collect();
     let mut titulo = titulo_de(&m.titulo, &t!("gestionar episodios"));
     if !m.marcados.is_empty() {
-        titulo.push_str(&t!("· ◆ %{n} marcado(s) ", n = m.marcados.len()));
+        titulo.push_str(&plural!("· ◆ %{n} marcado(s) ", n = m.marcados.len()));
     }
     let pistas = Pistas::new(t)
         .una(C::Episodios, A::Reproducir, t!("ver"))
@@ -995,8 +1093,8 @@ fn dibujar_plan_organizar(f: &mut Frame, t: &Teclado, p: &PlanOrganizar) {
     }
     carpetas.sort();
     let mut lineas = vec![
-        Line::from(t!(
-            "Se moverán %{n} archivo(s) a %{n2} carpeta(s), una por anime:",
+        Line::from(plural!(
+            "Se moverá(n) %{n} archivo(s) a %{n2} carpeta(s), una por anime:",
             n = p.movimientos.len(),
             n2 = carpetas.len()
         ))
@@ -1011,8 +1109,13 @@ fn dibujar_plan_organizar(f: &mut Frame, t: &Teclado, p: &PlanOrganizar) {
         ]));
     }
     if carpetas.len() > max {
-        lineas
-            .push(Line::from(t!("  …y %{n} carpeta(s) más", n = carpetas.len() - max)).dark_gray());
+        lineas.push(
+            Line::from(plural!(
+                "  …y %{n} carpeta(s) más",
+                n = carpetas.len() - max
+            ))
+            .dark_gray(),
+        );
     }
     lineas.push(Line::default());
     lineas.push(
@@ -1025,9 +1128,9 @@ fn dibujar_plan_organizar(f: &mut Frame, t: &Teclado, p: &PlanOrganizar) {
     );
     if p.torrents > 0 {
         lineas.push(
-            Line::from(t!(
-                "%{torrents} torrent(s) ya terminado(s) se quitarán de la lista de qBittorrent \
-                 (sin borrar archivos), para que no se queden sin encontrar sus archivos.",
+            Line::from(plural!(
+                "%{torrents} torrent(s) ya terminado(s) se quitará(n) de la lista de qBittorrent \
+                 (sin borrar archivos), para que no se quede(n) sin encontrar sus archivos.",
                 torrents = p.torrents
             ))
             .yellow(),
@@ -1035,8 +1138,8 @@ fn dibujar_plan_organizar(f: &mut Frame, t: &Teclado, p: &PlanOrganizar) {
     }
     if let Some((ruta, motivo)) = p.omitidos.first() {
         lineas.push(
-            Line::from(t!(
-                "No se moverán %{n} archivo(s) (p. ej. %{valor}: %{motivo}).",
+            Line::from(plural!(
+                "No se moverá(n) %{n} archivo(s) (p. ej. %{valor}: %{motivo}).",
                 n = p.omitidos.len(),
                 valor = aw_comun::api::nombre_de(ruta),
                 motivo = motivo
@@ -1052,14 +1155,23 @@ fn dibujar_plan_organizar(f: &mut Frame, t: &Teclado, p: &PlanOrganizar) {
     dibujar_dialogo(f, marco, lineas, ancho);
 }
 
-fn dibujar_confirmacion(f: &mut Frame, t: &Teclado, c: &Confirmacion) {
+fn dibujar_confirmacion(f: &mut Frame, app: &App, c: &Confirmacion) {
+    let t = &app.teclado;
     let mut lineas = vec![Line::from(c.titulo.as_str()).bold(), Line::default()];
     lineas.extend(c.lineas.iter().map(|l| Line::from(format!("  {l}")).gray()));
     lineas.push(Line::default());
     lineas.push(
-        Line::from(t!(
-            "Se borran del disco del servidor (con sus subtítulos externos). No se puede deshacer."
-        ))
+        Line::from(if app.qbit_interfaz_web {
+            t!(
+                "Se borra del disco del servidor, con los subtítulos externos, y los torrents que \
+                 se queden sin vídeos se quitan de qBittorrent. No se puede deshacer."
+            )
+        } else {
+            t!(
+                "Se borra del disco del servidor, con los subtítulos externos. No se puede \
+                 deshacer."
+            )
+        })
         .red(),
     );
     let pistas = Pistas::new(t)
@@ -1076,7 +1188,48 @@ fn dibujar_confirmacion(f: &mut Frame, t: &Teclado, c: &Confirmacion) {
 /// Abajo: el último aviso o, si no hay, lo que se puede hacer ahora; y cómo va la
 /// sincronización.
 fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
-    let derecha = Line::from(if app.saliendo() {
+    let derecha = estado_sincronizacion(app, area.width);
+    // Siempre el mismo sitio para lo de la izquierda, diga lo que diga lo de la derecha.
+    let ancho = derecha.width().max(18) as u16;
+    let [izq, der] =
+        Layout::horizontal([Constraint::Min(0), Constraint::Length(ancho)]).areas(area);
+    if let Some(a) = &app.aviso {
+        if ancho_de(&a.texto) + 2 > izq.width.into() {
+            return dibujar_aviso_largo(f, a, area);
+        }
+        let texto = Line::from(format!(" {}", a.texto));
+        f.render_widget(texto.fg(color_aviso(a)), izq);
+    } else {
+        f.render_widget(teclas::barra(app, izq.width), izq);
+    }
+    f.render_widget(derecha.right_aligned(), der);
+}
+
+fn color_aviso(a: &Aviso) -> Color {
+    if a.error { Color::Red } else { Color::Green }
+}
+
+/// Un aviso que no cabe en su sitio: toda la barra para él y, si hace falta, también las líneas
+/// de encima.
+fn dibujar_aviso_largo(f: &mut Frame, a: &Aviso, barra: Rect) {
+    let texto = Paragraph::new(a.texto.as_str())
+        .fg(color_aviso(a))
+        .wrap(Wrap { trim: true });
+    let ancho = barra.width.saturating_sub(2);
+    let maximo = (f.area().height / 2).max(1);
+    let alto = (texto.line_count(ancho) as u16).clamp(1, maximo);
+    let area = Rect {
+        y: barra.bottom().saturating_sub(alto),
+        height: alto,
+        ..barra
+    };
+    f.render_widget(Clear, area);
+    f.render_widget(texto, area.inner(Margin::new(1, 0)));
+}
+
+/// Abajo a la derecha: lo que se está reproduciendo o cómo va tu lista con AniList.
+fn estado_sincronizacion(app: &App, ancho: u16) -> Line<'static> {
+    let estado = if app.saliendo() {
         Span::raw(t!("guardando… ")).yellow()
     } else if let Some((_, ep)) = app.reproduciendo {
         let texto = if ep == 0 {
@@ -1087,28 +1240,34 @@ fn dibujar_barra(f: &mut Frame, app: &App, area: Rect) {
         Span::raw(texto).fg(ACENTO)
     } else if app.mi_lista.cargando || app.mi_lista.enviando > 0 {
         Span::raw(t!("⟳ sincronizando ")).fg(ACENTO)
+    } else if let Some(c) = app.mi_lista.caida() {
+        let que = match c.fallo {
+            Fallo::NoResponde => t!("AniList no responde"),
+            Fallo::PideEsperar => t!("AniList pide esperar"),
+            Fallo::SesionCaducada => t!("sesión caducada"),
+            Fallo::Otro => t!("error de AniList"),
+        };
+        let solo = format!("⚠ {que} ");
+        let texto = match app.num_pendientes() {
+            0 => solo,
+            n => {
+                let con = format!("{solo}· {}", t!("%{n} sin guardar ", n = n));
+                // Que no se coma lo de la izquierda.
+                if ancho_de(&con) * 2 <= ancho.into() {
+                    con
+                } else {
+                    solo
+                }
+            }
+        };
+        Span::raw(texto).red()
     } else if app.num_pendientes() > 0 {
-        Span::raw(t!(
-            "* %{num_pendientes} sin guardar ",
-            num_pendientes = app.num_pendientes()
-        ))
-        .yellow()
+        let n = app.num_pendientes();
+        Span::raw(format!("* {}", t!("%{n} sin guardar ", n = n))).yellow()
     } else {
         Span::raw(t!("✓ sincronizado ")).green()
-    });
-    // Siempre el mismo sitio para lo de la izquierda, diga lo que diga lo de la derecha.
-    let ancho = derecha.width().max(18) as u16;
-    let [izq, der] =
-        Layout::horizontal([Constraint::Min(0), Constraint::Length(ancho)]).areas(area);
-    let izquierda = match &app.aviso {
-        Some(a) => {
-            let color = if a.error { Color::Red } else { Color::Green };
-            Line::from(format!(" {}", a.texto)).fg(color)
-        }
-        None => teclas::barra(app, izq.width),
     };
-    f.render_widget(izquierda, izq);
-    f.render_widget(derecha.right_aligned(), der);
+    Line::from(estado)
 }
 
 #[cfg(test)]
@@ -1164,6 +1323,27 @@ mod tests {
             archivo(2, 10),
         ]);
         app
+    }
+
+    #[test]
+    fn la_seccion_y_la_pestaña_elegidas_se_ven_siempre() {
+        use super::super::app::pruebas::{pantalla, pulsar};
+        for ancho in [160, 80, 60, 40, 30] {
+            let mut app = app();
+            for n in 1..=9 {
+                pulsar(&mut app, KeyCode::Char(char::from_digit(n, 10).unwrap()));
+                let (pestañas, actual) = app.pestañas();
+                let (nombre, n) = &pestañas[actual];
+                let p = pantalla(&mut app, ancho, 20);
+                assert!(p.contains(&format!("{nombre} {n}")), "{ancho}:\n{p}");
+            }
+            for seccion in Seccion::TODAS {
+                app.seccion = seccion;
+                let p = pantalla(&mut app, ancho, 20);
+                let nav = p.lines().next().unwrap();
+                assert!(nav.contains(&*seccion.nombre()), "{ancho}: {nav}");
+            }
+        }
     }
 
     #[test]

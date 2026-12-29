@@ -270,12 +270,8 @@ impl Teclas<'_> {
                 )
                 .en_barra_si(hay, t!("comprobar"));
                 if web {
-                    self.una(
-                        c,
-                        A::Seguir,
-                        t!("descarga automática del anime que se busca"),
-                    )
-                    .en_barra_si(app.torrents.objetivo.is_some(), t!("automática"));
+                    self.una(c, A::Seguir, t!("descarga automática de ese anime"))
+                        .en_barra_si(app.se_puede_seguir(), t!("automática"));
                     self.una(
                         c,
                         A::GestionarAutomaticas,
@@ -664,6 +660,11 @@ pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App, scroll: &mut u16) {
         .map(|(tecla, _)| tecla.width())
         .max()
         .unwrap_or(0);
+    // Lo que hace cada una, en las columnas que quedan: dentro del marco, con su margen, detrás
+    // de la tecla y un hueco. Con un mínimo, aunque se corte.
+    let sangria = 2 + columna + 2;
+    let libre = usize::from(f.area().width).saturating_sub(4 + sangria);
+    let libre = libre.max(12);
     let mut lineas: Vec<Line> = Vec::new();
     for (titulo, filas) in apartados {
         if !lineas.is_empty() {
@@ -672,12 +673,15 @@ pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App, scroll: &mut u16) {
         lineas.push(Line::from(titulo).fg(ACENTO).bold());
         for (tecla, que) in filas {
             let hueco = " ".repeat(columna - tecla.width() + 2);
+            let mut que = en_lineas(&que, libre).into_iter().map(Span::raw);
             lineas.push(Line::from(vec![
                 Span::raw("  "),
                 tecla,
                 Span::raw(hueco),
-                Span::raw(que),
+                que.next().unwrap_or_default(),
             ]));
+            let sangria = Span::raw(" ".repeat(sangria));
+            lineas.extend(que.map(|resto| Line::from(vec![sangria.clone(), resto])));
         }
     }
     let ancho = lineas.iter().map(Line::width).max().unwrap_or(0) as u16 + 4;
@@ -767,6 +771,26 @@ mod tests {
         let p = pantalla(&mut app, 120, 60);
         assert!(p.contains("grupos preferidos"), "{p}");
         assert!(!p.contains("emitido sin ver"), "{p}");
+    }
+
+    #[test]
+    fn la_ayuda_no_se_corta_por_la_derecha() {
+        let mut app = app_con(config_con_servidor());
+        pulsar(&mut app, KeyCode::F(3));
+        pulsar(&mut app, KeyCode::Char('?'));
+        for ancho in [60, 80, 120] {
+            let p = pantalla(&mut app, ancho, 200);
+            let texto = p.replace(['"', '│', '\n'], " ");
+            let texto: Vec<&str> = texto.split_whitespace().collect();
+            let texto = texto.join(" ");
+            for que in [
+                "volver a comprobar los subtítulos (si hace falta, en el vídeo)",
+                "dejar de buscar para un anime; después, quitar la búsqueda",
+                "salir (si está guardando, Ctrl+C otra vez para no esperar)",
+            ] {
+                assert!(texto.contains(que), "{ancho}: falta «{que}»\n{p}");
+            }
+        }
     }
 
     #[test]

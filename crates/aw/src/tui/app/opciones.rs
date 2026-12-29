@@ -6,6 +6,7 @@ use std::borrow::Cow;
 
 use crate::config::{ConfigInterfaz, ConfigReproductor};
 use crate::idioma::Idioma;
+use crate::textos::plural;
 use crate::tui::teclado::{Combo, DEFS, Def, de_fabrica, prohibida};
 use aw_comun::anilist::EstiloTitulo;
 use aw_comun::subs::Exigencia;
@@ -322,7 +323,7 @@ impl App {
             },
             Opcion::Teclas => match self.teclas_cambiadas() {
                 0 => t!("las de fábrica").into(),
-                n => t!("%{n} acción(es) cambiada(s)", n = n).into(),
+                n => plural!("%{n} tecla(s) cambiada(s)", n = n),
             },
         }
     }

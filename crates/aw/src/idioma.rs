@@ -100,7 +100,15 @@ mod traducciones {
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
-                v.extend(re.captures_iter(&codigo).map(|c| desescapar(&c[2])));
+                v.extend(re.captures_iter(&codigo).map(|c| {
+                    let texto = desescapar(&c[2]);
+                    let con_plurales = ["(s)", "(es)"].iter().any(|f| texto.contains(f));
+                    assert!(
+                        !con_plurales || &c[1] == "plural",
+                        "tiene que ser plural!, no t!: {texto}"
+                    );
+                    texto
+                }));
             }
         }
     }
@@ -179,13 +187,8 @@ mod traducciones {
             "Deletion cancelled"
         );
         assert_eq!(
-            rust_i18n::t!(
-                "Borrados %{n} archivo(s), %{valor} liberados",
-                locale = "en",
-                n = 2,
-                valor = "1 GB"
-            ),
-            "Deleted 2 file(s), 1 GB freed"
+            rust_i18n::t!("«%{titulo}»: sin nota", locale = "en", titulo = "Lain"),
+            "“Lain”: no score"
         );
     }
 }
