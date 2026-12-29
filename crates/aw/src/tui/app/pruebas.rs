@@ -41,6 +41,13 @@ pub fn pulsar(app: &mut App, codigo: KeyCode) {
     app.evento(Event::Key(codigo.into()));
 }
 
+/// Pulsa las letras de ese texto, una a una.
+pub fn escribir(app: &mut App, texto: &str) {
+    for c in texto.chars() {
+        pulsar(app, KeyCode::Char(c));
+    }
+}
+
 /// Pulsa Ctrl + esa letra.
 pub fn pulsar_ctrl(app: &mut App, c: char) {
     app.evento(Event::Key(KeyEvent::new(

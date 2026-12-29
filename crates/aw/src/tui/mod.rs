@@ -52,7 +52,11 @@ pub async fn ejecutar(sesion: Sesion, config: Config) -> Result<()> {
     let sin_guardar = app.cerrar();
     if sin_guardar > 0 {
         eprintln!(
-            "{sin_guardar} cambio(s) no se pudieron enviar a AniList; se reintentará al abrir aw."
+            "{}",
+            t!(
+                "%{n} cambio(s) no se pudieron enviar a AniList; se reintentará al abrir aw.",
+                n = sin_guardar
+            )
         );
     }
     resultado

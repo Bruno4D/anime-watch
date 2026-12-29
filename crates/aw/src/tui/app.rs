@@ -26,15 +26,21 @@ use crate::reproductor;
 use crate::servidor::{self, Descargados, Servidor};
 use crate::sincro::{Deshecho, Guardado, MiLista};
 use crate::tui::campo::{Campo, Edicion};
-use crate::tui::teclado::{Accion, Contexto, Teclado};
+use crate::tui::teclado::{Accion, Combo, Contexto, Teclado};
 
 mod biblioteca;
 mod borrado;
 mod buscar;
+mod busqueda;
 mod calendario;
 mod ficha;
+mod filas;
+mod filtros;
+#[cfg(test)]
+mod galeria;
 mod lista;
 mod opciones;
+mod orden;
 #[cfg(test)]
 pub(crate) mod pruebas;
 mod reproduccion;
@@ -42,18 +48,22 @@ mod torrents;
 
 pub use biblioteca::{PasoVinculo, PestañaBiblioteca, Vinculo, VistaBiblioteca};
 pub use borrado::Confirmacion;
-pub use buscar::{
-    EditorFiltros, FilaFiltro, Selector, VistaBuscar, descripcion_orden, elegida, excluida,
-    nombre_orden, nombre_temporada, texto_nota_minima, texto_tramo_episodios,
-};
+pub use buscar::VistaBuscar;
+pub use busqueda::{Antes, Capa};
 pub use calendario::{SituacionEpisodio, VistaCalendario};
 pub use ficha::VistaFicha;
-pub use lista::{Grupo, Orden, VistaLista};
-pub use opciones::{Conexion, EditorTeclas, Opcion, VistaOpciones};
+use filas::mover_lista;
+pub use filtros::{
+    EditorFiltros, FilaFiltro, Selector, elegida, excluida, nombre_temporada, texto_nota_minima,
+    texto_tramo_episodios,
+};
+pub use lista::{Grupo, VistaLista};
+pub use opciones::{Conexion, Opcion, VistaOpciones};
+pub use orden::Orden;
 pub use reproduccion::ElegirEpisodio;
 pub use torrents::{
-    ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, GestorAutomaticas, OrdenTorrents,
-    VistaTorrents, etiqueta_subs,
+    ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, GestorAutomaticas, VistaTorrents,
+    etiqueta_subs,
 };
 
 /// Tiempo máximo esperando a que terminen los envíos al salir.
@@ -107,7 +117,7 @@ pub enum EstadoServidor {
 }
 
 /// Secciones de la barra de navegación superior.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Seccion {
     Lista,
@@ -138,22 +148,62 @@ impl Seccion {
             Seccion::Opciones => t!("Opciones"),
         }
     }
+
+    /// Sus teclas.
+    pub fn contexto(self) -> Contexto {
+        match self {
+            Seccion::Lista => Contexto::Lista,
+            Seccion::Biblioteca => Contexto::Biblioteca,
+            Seccion::Torrents => Contexto::Torrents,
+            Seccion::Buscar => Contexto::Buscar,
+            Seccion::Calendario => Contexto::Calendario,
+            Seccion::Opciones => Contexto::Opciones,
+        }
+    }
+
+    /// ¿Es cada fila de un anime? Ahí valen también las teclas de un anime. (En Torrents, no:
+    /// son de lo que se puede hacer con un torrent.)
+    pub fn de_animes(self) -> bool {
+        !matches!(self, Seccion::Torrents | Seccion::Opciones)
+    }
+}
+
+/// Lo que se sabe de un anime, esté en tu lista o no.
+struct DatosAnime {
+    /// El título de tu cuenta: el de las carpetas, las búsquedas y lo que se manda al servidor.
+    titulo: String,
+    /// El que se muestra (según Opciones).
+    visible: String,
+    romaji: Option<String>,
+    episodios: Option<u32>,
+}
+
+impl DatosAnime {
+    fn de(t: &anilist::Titulo, episodios: Option<u32>) -> Self {
+        Self {
+            titulo: t.preferido.clone(),
+            visible: t.visible().to_string(),
+            romaji: t.romaji.clone(),
+            episodios,
+        }
+    }
 }
 
 /// La ventana de la nota.
 pub struct Puntuando {
     pub media_id: u64,
-    pub texto: String,
+    pub nota: Campo,
     /// Se abre sola porque acabas de terminar el anime.
     pub terminado: bool,
 }
 
 pub enum Modo {
     Normal,
-    Filtro,
+    /// Escribiendo en la línea de búsqueda de la sección.
+    Buscando(Box<Antes>),
     Estado(ListState),
+    /// Elegir el orden de la tabla de la sección.
     Orden(ListState),
-    OrdenTorrents(ListState),
     Grupos(Box<EditorGrupos>),
     Organizar(Box<PlanOrganizar>),
     Puntuacion(Puntuando),
@@ -166,7 +216,8 @@ pub enum Modo {
     Filtros(Box<EditorFiltros>),
     /// Elegir qué episodio descargado ver.
     Episodios(Box<ElegirEpisodio>),
-    Ayuda,
+    /// La ayuda, desde qué línea.
+    Ayuda(u16),
 }
 
 pub enum Carga<T> {
@@ -200,6 +251,8 @@ pub struct App {
     pub torrents: VistaTorrents,
     pub buscar: VistaBuscar,
     pub calendario: VistaCalendario,
+    /// La ficha abierta en cada sección.
+    abiertas: HashMap<Seccion, VistaFicha>,
 
     // Configuración
     config_descargas: config::ConfigDescargas,
@@ -285,6 +338,7 @@ impl App {
             torrents: VistaTorrents::default(),
             buscar: VistaBuscar::default(),
             calendario: VistaCalendario::default(),
+            abiertas: HashMap::new(),
             config_descargas: config.descargas,
             modo: Modo::Normal,
             fichas: HashMap::new(),
@@ -347,9 +401,28 @@ impl App {
             self.config_reproductor.retroceso,
             self.config_reproductor.olvidar_dias,
         );
-        self.ajustar_seleccion();
+        self.primera_fila(Seccion::Lista);
         self.ir_a(self.config_interfaz.seccion);
         self
+    }
+
+    pub fn tiene_servidor(&self) -> bool {
+        self.servidor.is_some()
+    }
+
+    /// Lo mismo, pero si no lo hay dice qué hacer.
+    fn hay_servidor(&mut self) -> bool {
+        if self.servidor.is_none() {
+            self.avisar_error(
+                t!("No hay servidor: configúralo con `aw configurar` o `aw vincular`").into(),
+            );
+        }
+        self.servidor.is_some()
+    }
+
+    /// ¿Se ve una sección que no sirve de nada sin servidor, y no lo hay?
+    pub fn falta_servidor(&self) -> bool {
+        matches!(self.seccion, Seccion::Biblioteca | Seccion::Torrents) && !self.tiene_servidor()
     }
 
     // ---------- consultas para la vista ----------
@@ -518,9 +591,7 @@ impl App {
     pub fn recibir(&mut self, msg: Mensaje) {
         match msg {
             Mensaje::Lista(Ok(entradas)) => {
-                let id_sel = self.seleccionada().map(|e| e.media.id);
-                self.mi_lista.recibida(entradas);
-                self.reseleccionar(id_sel);
+                self.conservando_fila(Seccion::Lista, |app| app.mi_lista.recibida(entradas));
                 if matches!(self.calendario.datos, Some(Carga::Cargando)) {
                     self.pedir_calendario();
                 }
@@ -588,9 +659,10 @@ impl App {
     }
 
     fn guardado(&mut self, id: u64, cambios: Cambios, r: Result<Entrada, anilist::Error>) {
-        let id_sel = self.seleccionada().map(|e| e.media.id);
-        match self.mi_lista.guardado(id, cambios, r) {
-            Guardado::Hecho => self.reseleccionar(id_sel),
+        let hecho =
+            self.conservando_fila(Seccion::Lista, |app| app.mi_lista.guardado(id, cambios, r));
+        match hecho {
+            Guardado::Hecho => {}
             Guardado::Quitar(entrada) => self.quitar_entrada(entrada),
             Guardado::Rechazado(e) => {
                 self.avisar_error(t!("AniList rechazó el cambio: %{e}", e = e).into());
@@ -608,16 +680,18 @@ impl App {
 
     // ---------- cambios ----------
 
-    /// Anime sobre el que actúan las teclas: el de la ficha abierta, el resultado de búsqueda
-    /// seleccionado o el seleccionado en la lista. Puede no estar en tu lista.
-    fn media_objetivo(&self) -> Option<u64> {
-        match self.ficha() {
-            Some(f) => Some(f.media_id),
-            None if self.seccion == Seccion::Buscar => self.buscar.seleccionado().map(|r| r.id),
-            None if self.seccion == Seccion::Calendario => {
-                self.calendario.seleccionado().map(|p| p.media_id)
-            }
-            None => self.seleccionada().map(|e| e.media.id),
+    /// Anime sobre el que actúan las teclas: el de la ficha abierta o el de la fila elegida.
+    /// Puede no estar en tu lista.
+    pub fn media_objetivo(&self) -> Option<u64> {
+        if let Some(f) = self.ficha() {
+            return Some(f.media_id);
+        }
+        match self.seccion {
+            Seccion::Lista => self.seleccionada().map(|e| e.media.id),
+            Seccion::Biblioteca => self.archivo_seleccionado()?.media_id,
+            Seccion::Buscar => self.buscar.seleccionado().map(|r| r.id),
+            Seccion::Calendario => self.programado_seleccionado().map(|p| p.media_id),
+            Seccion::Torrents | Seccion::Opciones => None,
         }
     }
 
@@ -627,17 +701,85 @@ impl App {
         self.mi_lista.entradas.iter().position(|e| e.media.id == id)
     }
 
-    /// ¿Está en tu lista el anime sobre el que actúan las teclas?
-    pub fn objetivo_en_lista(&self) -> bool {
-        self.objetivo().is_some()
+    /// Lo que tienes en tu lista del anime sobre el que actúan las teclas.
+    pub fn entrada_objetivo(&self) -> Option<&Entrada> {
+        self.entrada(self.media_objetivo()?)
+    }
+
+    /// Título del anime sobre el que actúan las teclas.
+    pub fn titulo_objetivo(&self) -> String {
+        self.media_objetivo()
+            .map_or_else(String::new, |id| self.titulo_visible(id))
+    }
+
+    /// Lo mismo que `media_objetivo`, pero si no hay ninguno dice por qué.
+    fn media_o_aviso(&mut self) -> Option<u64> {
+        let id = self.media_objetivo();
+        if id.is_none()
+            && self.seccion == Seccion::Biblioteca
+            && self.archivo_seleccionado().is_some()
+        {
+            self.avisar_error(t!("Este archivo no está vinculado a ningún anime").into());
+        }
+        id
+    }
+
+    /// Lo mismo que `objetivo`, pero si no está en tu lista lo dice.
+    fn objetivo_o_aviso(&mut self) -> Option<usize> {
+        self.media_o_aviso()?;
+        let i = self.objetivo();
+        if i.is_none() {
+            self.avisar_error(t!("Este anime no está en tu lista").into());
+        }
+        i
+    }
+
+    /// Lo que se sabe de un anime: por tu lista, su ficha, los resultados de Buscar o, si no,
+    /// lo que diga la biblioteca.
+    fn datos_anime(&self, media_id: u64) -> Option<DatosAnime> {
+        if let Some(e) = self.entrada(media_id) {
+            return Some(DatosAnime::de(&e.media.titulo, e.media.episodios));
+        }
+        if let Some(Carga::Lista(f)) = self.fichas.get(&media_id) {
+            return Some(DatosAnime::de(&f.titulo, f.episodes));
+        }
+        if let Some(r) = self.buscar.resultados.iter().find(|r| r.id == media_id) {
+            return Some(DatosAnime::de(&r.titulo, r.episodes));
+        }
+        let titulo = self
+            .archivos
+            .iter()
+            .filter(|a| a.media_id == Some(media_id))
+            .find_map(|a| a.titulo_anime.clone())?;
+        Some(DatosAnime {
+            visible: titulo.clone(),
+            titulo,
+            romaji: None,
+            episodios: None,
+        })
+    }
+
+    /// Título de un anime tal como se muestra, esté o no en tu lista.
+    pub fn titulo_visible(&self, media_id: u64) -> String {
+        self.titulo_visible_o(media_id, &t!("anime %{id}", id = media_id))
+    }
+
+    /// Lo mismo; si no se sabe nada de él, `si_no`.
+    pub fn titulo_visible_o(&self, media_id: u64, si_no: &str) -> String {
+        self.datos_anime(media_id)
+            .map_or_else(|| si_no.to_string(), |d| d.visible)
     }
 
     fn sumar_progreso(&mut self, delta: i64) {
-        let Some(id) = self.objetivo().map(|i| self.mi_lista.entradas[i].media.id) else {
-            return self.avisar_error(t!("Este anime no está en tu lista").into());
+        let Some(i) = self.objetivo_o_aviso() else {
+            return;
         };
-        let antes = self.entrada(id).map(|e| e.estado);
-        if let Some(c) = self.mi_lista.sumar_progreso(id, delta)
+        let e = &self.mi_lista.entradas[i];
+        let (id, antes) = (e.media.id, Some(e.estado));
+        // El cambio de estado puede sacarla de la pestaña.
+        let cambio =
+            self.conservando_fila(Seccion::Lista, |app| app.mi_lista.sumar_progreso(id, delta));
+        if let Some(c) = cambio
             && let Some(estado) = c.estado
         {
             self.avisar(
@@ -648,7 +790,6 @@ impl App {
                 )
                 .into(),
             );
-            self.ajustar_seleccion();
             self.ofrecer_nota(id, antes);
         }
     }
@@ -660,16 +801,14 @@ impl App {
         };
         let antes = self.entrada(id).map(|e| e.estado);
         let en_lista = antes.is_some();
-        let datos = self.datos_anime(id);
-        let episodios = datos.as_ref().and_then(|d| d.episodios);
-        if self
-            .mi_lista
-            .cambiar_estado(id, estado, episodios)
-            .is_none()
-        {
+        let episodios = self.datos_anime(id).and_then(|d| d.episodios);
+        let cambio = self.conservando_fila(Seccion::Lista, |app| {
+            app.mi_lista.cambiar_estado(id, estado, episodios)
+        });
+        if cambio.is_none() {
             return;
         }
-        let titulo = datos.map_or_else(|| t!("anime %{id}", id = id).into(), |d| d.titulo);
+        let titulo = self.titulo_visible(id);
         if en_lista {
             self.avisar(
                 t!(
@@ -679,7 +818,6 @@ impl App {
                 )
                 .into(),
             );
-            self.ajustar_seleccion();
             self.ofrecer_nota(id, antes);
         } else {
             self.avisar(
@@ -717,7 +855,7 @@ impl App {
         {
             self.modo = Modo::Puntuacion(Puntuando {
                 media_id,
-                texto: String::new(),
+                nota: Campo::default(),
                 terminado: true,
             });
         }
@@ -725,8 +863,8 @@ impl App {
 
     /// Deshace el último cambio de episodio, estado o nota.
     fn deshacer(&mut self) {
-        let id_sel = self.seleccionada().map(|e| e.media.id);
-        let texto = match self.mi_lista.deshacer() {
+        let hecho = self.conservando_fila(Seccion::Lista, |app| app.mi_lista.deshacer());
+        let texto = match hecho {
             None => return self.avisar_error(t!("No hay nada que deshacer").into()),
             Some(Deshecho::Valores {
                 titulo,
@@ -752,9 +890,7 @@ impl App {
                 if let Some(entrada) = borrar {
                     self.quitar_entrada(entrada);
                 }
-                let titulo = titulo
-                    .or_else(|| self.datos_anime(media_id).map(|d| d.titulo))
-                    .unwrap_or_else(|| t!("anime %{id}", id = media_id).into());
+                let titulo = titulo.unwrap_or_else(|| self.titulo_visible(media_id));
                 t!(
                     "Deshecho: «%{titulo}» se quita de tu lista",
                     titulo = titulo
@@ -763,7 +899,6 @@ impl App {
             }
         };
         self.avisar(texto);
-        self.reseleccionar(id_sel);
     }
 
     fn cambiar_seccion(&mut self, delta: isize) {
@@ -778,6 +913,7 @@ impl App {
     fn ir_a(&mut self, seccion: Seccion) {
         self.seccion = seccion;
         match seccion {
+            Seccion::Biblioteca => self.entrar_en_biblioteca(),
             Seccion::Buscar => self.entrar_en_buscar(),
             Seccion::Calendario => self.entrar_en_calendario(),
             _ => {}
@@ -823,14 +959,18 @@ impl App {
         }
         match std::mem::replace(&mut self.modo, Modo::Normal) {
             Modo::Normal => self.tecla_normal(tecla),
-            Modo::Ayuda => {} // cualquier tecla cierra la ayuda
-            Modo::Filtro => self.tecla_filtro(tecla),
+            // Las de moverse, la mueven; cualquier otra la cierra.
+            Modo::Ayuda(scroll) => {
+                if let Some(d) = self.teclado.desplazamiento(&tecla) {
+                    self.modo = Modo::Ayuda(desplazar(scroll, d));
+                }
+            }
+            Modo::Buscando(antes) => self.tecla_buscando(tecla, antes),
             Modo::Estado(estado) => self.tecla_estado(tecla, estado),
             Modo::Orden(lista) => self.tecla_orden(tecla, lista),
-            Modo::OrdenTorrents(lista) => self.tecla_orden_torrents(tecla, lista),
             Modo::Grupos(ed) => self.tecla_grupos(tecla, ed),
             Modo::Organizar(p) => self.tecla_organizar(tecla, *p),
-            Modo::Puntuacion(texto) => self.tecla_puntuacion(tecla, texto),
+            Modo::Puntuacion(p) => self.tecla_puntuacion(tecla, p),
             Modo::Vincular(v) => self.tecla_vincular(tecla, v),
             Modo::Confirmar(c) => self.tecla_confirmar(tecla, *c),
             Modo::Descargar(c) => self.tecla_descargar(tecla, *c),
@@ -851,49 +991,74 @@ impl App {
     }
 
     fn tecla_normal(&mut self, t: KeyEvent) {
-        // Escribiendo una búsqueda, todas las teclas son texto.
-        if self.seccion == Seccion::Torrents && self.torrents.editando {
-            return self.tecla_torrents(t);
-        }
-        if self.seccion == Seccion::Buscar && self.buscar.editando && self.ficha().is_none() {
-            return self.tecla_buscar(t);
-        }
+        // En Opciones hay un campo de texto y un editor de teclas: ahí todas son suyas.
         if self.seccion == Seccion::Opciones
             && (self.opciones.editando.is_some() || self.opciones.teclas.is_some())
         {
             return self.tecla_opciones(t);
         }
-        // Teclas globales
-        match self.teclado.accion(Contexto::Global, &t) {
-            Some(Accion::SeccionSiguiente) => return self.cambiar_seccion(1),
-            Some(Accion::SeccionAnterior) => return self.cambiar_seccion(-1),
-            Some(Accion::IrLista) => return self.ir_a(Seccion::Lista),
-            Some(Accion::IrBiblioteca) => return self.ir_a(Seccion::Biblioteca),
-            Some(Accion::IrTorrents) => return self.ir_a(Seccion::Torrents),
-            Some(Accion::IrBuscar) => return self.ir_a(Seccion::Buscar),
-            Some(Accion::IrCalendario) => return self.ir_a(Seccion::Calendario),
-            Some(Accion::IrOpciones) => return self.ir_a(Seccion::Opciones),
-            Some(Accion::Ayuda) => return self.modo = Modo::Ayuda,
-            Some(Accion::Deshacer) => return self.deshacer(),
-            _ => {}
-        }
-        match self.seccion {
-            Seccion::Lista | Seccion::Torrents | Seccion::Buscar | Seccion::Calendario
-                if self.ficha().is_some() =>
-            {
-                self.tecla_ficha(t)
-            }
-            Seccion::Lista => self.tecla_lista(t),
-            Seccion::Biblioteca => self.tecla_biblioteca(t),
-            Seccion::Torrents => self.tecla_torrents(t),
-            Seccion::Buscar => self.tecla_buscar(t),
-            Seccion::Calendario => self.tecla_calendario(t),
-            Seccion::Opciones => self.tecla_opciones(t),
+        if let Some(a) = self.teclado.accion(Contexto::Global, &t) {
+            self.accion_global(a);
+        } else if self.ficha().is_some() {
+            self.tecla_ficha(t);
+        } else if self.seccion == Seccion::Opciones {
+            self.tecla_opciones(t);
+        } else {
+            self.tecla_seccion(t);
         }
     }
 
-    /// Teclas que funcionan igual en la lista y en la ficha.
-    fn tecla_entrada(&mut self, t: KeyEvent) -> bool {
+    fn accion_global(&mut self, a: Accion) {
+        match a {
+            Accion::SeccionSiguiente => self.cambiar_seccion(1),
+            Accion::SeccionAnterior => self.cambiar_seccion(-1),
+            Accion::IrLista => self.ir_a(Seccion::Lista),
+            Accion::IrBiblioteca => self.ir_a(Seccion::Biblioteca),
+            Accion::IrTorrents => self.ir_a(Seccion::Torrents),
+            Accion::IrBuscar => self.ir_a(Seccion::Buscar),
+            Accion::IrCalendario => self.ir_a(Seccion::Calendario),
+            Accion::IrOpciones => self.ir_a(Seccion::Opciones),
+            Accion::Ayuda => self.modo = Modo::Ayuda(0),
+            Accion::Deshacer => self.deshacer(),
+            _ => {}
+        }
+    }
+
+    /// Las secciones con una tabla: lo común a todas y, lo demás, cada una lo suyo. Sus teclas
+    /// van antes que las de un anime: «p» en la Biblioteca es ese archivo, y no el siguiente.
+    fn tecla_seccion(&mut self, t: KeyEvent) {
+        match t.code {
+            // Quita la búsqueda, los filtros…, de una cosa en una.
+            KeyCode::Esc => return self.quitar_capa(),
+            KeyCode::Char(c @ '1'..='9') if t.modifiers.is_empty() => {
+                return self.ir_a_la_pestaña(c as usize - '1' as usize);
+            }
+            _ => {}
+        }
+        match self.teclado.accion(self.seccion.contexto(), &t) {
+            Some(Accion::Salir) => self.salir(),
+            Some(Accion::Buscar) => self.empezar_busqueda(),
+            Some(Accion::Orden) => self.abrir_ordenes(),
+            Some(a) => match self.seccion {
+                Seccion::Lista => self.accion_lista(a),
+                Seccion::Biblioteca => self.accion_biblioteca(a),
+                Seccion::Torrents => self.accion_torrents(a),
+                Seccion::Buscar => self.accion_buscar(a),
+                Seccion::Calendario => self.accion_calendario(a),
+                Seccion::Opciones => {}
+            },
+            None if self.seccion.de_animes() && self.tecla_anime(t) => {}
+            None => {
+                if let Some(d) = self.teclado.desplazamiento(&t) {
+                    self.mover_seleccion(d);
+                }
+            }
+        }
+    }
+
+    /// Teclas de un anime: las mismas con la ficha abierta que en cualquier tabla de anime.
+    /// ¿Era una de ellas?
+    fn tecla_anime(&mut self, t: KeyEvent) -> bool {
         let Some(accion) = self.teclado.accion(Contexto::Anime, &t) else {
             return false;
         };
@@ -902,28 +1067,30 @@ impl App {
             Accion::EpisodioAnterior => self.sumar_progreso(-1),
             Accion::CambiarEstado => {
                 // Si no está en tu lista, el menú sirve para añadirlo (por defecto, Pendiente).
-                let estado = match self.objetivo() {
-                    Some(i) => Some(self.mi_lista.entradas[i].estado),
-                    None => self.media_objetivo().map(|_| Estado::Planning),
-                };
-                if let Some(estado) = estado {
+                if self.media_o_aviso().is_some() {
+                    let estado = self
+                        .objetivo()
+                        .map_or(Estado::Planning, |i| self.mi_lista.entradas[i].estado);
                     let pos = Estado::TODOS.iter().position(|&s| s == estado);
                     self.modo = Modo::Estado(ListState::default().with_selected(pos));
                 }
             }
             Accion::Puntuar => {
-                if let Some(i) = self.objetivo() {
+                if let Some(i) = self.objetivo_o_aviso() {
                     let e = &self.mi_lista.entradas[i];
-                    let actual = entradas::texto_puntuacion(e);
+                    let nota = match e.puntuacion {
+                        n if n > 0.0 => entradas::texto_puntuacion(e),
+                        _ => String::new(),
+                    };
                     self.modo = Modo::Puntuacion(Puntuando {
                         media_id: e.media.id,
-                        texto: if actual == "-" { String::new() } else { actual },
+                        nota: Campo::con_valor(nota),
                         terminado: false,
                     });
                 }
             }
             Accion::AbrirAnilist => {
-                if let Some(id) = self.media_objetivo() {
+                if let Some(id) = self.media_o_aviso() {
                     crate::abrir_url(&format!("https://anilist.co/anime/{id}"));
                 }
             }
@@ -934,61 +1101,11 @@ impl App {
             Accion::Reproducir => self.reproducir_siguiente(),
             Accion::GestionarEpisodios => self.elegir_episodio(),
             Accion::BorrarVistos => self.borrar_vistos(),
-            Accion::BorrarAnime => self.borrar_anime_seleccionado(),
+            Accion::BorrarAnime => self.borrar_anime_elegido(),
             Accion::BuscarTorrents => self.buscar_torrents_de(),
             _ => return false,
         }
         true
-    }
-
-    /// Texto del filtro de la sección actual (la lista y la biblioteca tienen el suyo).
-    pub fn filtro_actual(&self) -> &Campo {
-        match self.seccion {
-            Seccion::Biblioteca => &self.biblioteca.filtro,
-            _ => &self.lista.filtro,
-        }
-    }
-
-    fn filtro_actual_mut(&mut self) -> &mut Campo {
-        match self.seccion {
-            Seccion::Biblioteca => &mut self.biblioteca.filtro,
-            _ => &mut self.lista.filtro,
-        }
-    }
-
-    fn tecla_filtro(&mut self, t: KeyEvent) {
-        // Moverse por la lista sin dejar de escribir el filtro.
-        if let Some(d) = self.teclado.desplazamiento_escribiendo(&t) {
-            self.modo = Modo::Filtro;
-            match self.seccion {
-                Seccion::Biblioteca => {
-                    let n = self.archivos_visibles().len();
-                    mover(&mut self.biblioteca.tabla, n, d);
-                }
-                _ => self.mover(d),
-            }
-            return;
-        }
-        let teclado = self.teclado.clone();
-        if t.code == KeyCode::Esc {
-            self.filtro_actual_mut().clear();
-        } else if teclado.accion(Contexto::Escribiendo, &t) != Some(Accion::Confirmar) {
-            self.modo = Modo::Filtro;
-            if self.filtro_actual_mut().tecla(&t, &teclado) != Edicion::Cambiado {
-                return;
-            }
-        }
-        match self.seccion {
-            Seccion::Biblioteca => {
-                self.biblioteca.tabla.select(None);
-                *self.biblioteca.tabla.offset_mut() = 0;
-                self.ajustar_seleccion_biblioteca();
-            }
-            _ => {
-                self.lista.tabla.select(None);
-                self.ajustar_seleccion();
-            }
-        }
     }
 
     fn tecla_estado(&mut self, t: KeyEvent, mut lista: ListState) {
@@ -1003,46 +1120,25 @@ impl App {
         if t.code == KeyCode::Esc {
             return;
         }
-        match self.teclado.accion(Contexto::Escribiendo, &t) {
+        if self.teclado.accion(Contexto::Escribiendo, &t) == Some(Accion::Confirmar) {
             // Intro sin escribir nada al terminar un anime: sin nota, como Esc.
-            Some(Accion::Confirmar) if p.terminado && p.texto.trim().is_empty() => return,
-            Some(Accion::Confirmar) => return self.cambiar_puntuacion(p.media_id, &p.texto),
-            _ if self.teclado.accion(Contexto::Campo, &t) == Some(Accion::BorrarAtras) => {
-                p.texto.pop();
+            if !(p.terminado && p.nota.trim().is_empty()) {
+                self.cambiar_puntuacion(p.media_id, &p.nota);
             }
-            _ => {
-                if let KeyCode::Char(c) = t.code
-                    && (c.is_ascii_digit() || c == '.' || c == ',')
-                    && p.texto.len() < 4
-                {
-                    p.texto.push(c);
-                }
-            }
+            return;
         }
+        p.nota.tecla_de(&t, &self.teclado, 4, |c| {
+            c.is_ascii_digit() || c == '.' || c == ','
+        });
         self.modo = Modo::Puntuacion(p);
     }
 }
 
-/// Deja la selección de una tabla de `n` filas dentro de los límites (la primera si no había).
-fn ajustar(tabla: &mut TableState, n: usize) {
-    match (n, tabla.selected()) {
-        (0, _) => tabla.select(None),
-        (_, None) => tabla.select(Some(0)),
-        (_, Some(s)) if s >= n => tabla.select(Some(n - 1)),
-        _ => {}
-    }
-}
-
-/// Mueve la selección de una tabla de `n` filas `delta` posiciones, sin salirse. Devuelve la
-/// nueva posición.
-fn mover(tabla: &mut TableState, n: usize, delta: isize) -> Option<usize> {
-    if n == 0 {
-        return None;
-    }
-    let actual = tabla.selected().unwrap_or(0).min(n - 1);
-    let nuevo = actual.saturating_add_signed(delta).min(n - 1);
-    tabla.select(Some(nuevo));
-    Some(nuevo)
+/// Mueve un texto `delta` líneas. Por abajo, el límite se le pone al dibujarlo: depende de lo
+/// que ocupe.
+fn desplazar(scroll: u16, delta: isize) -> u16 {
+    let scroll = usize::from(scroll).saturating_add_signed(delta);
+    scroll.min(u16::MAX.into()) as u16
 }
 
 enum Menu {
@@ -1051,7 +1147,7 @@ enum Menu {
     Cancelado,
 }
 
-/// Navegación común de los menús emergentes (arriba/abajo, número, elegir, Esc o cancelar).
+/// Navegación común de los menús emergentes (moverse, número, elegir, Esc o cancelar).
 fn tecla_menu(teclado: &Teclado, t: KeyEvent, lista: &mut ListState, n: usize) -> Menu {
     let actual = lista.selected().unwrap_or(0);
     if t.code == KeyCode::Esc {
@@ -1067,8 +1163,8 @@ fn tecla_menu(teclado: &Teclado, t: KeyEvent, lista: &mut ListState, n: usize) -
     {
         return Menu::Elegido(c as usize - '1' as usize);
     }
-    if let Some(d) = teclado.arriba_abajo(&t) {
-        lista.select(Some(actual.saturating_add_signed(d).min(n - 1)));
+    if let Some(d) = teclado.desplazamiento(&t) {
+        mover_lista(lista, n, d);
     }
     Menu::Abierto
 }

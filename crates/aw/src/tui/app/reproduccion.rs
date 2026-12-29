@@ -23,19 +23,17 @@ pub struct OpcionEpisodio {
 }
 
 impl App {
-    /// Abre el menú con los episodios en el servidor del anime seleccionado (o de la ficha).
+    /// Abre el menú con los episodios en el servidor del anime de la fila elegida (o de la
+    /// ficha), esté o no en tu lista.
     pub(super) fn elegir_episodio(&mut self) {
-        let Some(i) = self.objetivo() else {
-            return self.avisar_error(t!("Este anime no está en tu lista").into());
+        let Some(id) = self.media_o_aviso() else {
+            return;
         };
-        if self.servidor.is_none() {
-            return self.avisar_error(
-                t!("No hay servidor configurado: añade [servidor] a ~/.config/aw/config.toml")
-                    .into(),
-            );
+        if !self.hay_servidor() {
+            return;
         }
-        let e = &self.mi_lista.entradas[i];
-        let (id, titulo, progreso) = (e.media.id, e.media.titulo.visible().to_string(), e.progreso);
+        let titulo = self.titulo_visible(id);
+        let progreso = self.entrada(id).map_or(0, |e| e.progreso);
         let Some(eps) = self.descargados.get(&id).filter(|m| !m.is_empty()) else {
             return self.avisar_error(
                 t!(
@@ -118,35 +116,36 @@ impl App {
             }
             _ => {
                 if let Some(d) = self.teclado.desplazamiento(&t) {
-                    let actual = m.lista.selected().unwrap_or(0);
-                    m.lista
-                        .select(Some(actual.saturating_add_signed(d).min(n - 1)));
+                    mover_lista(&mut m.lista, n, d);
                 }
                 self.modo = Modo::Episodios(m);
             }
         }
     }
 
-    /// Reproduce el siguiente episodio por ver del anime seleccionado (o de la ficha abierta).
+    /// Reproduce el siguiente episodio por ver del anime de la fila elegida (o de la ficha).
     pub(super) fn reproducir_siguiente(&mut self) {
-        let Some(i) = self.objetivo() else {
-            return self.avisar_error(t!("Este anime no está en tu lista").into());
+        let Some(i) = self.objetivo_o_aviso() else {
+            return;
         };
         let e = &self.mi_lista.entradas[i];
-        let (id, titulo) = (e.media.id, e.media.titulo.visible().to_string());
         // Si ya está completado, «siguiente» es volver a empezar.
         let ep = if e.estado == Estado::Completed {
             1
         } else {
             e.progreso + 1
         };
-        if self.servidor.is_none() {
-            return self.avisar_error(
-                t!("No hay servidor configurado: añade [servidor] a ~/.config/aw/config.toml")
-                    .into(),
-            );
+        self.reproducir_episodio(e.media.id, ep, true);
+    }
+
+    /// Reproduce un episodio de ese anime, si está en el servidor.
+    pub(super) fn reproducir_episodio(&mut self, media_id: u64, ep: u32, seguidos: bool) {
+        if !self.hay_servidor() {
+            return;
         }
-        let Some(archivo) = self.descargados.get(&id).and_then(|m| m.get(&ep)).cloned() else {
+        let titulo = self.titulo_visible(media_id);
+        let eps = self.descargados.get(&media_id);
+        let Some(archivo) = eps.and_then(|m| m.get(&ep)).cloned() else {
             return self.avisar_error(
                 t!(
                     "El episodio %{ep} de «%{titulo}» no está en el servidor",
@@ -156,14 +155,19 @@ impl App {
                 .into(),
             );
         };
-        self.reproducir_lista(&archivo, id, ep, &titulo, true);
+        self.reproducir_lista(&archivo, media_id, ep, &titulo, seguidos);
     }
 
     /// Reproduce un archivo concreto como episodio `ep` del anime `media_id` y, si aún no lo has
     /// visto, detrás los siguientes.
     pub(super) fn reproducir(&mut self, archivo: &Archivo, media_id: u64, ep: u32, titulo: &str) {
-        let sin_ver = media_id != 0 && self.entrada(media_id).is_none_or(|e| ep > e.progreso);
-        self.reproducir_lista(archivo, media_id, ep, titulo, sin_ver);
+        let seguidos = media_id != 0 && self.sin_ver(media_id, ep);
+        self.reproducir_lista(archivo, media_id, ep, titulo, seguidos);
+    }
+
+    /// ¿Te falta por ver ese episodio?
+    pub(super) fn sin_ver(&self, media_id: u64, ep: u32) -> bool {
+        self.entrada(media_id).is_none_or(|e| ep > e.progreso)
     }
 
     /// Los episodios que se pasan al reproductor: `ep` y, si `seguidos`, los que haya detrás.
@@ -293,12 +297,12 @@ impl App {
 
     /// Pone el progreso en `episodio` si estaba por debajo (con los cambios de estado automáticos).
     fn marcar_visto(&mut self, media_id: u64, episodio: u32) {
-        // Antes de cambiar nada: el cambio de estado puede sacarla de la pestaña.
-        let id_sel = self.seleccionada().map(|e| e.media.id);
         let antes = self.entrada(media_id).map(|e| e.estado);
-        let Some(c) = self.mi_lista.marcar_visto(media_id, episodio) else {
-            return;
-        };
+        // El cambio de estado puede sacarla de la pestaña.
+        let cambio = self.conservando_fila(Seccion::Lista, |app| {
+            app.mi_lista.marcar_visto(media_id, episodio)
+        });
+        let Some(c) = cambio else { return };
         let estado = c.estado.map_or("".into(), |e| e.nombre());
         self.avisar(
             t!(
@@ -309,7 +313,6 @@ impl App {
             )
             .into(),
         );
-        self.reseleccionar(id_sel);
         self.ofrecer_nota(media_id, antes);
     }
 }
@@ -377,12 +380,9 @@ mod tests {
         let Modo::Puntuacion(p) = &app.modo else {
             panic!("debe abrirse la ventana de la nota");
         };
-        assert!(p.terminado && p.media_id == 7 && p.texto.is_empty());
+        assert!(p.terminado && p.media_id == 7 && p.nota.is_empty());
         let pant = pantalla(&mut app, 100, 30);
-        assert!(
-            pant.contains("Completado · Puntuar") && pant.contains("Dandadan"),
-            "{pant}"
-        );
+        assert!(pant.contains(" Dandadan · completado "), "{pant}");
         pulsar(&mut app, KeyCode::Char('8'));
         pulsar(&mut app, KeyCode::Char(','));
         pulsar(&mut app, KeyCode::Char('5'));

@@ -1,5 +1,6 @@
-//! Organizar la biblioteca en una carpeta por anime y borrar episodios del servidor: archivos marcados en la Biblioteca o los episodios ya
-//! vistos de un anime desde la Lista o la ficha. Siempre con confirmación.
+//! Organizar la biblioteca en una carpeta por anime y borrar episodios del servidor: los
+//! archivos marcados en la Biblioteca o, desde cualquier sitio, los episodios ya vistos de un
+//! anime o el anime entero. Siempre con confirmación.
 
 use aw_comun::api::{PeticionOrganizar, nombre_de};
 
@@ -21,24 +22,18 @@ pub struct Confirmacion {
 }
 
 impl App {
-    /// Biblioteca: marca o desmarca el archivo seleccionado y baja al siguiente.
+    /// Biblioteca: marca o desmarca el archivo seleccionado (sin moverse).
     pub(super) fn alternar_marca(&mut self) {
-        let visibles = self.archivos_visibles();
-        let Some(pos) = self.biblioteca.tabla.selected() else {
+        let Some(ruta) = self.archivo_seleccionado().map(|a| a.ruta.clone()) else {
             return;
         };
-        let Some(&i) = visibles.get(pos) else { return };
-        let ruta = self.archivos[i].ruta.clone();
         if !self.biblioteca.marcados.remove(&ruta) {
             self.biblioteca.marcados.insert(ruta);
         }
-        if pos + 1 < visibles.len() {
-            self.biblioteca.tabla.select(Some(pos + 1));
-        }
     }
 
-    /// Biblioteca: marca todos los archivos visibles (con el filtro aplicado), o los desmarca
-    /// si ya estaban todos marcados.
+    /// Biblioteca: marca todos los archivos visibles (los que coinciden con la búsqueda), o los
+    /// desmarca si ya estaban todos marcados.
     pub(super) fn alternar_marca_todos(&mut self) {
         let rutas: Vec<String> = self
             .archivos_visibles()
@@ -57,13 +52,8 @@ impl App {
     /// Biblioteca: borrar los marcados o, si no hay ninguno, el seleccionado.
     pub(super) fn borrar_seleccion_biblioteca(&mut self) {
         let rutas: Vec<String> = if self.biblioteca.marcados.is_empty() {
-            let visibles = self.archivos_visibles();
-            self.biblioteca
-                .tabla
-                .selected()
-                .and_then(|p| visibles.get(p))
-                .map(|&i| vec![self.archivos[i].ruta.clone()])
-                .unwrap_or_default()
+            let elegido = self.archivo_seleccionado().map(|a| a.ruta.clone());
+            elegido.into_iter().collect()
         } else {
             // En el orden de la biblioteca, que es más fácil de revisar.
             self.archivos
@@ -75,35 +65,11 @@ impl App {
         self.preparar_borrado(QueBorrar::Archivos, rutas, Vec::new());
     }
 
-    /// Biblioteca: borrar entero el anime del archivo seleccionado.
-    pub(super) fn borrar_anime_de_archivo(&mut self) {
-        let Some(a) = self.archivo_seleccionado() else {
-            return;
-        };
-        match (a.media_id, a.titulo_anime.clone()) {
-            (Some(id), Some(t)) => self.borrar_anime(id, t),
-            _ => self.avisar_error(t!("Este archivo no está vinculado a ningún anime").into()),
+    /// Borrar del servidor el anime de la fila elegida (o de la ficha).
+    pub(super) fn borrar_anime_elegido(&mut self) {
+        if let Some(id) = self.media_o_aviso() {
+            self.borrar_anime(id, self.titulo_visible(id));
         }
-    }
-
-    /// Lista o ficha: borrar del servidor todos los episodios del anime.
-    pub(super) fn borrar_anime_seleccionado(&mut self) {
-        let (id, titulo) = match (self.objetivo(), self.ficha().map(|f| f.media_id)) {
-            (Some(i), _) => (
-                self.mi_lista.entradas[i].media.id,
-                self.mi_lista.entradas[i].media.titulo.visible().to_string(),
-            ),
-            // Ficha de un anime que no está en tu lista (p. ej. desde Torrents).
-            (None, Some(id)) => {
-                let titulo = match self.fichas.get(&id) {
-                    Some(Carga::Lista(f)) => f.titulo.visible().to_string(),
-                    _ => t!("anime %{id}", id = id).to_string(),
-                };
-                (id, titulo)
-            }
-            (None, None) => return,
-        };
-        self.borrar_anime(id, titulo);
     }
 
     /// Todos los archivos del anime y, en sus carpetas, los extras ignorados (openings,
@@ -115,7 +81,7 @@ impl App {
             .filter(|a| a.media_id == Some(id))
             .collect();
         if del_anime.is_empty() {
-            return self.avisar(
+            return self.avisar_error(
                 t!("No hay nada de «%{titulo}» en el servidor", titulo = titulo).to_string(),
             );
         }
@@ -163,10 +129,10 @@ impl App {
         self.preparar_borrado(QueBorrar::Anime(titulo), rutas, avisos);
     }
 
-    /// Lista o ficha: borrar los episodios ya vistos del anime.
+    /// Borrar los episodios ya vistos del anime de la fila elegida (o de la ficha).
     pub(super) fn borrar_vistos(&mut self) {
-        let Some(i) = self.objetivo() else {
-            return self.avisar_error(t!("Este anime no está en tu lista").into());
+        let Some(i) = self.objetivo_o_aviso() else {
+            return;
         };
         let e = &self.mi_lista.entradas[i];
         let (id, progreso, titulo) = (e.media.id, e.progreso, e.media.titulo.visible().to_string());
@@ -180,7 +146,7 @@ impl App {
             .map(|a| a.ruta.clone())
             .collect();
         if rutas.is_empty() {
-            return self.avisar(
+            return self.avisar_error(
                 t!(
                     "No hay episodios vistos de «%{titulo}» en el servidor",
                     titulo = titulo
@@ -203,7 +169,7 @@ impl App {
             .map(|a| a.ruta.clone())
             .collect();
         if rutas.is_empty() {
-            return self.avisar(t!("No hay nada que borrar").into());
+            return self.avisar_error(t!("No hay nada que borrar").into());
         }
         let mut avisos = Vec::new();
         if let Some(e) = self.entrada(media_id)
@@ -215,10 +181,7 @@ impl App {
     }
 
     fn preparar_borrado(&mut self, que: QueBorrar, rutas: Vec<String>, avisos: Vec<String>) {
-        if self.servidor.is_none() {
-            return self.avisar_error(t!("No hay servidor configurado").into());
-        }
-        if rutas.is_empty() {
+        if rutas.is_empty() || !self.hay_servidor() {
             return;
         }
         let bytes: u64 = self
@@ -320,33 +283,34 @@ impl App {
 }
 
 impl App {
-    /// Biblioteca, `o`: pedir al servidor qué movería para dejar una carpeta por anime.
+    /// Biblioteca: pedir al servidor qué movería para dejar una carpeta por anime.
     pub(super) fn pedir_plan_organizar(&mut self) {
+        if !self.hay_servidor() {
+            return;
+        }
         if !self.qbit_interfaz_web {
             // Sin ver los torrents se moverían archivos a medio descargar.
             return self.avisar_error(super::torrents::sin_interfaz_web());
         }
         let peticion = self.peticion_organizar();
-        if self.al_servidor(
+        self.al_servidor(
             move |s| async move { s.organizar_plan(&peticion).await },
             Mensaje::PlanOrganizar,
-        ) {
-            self.avisar(t!("Preparando la organización…").into());
-        } else {
-            self.avisar_error(t!("No hay servidor configurado").into());
-        }
+        );
+        self.avisar(t!("Preparando la organización…").into());
     }
 
-    /// Nombre de carpeta de cada anime: el título que ves (el mismo que usan las descargas).
+    /// Nombre de carpeta de cada anime: su título en tu cuenta, el mismo que usan las
+    /// descargas, sea cual sea el que se muestra.
     fn peticion_organizar(&self) -> PeticionOrganizar {
         let mut titulos: HashMap<u64, String> = HashMap::new();
         for (id, f) in &self.fichas {
             if let Carga::Lista(f) = f {
-                titulos.insert(*id, f.titulo.visible().to_string());
+                titulos.insert(*id, f.titulo.preferido.clone());
             }
         }
         for e in &self.mi_lista.entradas {
-            titulos.insert(e.media.id, e.media.titulo.visible().to_string());
+            titulos.insert(e.media.id, e.media.titulo.preferido.clone());
         }
         PeticionOrganizar { titulos }
     }
@@ -365,6 +329,22 @@ impl App {
                 };
                 self.avisar(
                     t!("La biblioteca ya está organizada%{extra}", extra = extra).to_string(),
+                );
+            }
+            // Si mientras tanto te has puesto con otra cosa, no se abre encima: se confirma con
+            // una letra y podría ser una de las que estés escribiendo.
+            Ok(_)
+                if self.seccion != Seccion::Biblioteca
+                    || self.ficha().is_some()
+                    || !matches!(self.modo, Modo::Normal) =>
+            {
+                let tecla = self.teclado.texto(Contexto::Biblioteca, Accion::Organizar);
+                self.avisar(
+                    t!(
+                        "Ya se sabe qué se movería: pulsa %{tecla} en la Biblioteca para verlo",
+                        tecla = tecla
+                    )
+                    .into(),
                 );
             }
             Ok(p) => {

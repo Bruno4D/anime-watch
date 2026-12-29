@@ -4,22 +4,25 @@ use super::*;
 use crate::tui::app::SituacionEpisodio;
 
 pub(super) fn dibujar_calendario(f: &mut Frame, app: &mut App, area: Rect) {
+    let [tabla, detalle] = tabla_y_detalle(area);
+    dibujar_emisiones(f, app, tabla);
+    let entrada = app
+        .programado_seleccionado()
+        .and_then(|p| app.entrada(p.media_id));
+    dibujar_detalle(f, lista::detalle_de(app, entrada), detalle);
+}
+
+fn dibujar_emisiones(f: &mut Frame, app: &mut App, area: Rect) {
     let c = &app.calendario;
     let ahora = aw_comun::ahora();
-    let rango = c.rango();
     let seleccion = c.tabla.selected();
-    let programados = c.programados();
-
     let mut dia_anterior = None;
-    let filas: Vec<Row> = programados
+    let filas: Vec<_> = app
+        .programados_visibles()
         .iter()
         .enumerate()
         .map(|(pos, p)| {
-            let MarcasFila {
-                apertura,
-                cierre,
-                tenue,
-            } = marcas_fila(seleccion == Some(pos));
+            let tenue = tenue(seleccion == Some(pos));
             // El día solo en la primera fila de cada uno.
             let dia = c.reloj.dia(p.emision);
             let texto_dia = if dia_anterior == Some(dia) {
@@ -28,123 +31,71 @@ pub(super) fn dibujar_calendario(f: &mut Frame, app: &mut App, area: Rect) {
                 c.reloj.nombre_dia(p.emision, ahora)
             };
             dia_anterior = Some(dia);
-            let hoy = dia == c.reloj.dia(ahora);
-            let estilo_dia = if hoy {
+            let estilo_dia = if dia == c.reloj.dia(ahora) {
                 Style::new().fg(ACENTO).bold()
             } else {
                 Style::new().bold()
             };
-
-            let entrada = app.entrada(p.media_id);
-            let titulo = entrada.map_or_else(
-                || t!("anime %{media_id}", media_id = p.media_id).to_string(),
-                |e| e.media.titulo.visible().to_string(),
-            );
-            let (color, situacion) = match app.situacion_episodio(p) {
-                SituacionEpisodio::EnServidor => (
-                    Style::new().fg(COLOR_DESCARGADO),
-                    Span::styled(t!("en el servidor"), Style::new().fg(COLOR_DESCARGADO)),
-                ),
-                SituacionEpisodio::SinDescargar => (
-                    Style::new().fg(COLOR_DISPONIBLE),
-                    Span::styled(t!("sin descargar"), Style::new().fg(COLOR_DISPONIBLE)),
-                ),
-                SituacionEpisodio::Visto => (tenue, Span::styled(t!("visto"), tenue)),
-                SituacionEpisodio::PorEmitir => (Style::new(), Span::raw("")),
+            let (estilo, situacion) = match app.situacion_episodio(p) {
+                SituacionEpisodio::EnServidor => {
+                    (Style::new().fg(COLOR_DESCARGADO), t!("descargado"))
+                }
+                SituacionEpisodio::SinDescargar => {
+                    (Style::new().fg(COLOR_DISPONIBLE), t!("sin descargar"))
+                }
+                SituacionEpisodio::Visto => (tenue, t!("visto")),
+                SituacionEpisodio::PorEmitir => (Style::new(), "".into()),
             };
-            let mut anime = vec![apertura, Span::styled(titulo, color)];
-            if entrada.is_some_and(|e| e.estado == Estado::Planning) {
+            let mut anime = vec![Span::styled(app.titulo_visible(p.media_id), estilo)];
+            if app
+                .entrada(p.media_id)
+                .is_some_and(|e| e.estado == Estado::Planning)
+            {
                 anime.push(Span::styled(t!("  pendiente"), tenue));
             }
-            let hora_estilo = if p.emision <= ahora {
+            let estilo_hora = if p.emision <= ahora {
                 tenue
             } else {
                 Style::new()
             };
-            Row::new(vec![
-                Cell::from(Span::styled(texto_dia, estilo_dia)),
-                Cell::from(Span::styled(c.reloj.hora(p.emision), hora_estilo)),
-                Cell::from(Line::from(anime)),
-                Cell::from(Line::from(p.episodio.to_string()).alignment(Alignment::Right)),
-                Cell::from(situacion),
-                cierre,
-            ])
+            [
+                Span::styled(texto_dia, estilo_dia).into(),
+                Span::styled(c.reloj.hora(p.emision), estilo_hora).into(),
+                anime.into(),
+                a_la_derecha(p.episodio.to_string()),
+                Span::styled(situacion, estilo).into(),
+            ]
         })
         .collect();
 
-    let cabecera = Row::new(vec![
-        Cell::from(t!("Día")),
-        Cell::from(t!("Hora")),
-        Cell::from(t!(" Anime")),
-        Cell::from(Line::from("Ep").alignment(Alignment::Right)),
-        Cell::from(""),
-        Cell::from(""),
-    ])
-    .style(Style::new().fg(ACENTO).bold());
-
-    let semana = match c.semana {
-        0 => t!("esta semana").to_string(),
-        1 => t!("la semana que viene").to_string(),
-        -1 => t!("la semana pasada").to_string(),
-        _ => t!("semana").to_string(),
+    let semana = c.reloj.texto_semana(c.rango());
+    let titulo = match c.semana {
+        0 => t!("Esta semana · %{semana}", semana = semana),
+        1 => t!("La semana que viene · %{semana}", semana = semana),
+        -1 => t!("La semana pasada · %{semana}", semana = semana),
+        _ => t!("Semana %{semana}", semana = semana),
     };
-    let titulo = t!(
-        " Calendario · %{semana}, %{valor} ",
-        semana = semana,
-        valor = c.reloj.texto_semana(rango)
-    )
-    .to_string();
-    let leyenda = Line::from(vec![
-        Span::raw(" "),
-        Span::styled("■", Style::new().fg(COLOR_DESCARGADO)),
-        Span::styled(t!(" en el servidor  "), Style::new().dark_gray()),
-        Span::styled("■", Style::new().fg(COLOR_DISPONIBLE)),
-        Span::styled(t!(" emitido sin descargar "), Style::new().dark_gray()),
-    ]);
-    let t = &app.teclado;
-    let pista = Line::from(
-        t!(
-            " %{valor} semana · %{valor2} hoy ",
-            valor = t.principales(C::Calendario, &[A::Anterior, A::Siguiente]),
-            valor2 = t.texto(C::Calendario, A::Hoy)
-        )
-        .to_string(),
-    )
-    .right_aligned();
-
     let mensaje = match &c.datos {
-        None | Some(Carga::Cargando) => Some(t!("Cargando el calendario de AniList…").to_string()),
-        Some(Carga::Error(e)) => {
-            Some(t!("No se pudo cargar el calendario: %{e}", e = e).to_string())
-        }
+        None | Some(Carga::Cargando) => Some(t!("Cargando el calendario de AniList…")),
+        Some(Carga::Error(e)) => Some(t!("No se pudo cargar el calendario: %{e}", e = e)),
         Some(Carga::Lista(v)) if v.is_empty() => {
-            Some(t!("Nada de lo que estás viendo se emite esta semana.").to_string())
+            Some(t!("Nada de lo que estás viendo se emite esa semana."))
         }
+        Some(Carga::Lista(_)) if filas.is_empty() => nada_coincide(app),
         Some(Carga::Lista(_)) => None,
     };
-
-    let tabla = Table::new(
-        filas,
-        [
-            Constraint::Length(20),
-            Constraint::Length(5),
-            Constraint::Fill(1),
-            Constraint::Length(4),
-            Constraint::Length(14),
-            Constraint::Length(2),
-        ],
-    )
-    .header(cabecera)
-    .column_spacing(2)
-    .block(
-        bloque(titulo.as_str())
-            .title_bottom(leyenda)
-            .title_bottom(pista),
-    )
-    .row_highlight_style(estilo_seleccion());
-    f.render_stateful_widget(tabla, area, &mut app.calendario.tabla);
+    let columnas = [
+        // «mañana · miércoles 31» o «tomorrow · Wednesday 31», con la marca de la elegida.
+        Columna::fija(t!("Día"), 26),
+        Columna::fija(t!("Hora"), 5),
+        Columna::elastica(t!("Anime"), 1),
+        Columna::fija(a_la_derecha("Ep"), 4),
+        Columna::fija(t!("Estado"), 13).sobra(1),
+    ];
+    let marco = marco_tabla(app, &titulo, area.width);
+    dibujar_tabla(f, area, marco, columnas, filas, &mut app.calendario.tabla);
 
     if let Some(m) = mensaje {
-        mensaje_centrado(f, area, &m);
+        mensaje_centrado(f, area, m);
     }
 }

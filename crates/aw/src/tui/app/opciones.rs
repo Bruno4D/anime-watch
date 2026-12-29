@@ -116,6 +116,11 @@ impl Opcion {
         }
     }
 
+    /// ¿Se edita aparte (Intro), en vez de pasar de un valor a otro?
+    pub fn se_abre(self) -> bool {
+        matches!(self, Opcion::Reproductor | Opcion::Grupos | Opcion::Teclas)
+    }
+
     /// Explicación que se ve debajo al elegirla.
     pub fn ayuda(self) -> Cow<'static, str> {
         match self {
@@ -182,6 +187,8 @@ pub enum Conexion {
 pub struct VistaOpciones {
     /// Posición en `Opcion::TODAS`.
     pub sel: usize,
+    /// Primera fila que se ve de la tabla.
+    pub desde: usize,
     /// Texto que se está editando (mpv).
     pub editando: Option<Campo>,
     /// Editor de teclas abierto.
@@ -193,6 +200,8 @@ pub struct VistaOpciones {
 pub struct EditorTeclas {
     /// Posición en `DEFS`.
     pub sel: usize,
+    /// Primera fila que se ve de la tabla.
+    pub desde: usize,
     /// Esperando la tecla nueva.
     pub capturando: bool,
     /// Resultado del último cambio (texto, ¿es un error?).
@@ -373,8 +382,8 @@ impl App {
             return;
         }
         if let Some(d) = self.teclado.desplazamiento(&t) {
-            let n = Opcion::TODAS.len() as isize;
-            self.opciones.sel = (self.opciones.sel as isize + d).clamp(0, n - 1) as usize;
+            let sel = self.opciones.sel.saturating_add_signed(d);
+            self.opciones.sel = sel.min(Opcion::TODAS.len() - 1);
             return;
         }
         let o = self.opciones.seleccionada();
@@ -385,7 +394,7 @@ impl App {
             Some(Accion::Elegir) => match o {
                 Opcion::Reproductor => {
                     self.opciones.editando =
-                        Some(Campo::new(self.config_reproductor.programa.clone()))
+                        Some(Campo::con_valor(self.config_reproductor.programa.clone()))
                 }
                 Opcion::Grupos => self.abrir_grupos(),
                 Opcion::Teclas => self.opciones.teclas = Some(EditorTeclas::default()),
@@ -479,18 +488,16 @@ impl App {
     fn opcion_cambiada(&mut self, o: Opcion) {
         match o {
             Opcion::Idioma => crate::idioma::aplicar(self.config_interfaz.idioma),
-            Opcion::Titulos => {
-                aw_comun::anilist::fijar_estilo_titulo(self.config_interfaz.titulos);
-                // El orden por título depende de cuál se muestra.
-                self.ajustar_seleccion();
-            }
+            // El orden por título depende de cuál se muestra.
+            Opcion::Titulos => self.conservando_fila(Seccion::Lista, |app| {
+                aw_comun::anilist::fijar_estilo_titulo(app.config_interfaz.titulos);
+            }),
             Opcion::Retroceso => self.posiciones.retroceso = self.config_reproductor.retroceso,
             Opcion::Reproductor => {
                 self.reproductor = reproductor::desde_config(&self.config_reproductor);
             }
             Opcion::Resolucion | Opcion::Subs => {
-                let prefs = self.config_descargas.clone();
-                self.torrents.ordenar(&prefs, true);
+                self.conservando_fila(Seccion::Torrents, Self::ordenar_torrents);
             }
             Opcion::AvisoEspacio => {
                 self.espacio_avisado = false;
@@ -579,8 +586,7 @@ impl App {
             _ => self.teclado.desplazamiento(&t),
         };
         if let Some(d) = d {
-            let n = DEFS.len() as isize;
-            ed.sel = (ed.sel as isize).saturating_add(d).clamp(0, n - 1) as usize;
+            ed.sel = ed.sel.saturating_add_signed(d).min(DEFS.len() - 1);
             ed.aviso = None;
             self.opciones.teclas = Some(ed);
             return;
@@ -699,7 +705,7 @@ mod tests {
         }
         pulsar(&mut app, KeyCode::Right);
         assert_eq!(app.posiciones.retroceso, 10.0);
-        // mpv se edita como texto; Esc no cambia nada.
+        // El reproductor se escribe; Esc no cambia nada.
         pulsar(&mut app, KeyCode::Down);
         pulsar(&mut app, KeyCode::Down);
         assert_eq!(app.opciones.seleccionada(), Opcion::Reproductor);
@@ -708,15 +714,14 @@ mod tests {
         pulsar(&mut app, KeyCode::Esc);
         assert_eq!(app.config_reproductor.programa, "mpv");
         pulsar(&mut app, KeyCode::Enter);
-        // Mientras se escribe, ni «?» abre la ayuda ni q sale.
-        pulsar(&mut app, KeyCode::Char('?'));
-        pulsar(&mut app, KeyCode::Char('q'));
+        // Lo que hay sale seleccionado, así que se sustituye al escribir. Mientras se escribe,
+        // ni «?» abre la ayuda ni «q» sale.
+        escribir(&mut app, "?q");
         pulsar(&mut app, KeyCode::Enter);
-        assert_eq!(app.config_reproductor.programa, "mpv?q");
+        assert_eq!(app.config_reproductor.programa, "?q");
         assert!(!app.saliendo());
         let p = pantalla(&mut app, 100, 30);
-        assert!(p.contains("mpv?q"), "{p}");
-        assert!(p.contains("Reproducción"), "{p}");
+        assert!(p.contains("?q") && p.contains("Reproducción"), "{p}");
     }
 
     #[test]

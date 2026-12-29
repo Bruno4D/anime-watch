@@ -1,680 +1,709 @@
-//! Teclas de cada sección: una sola lista para la ayuda (`?`) y la barra de abajo. Las teclas
-//! salen del [`Teclado`](crate::tui::teclado::Teclado): si se cambian, aquí se ven las nuevas.
+//! Las teclas de lo que se ve: en la barra de abajo, en el marco de las ventanas y en la ayuda
+//! (`?`). Todas salen del [`Teclado`]: si se cambian en Opciones, aquí se ven las nuevas.
 
 use super::*;
-use crate::tui::teclado::{Accion as A, Contexto as C, Teclado};
-use std::borrow::Cow;
+use crate::tui::app::Capa;
+use crate::tui::teclado::SIN_TECLA;
 
-pub(super) struct Tecla {
-    pub teclas: String,
-    /// Explicación para la ayuda.
-    pub ayuda: String,
-    /// Texto corto para la barra de abajo (si va en ella), en orden de importancia.
-    pub barra: Option<String>,
+/// Teclas con lo que hacen, en una línea: «Intro elegir · Esc cancelar».
+pub(super) struct Pistas<'a> {
+    teclado: &'a Teclado,
+    pistas: Vec<Pista>,
 }
 
-/// Construye las filas de la ayuda con las teclas en uso.
-struct Filas<'a>(&'a Teclado);
+struct Pista {
+    teclas: String,
+    que: Cow<'static, str>,
+    /// No se puede deshacer: la tecla, en rojo.
+    peligrosa: bool,
+}
 
-impl Filas<'_> {
-    /// Una acción con todas sus teclas; en la barra, la principal y `barra`.
-    fn una(&self, c: C, a: A, ayuda: impl Into<String>, barra: Option<Cow<'static, str>>) -> Tecla {
-        Tecla {
-            teclas: self.0.todas(c, a),
-            ayuda: ayuda.into(),
-            barra: barra.map(|b| format!("{} {b}", self.0.texto(c, a))),
+impl Pista {
+    /// La tecla, con un espacio a cada lado si va en rojo.
+    fn tecla(&self) -> Span<'static> {
+        if self.peligrosa {
+            let texto = format!(" {} ", self.teclas);
+            Span::raw(texto).black().on_red().bold()
+        } else {
+            Span::raw(self.teclas.clone()).fg(ACENTO)
         }
     }
 
-    /// Varias acciones que van juntas («←/→  h/l»).
-    fn juntas(
-        &self,
-        c: C,
-        acciones: &[A],
-        ayuda: impl Into<String>,
-        barra: Option<Cow<'static, str>>,
-    ) -> Tecla {
-        Tecla {
-            teclas: self.0.juntas(c, acciones),
-            ayuda: ayuda.into(),
-            barra: barra.map(|b| format!("{} {b}", self.0.principales(c, acciones))),
+    fn ancho(&self) -> usize {
+        self.tecla().width() + 1 + ancho_de(&self.que)
+    }
+}
+
+const SEPARADOR: &str = " · ";
+
+impl<'a> Pistas<'a> {
+    pub(super) fn new(teclado: &'a Teclado) -> Self {
+        Pistas {
+            teclado,
+            pistas: Vec::new(),
         }
     }
 
-    /// Lo que no se puede cambiar (Esc).
-    fn fija(&self, teclas: &str, ayuda: impl Into<String>) -> Tecla {
-        Tecla {
-            teclas: teclas.into(),
-            ayuda: ayuda.into(),
-            barra: None,
+    /// Una acción que no se puede deshacer, con la tecla en rojo.
+    pub(super) fn peligrosa(self, c: C, a: A, que: Cow<'static, str>) -> Self {
+        let mut p = self.una(c, a, que);
+        if let Some(ultima) = p.pistas.last_mut() {
+            ultima.peligrosa = true;
         }
+        p
     }
 
-    fn moverse(&self) -> Tecla {
-        let t = self.0;
-        Tecla {
-            teclas: format!(
-                "{}  {}",
-                t.juntas(C::Movimiento, &[A::Subir, A::Bajar]),
-                t.juntas(C::Movimiento, &[A::Inicio, A::Final]),
-            ),
-            ayuda: t!("moverse (también al inicio / al final)").into(),
-            barra: None,
-        }
+    /// Una acción, con su tecla principal. Si se le han quitado todas, no sale.
+    pub(super) fn una(self, c: C, a: A, que: Cow<'static, str>) -> Self {
+        self.juntas(c, &[a], que)
     }
 
-    /// Lo que se puede hacer con un anime (en la Lista, la ficha y Buscar).
-    fn de_un_anime(&self, en_lista: bool) -> Vec<Tecla> {
-        vec![
-            self.juntas(
-                C::Anime,
-                &[A::EpisodioSiguiente, A::EpisodioAnterior],
-                t!("episodio siguiente / anterior"),
-                Some(t!("episodio")),
-            ),
+    /// Acciones que van juntas («←/→ pestaña»).
+    pub(super) fn juntas(self, c: C, acciones: &[A], que: Cow<'static, str>) -> Self {
+        let teclas = self.teclado.principales(c, acciones);
+        self.fija(teclas, que)
+    }
+
+    pub(super) fn esc(self, que: Cow<'static, str>) -> Self {
+        self.fija("Esc", que)
+    }
+
+    pub(super) fn otra_tecla(self, que: Cow<'static, str>) -> Self {
+        self.fija(t!("otra tecla"), que)
+    }
+
+    fn fija(mut self, teclas: impl Into<String>, que: Cow<'static, str>) -> Self {
+        let teclas = teclas.into();
+        if teclas != SIN_TECLA {
+            self.pistas.push(Pista {
+                teclas,
+                que,
+                peligrosa: false,
+            });
+        }
+        self
+    }
+
+    /// Lo que ocupan todas, con un espacio a cada lado.
+    pub(super) fn ancho(&self) -> usize {
+        self.linea(u16::MAX).width()
+    }
+
+    /// Las que quepan en `ancho`. La última (cómo salir, o la ayuda) sale siempre.
+    pub(super) fn linea(&self, ancho: u16) -> Line<'static> {
+        let Some((ultima, otras)) = self.pistas.split_last() else {
+            return Line::default();
+        };
+        let mut libre = usize::from(ancho).saturating_sub(ultima.ancho() + 2);
+        let caben = otras.iter().take_while(|p| {
+            let n = p.ancho() + ancho_de(SEPARADOR);
+            let cabe = n <= libre;
+            libre = libre.saturating_sub(n);
+            cabe
+        });
+        let tenue = Style::new().dark_gray();
+        let mut linea = Line::from(" ");
+        for p in caben.chain([ultima]) {
+            if linea.spans.len() > 1 {
+                linea.push_span(Span::styled(SEPARADOR, tenue));
+            }
+            linea.push_span(p.tecla());
+            linea.push_span(Span::styled(format!(" {}", p.que), tenue));
+        }
+        linea.push_span(Span::raw(" "));
+        linea
+    }
+}
+
+/// Una acción de lo que se ve, o varias que van juntas.
+struct Tecla {
+    /// Todas sus teclas, para la ayuda.
+    teclas: String,
+    /// La principal, para la barra.
+    principal: String,
+    /// Lo que hace, para la ayuda.
+    que: Cow<'static, str>,
+    /// Lo mismo en una palabra, si va en la barra.
+    corto: Option<Cow<'static, str>>,
+}
+
+impl Tecla {
+    /// Que salga también en la barra de abajo.
+    fn en_barra(&mut self, corto: Cow<'static, str>) {
+        self.corto = Some(corto);
+    }
+
+    /// Lo mismo, si se cumple.
+    fn en_barra_si(&mut self, se_cumple: bool, corto: Cow<'static, str>) {
+        self.corto = se_cumple.then_some(corto);
+    }
+}
+
+/// Las teclas de lo que se ve, de más a menos importantes: en la ayuda salen todas y en la
+/// barra, las que quepan.
+struct Teclas<'a> {
+    app: &'a App,
+    teclas: Vec<Tecla>,
+}
+
+impl Teclas<'_> {
+    fn una(&mut self, c: C, a: A, que: Cow<'static, str>) -> &mut Tecla {
+        let t = &self.app.teclado;
+        let (teclas, principal) = (t.todas(c, a), t.texto(c, a));
+        self.fija(teclas, principal, que)
+    }
+
+    fn juntas(&mut self, c: C, acciones: &[A], que: Cow<'static, str>) -> &mut Tecla {
+        let t = &self.app.teclado;
+        let (teclas, principal) = (t.juntas(c, acciones), t.principales(c, acciones));
+        self.fija(teclas, principal, que)
+    }
+
+    fn fija(&mut self, teclas: String, principal: String, que: Cow<'static, str>) -> &mut Tecla {
+        self.teclas.push(Tecla {
+            teclas,
+            principal,
+            que,
+            corto: None,
+        });
+        let ultima = self.teclas.len() - 1;
+        &mut self.teclas[ultima]
+    }
+
+    fn esc(&mut self, que: Cow<'static, str>) {
+        self.fija("Esc".into(), "Esc".into(), que);
+    }
+
+    fn moverse(&mut self) {
+        let t = &self.app.teclado;
+        let teclas = format!(
+            "{}  {}",
+            t.juntas(C::Movimiento, &[A::Subir, A::Bajar]),
+            t.juntas(C::Movimiento, &[A::Inicio, A::Final]),
+        );
+        self.fija(
+            teclas,
+            String::new(),
+            t!("moverse (también al inicio / al final)"),
+        );
+    }
+
+    fn pestañas(&mut self, c: C) {
+        let n = self.app.pestañas().0.len();
+        let teclas = self.juntas(c, &[A::Anterior, A::Siguiente], t!("cambiar de pestaña"));
+        teclas.teclas.push_str(&format!("  1-{n}"));
+        teclas.en_barra(t!("pestaña"));
+    }
+
+    fn de_la_ficha(&mut self) {
+        let t = &self.app.teclado;
+        let teclas = format!("Esc  {}", t.todas(C::Ficha, A::Volver));
+        self.fija(
+            teclas,
+            String::new(),
+            t!("volver (al relacionado anterior, si lo hay)"),
+        );
+        self.una(C::Ficha, A::Cerrar, t!("cerrar la ficha del todo"));
+        let teclas = t.juntas(C::Movimiento, &[A::Subir, A::Bajar]);
+        self.fija(teclas, String::new(), t!("desplazar el texto"));
+        let hay = !self.app.relaciones_ficha().is_empty();
+        self.juntas(
+            C::Ficha,
+            &[A::Anterior, A::Siguiente],
+            t!("elegir un relacionado"),
+        )
+        .en_barra_si(hay, t!("relacionados"));
+        self.una(C::Ficha, A::Abrir, t!("abrir el relacionado elegido"))
+            .en_barra_si(hay, t!("abrir"));
+        self.de_un_anime(C::Ficha);
+        self.una(C::Anime, A::Recargar, t!("recargar"));
+    }
+
+    fn de_la_seccion(&mut self) {
+        let app = self.app;
+        let web = app.qbit_interfaz_web;
+        let servidor = app.tiene_servidor();
+        // En la barra, lo de la fila elegida solo si la hay.
+        let hay = app.hay_fila();
+        let c = app.seccion.contexto();
+        match app.seccion {
+            Seccion::Lista => {
+                self.pestañas(c);
+                self.moverse();
+                self.una(c, A::AbrirFicha, t!("ver la ficha"))
+                    .en_barra_si(hay, t!("ficha"));
+            }
+            Seccion::Biblioteca => {
+                self.pestañas(c);
+                self.moverse();
+                self.una(c, A::Vincular, t!("vincular el archivo a un anime"))
+                    .en_barra_si(hay, t!("vincular"));
+                self.una(c, A::Reproducir, t!("reproducir el archivo"))
+                    .en_barra_si(hay, t!("reproducir"));
+                self.una(c, A::AbrirFicha, t!("ver la ficha"))
+                    .en_barra_si(app.media_objetivo().is_some(), t!("ficha"));
+                self.juntas(c, &[A::Marcar, A::MarcarTodos], t!("marcar uno / todos"))
+                    .en_barra_si(hay, t!("marcar"));
+                self.una(c, A::Borrar, t!("borrar los marcados (o el seleccionado)"))
+                    .en_barra_si(hay, t!("borrar"));
+                if web {
+                    self.una(c, A::Organizar, t!("organizar en una carpeta por anime"))
+                        .en_barra_si(!app.archivos.is_empty(), t!("organizar"));
+                }
+            }
+            Seccion::Torrents => {
+                self.moverse();
+                self.una(c, A::Descargar, t!("descargar"))
+                    .en_barra_si(hay, t!("descargar"));
+                self.una(c, A::AbrirFicha, t!("ficha del anime del torrent"))
+                    .en_barra_si(hay, t!("ficha"));
+                self.una(
+                    c,
+                    A::AbrirNyaa,
+                    t!("abrir la página del torrent (navegador)"),
+                )
+                .en_barra_si(hay, t!("web"));
+                self.una(
+                    c,
+                    A::Comprobar,
+                    t!("volver a comprobar los subtítulos (si hace falta, en el vídeo)"),
+                )
+                .en_barra_si(hay, t!("comprobar"));
+                if web {
+                    self.una(
+                        c,
+                        A::Seguir,
+                        t!("descarga automática del anime que se busca"),
+                    )
+                    .en_barra_si(app.torrents.objetivo.is_some(), t!("automática"));
+                    self.una(
+                        c,
+                        A::GestionarAutomaticas,
+                        t!("gestionar las descargas automáticas"),
+                    )
+                    .en_barra(t!("automáticas"));
+                }
+            }
+            Seccion::Buscar => {
+                self.moverse();
+                self.una(c, A::AbrirFicha, t!("ver la ficha"))
+                    .en_barra_si(hay, t!("ficha"));
+            }
+            Seccion::Calendario => {
+                self.juntas(
+                    c,
+                    &[A::Anterior, A::Siguiente],
+                    t!("semana anterior / siguiente"),
+                )
+                .en_barra(t!("semana"));
+                self.una(c, A::Hoy, t!("volver a esta semana"));
+                self.moverse();
+                self.una(c, A::AbrirFicha, t!("ver la ficha"))
+                    .en_barra_si(hay, t!("ficha"));
+                self.una(c, A::Reproducir, t!("reproducir ese episodio"))
+                    .en_barra_si(hay && servidor, t!("reproducir"));
+                self.una(c, A::BuscarTorrents, t!("buscar torrents de ese episodio"))
+                    .en_barra_si(hay && servidor, t!("torrents"));
+            }
+            Seccion::Opciones if app.opciones.teclas.is_some() => {
+                self.moverse();
+                self.una(C::Teclas, A::Añadir, t!("añadir una tecla a la acción"))
+                    .en_barra(t!("añadir"));
+                self.una(C::Teclas, A::Quitar, t!("quitarle todas las teclas"))
+                    .en_barra(t!("quitar"));
+                self.una(C::Teclas, A::PorDefecto, t!("volver a las de fábrica"))
+                    .en_barra(t!("de fábrica"));
+                self.esc(t!("volver a Opciones"));
+                return;
+            }
+            Seccion::Opciones => {
+                self.moverse();
+                let se_abre = app.opciones.seleccionada().se_abre();
+                self.juntas(
+                    c,
+                    &[A::Anterior, A::Siguiente],
+                    t!("cambiar el valor (se guarda al momento)"),
+                )
+                .en_barra_si(!se_abre, t!("cambiar"));
+                self.una(
+                    c,
+                    A::Elegir,
+                    t!("valor siguiente; en el reproductor, los grupos y las teclas, editarlos"),
+                )
+                .en_barra_si(se_abre, t!("editar"));
+                self.una(c, A::PorDefecto, t!("volver al valor por defecto"))
+                    .en_barra(t!("por defecto"));
+                return;
+            }
+        }
+        if app.seccion.de_animes() {
+            self.de_un_anime(c);
+        }
+        self.de_la_tabla(c);
+    }
+
+    /// Lo que se puede hacer con un anime, esté donde esté. Lo que la sección hace a su manera
+    /// ya ha salido con lo suyo.
+    fn de_un_anime(&mut self, seccion: C) {
+        let app = self.app;
+        let hay = app.media_objetivo().is_some();
+        let en_lista = app.entrada_objetivo().is_some();
+        let servidor = app.tiene_servidor();
+        let suya = |a: A| seccion.tiene(a);
+        self.juntas(
+            C::Anime,
+            &[A::EpisodioSiguiente, A::EpisodioAnterior],
+            t!("episodio siguiente / anterior"),
+        )
+        .en_barra_si(en_lista, t!("episodio"));
+        self.una(
+            C::Anime,
+            A::CambiarEstado,
+            t!("cambiar estado / añadir a tu lista"),
+        )
+        .en_barra_si(
+            hay,
             if en_lista {
-                self.una(
-                    C::Anime,
-                    A::CambiarEstado,
-                    t!("cambiar estado"),
-                    Some(t!("estado")),
-                )
+                t!("estado")
             } else {
-                self.una(
-                    C::Anime,
-                    A::CambiarEstado,
-                    t!("añadir a tu lista / cambiar estado"),
-                    Some(t!("añadir")),
-                )
+                t!("añadir")
             },
-            self.una(C::Anime, A::Puntuar, t!("puntuar (0-10)"), Some(t!("nota"))),
+        );
+        self.una(C::Anime, A::Puntuar, t!("puntuar (0-10)"))
+            .en_barra_si(en_lista, t!("nota"));
+        if !suya(A::Reproducir) {
             self.una(
                 C::Anime,
                 A::Reproducir,
                 t!("reproducir el siguiente episodio"),
-                Some(t!("reproducir")),
-            ),
-            self.una(
-                C::Anime,
-                A::GestionarEpisodios,
-                t!("gestionar episodios descargados: ver, marcar y borrar"),
-                Some(t!("gestionar episodios")),
-            ),
+            )
+            .en_barra_si(en_lista && servidor, t!("reproducir"));
+        }
+        self.una(
+            C::Anime,
+            A::GestionarEpisodios,
+            t!("gestionar episodios descargados: ver, marcar y borrar"),
+        )
+        .en_barra_si(hay && servidor, t!("gestionar episodios"));
+        if !suya(A::BuscarTorrents) {
             self.una(
                 C::Anime,
                 A::BuscarTorrents,
                 t!("buscar torrents del siguiente episodio"),
-                Some(t!("torrents")),
-            ),
-            self.juntas(
-                C::Anime,
-                &[A::BorrarVistos, A::BorrarAnime],
-                t!("borrar del servidor los episodios vistos / el anime entero"),
-                None,
-            ),
-            self.una(C::Anime, A::AbrirAnilist, t!("abrir en AniList"), None),
-        ]
+            )
+            .en_barra_si(hay && servidor, t!("torrents"));
+        }
+        self.juntas(
+            C::Anime,
+            &[A::BorrarVistos, A::BorrarAnime],
+            t!("borrar del servidor los episodios vistos / el anime entero"),
+        );
+        self.una(C::Anime, A::AbrirAnilist, t!("abrir en AniList"));
     }
-}
 
-/// Nombre de lo que se ve y sus teclas.
-pub(super) fn de_la_seccion(app: &App) -> (Cow<'static, str>, Vec<Tecla>) {
-    let f = Filas(&app.teclado);
-    if app.ficha().is_some() {
-        let mut v = vec![
-            Tecla {
-                teclas: t!(
-                    "Esc  %{valor}",
-                    valor = app.teclado.todas(C::Ficha, A::Volver)
-                )
-                .to_string(),
-                ayuda: t!("volver (al relacionado anterior, si lo hay)").into(),
-                barra: Some(t!("Esc volver").into()),
-            },
-            f.una(
-                C::Ficha,
-                A::Cerrar,
-                t!("cerrar la ficha del todo"),
-                Some(t!("salir")),
-            ),
-            Tecla {
-                teclas: app
-                    .teclado
-                    .principales(C::Movimiento, &[A::Subir, A::Bajar]),
-                ayuda: t!("desplazar").into(),
-                barra: None,
-            },
-            Tecla {
-                teclas: format!(
-                    "{} + {}",
-                    app.teclado.juntas(C::Ficha, &[A::Anterior, A::Siguiente]),
-                    app.teclado.todas(C::Ficha, A::Abrir)
-                ),
-                ayuda: t!("elegir un relacionado y abrirlo").into(),
-                barra: None,
-            },
-        ];
-        v.extend(f.de_un_anime(app.objetivo_en_lista()));
-        return (t!("Ficha"), v);
-    }
-    let web = app.qbit_interfaz_web;
-    match app.seccion {
-        Seccion::Lista => {
-            let mut pestañas = f.juntas(
-                C::Lista,
-                &[A::Anterior, A::Siguiente],
-                t!("cambiar de pestaña"),
-                Some(t!("pestaña")),
+    /// Lo que se puede hacer con la tabla de la sección.
+    fn de_la_tabla(&mut self, c: C) {
+        // La de buscar no va en la barra: ya se ve en la línea de búsqueda.
+        self.una(c, A::Buscar, que_se_busca(self.app.seccion));
+        if c.tiene(A::EditarBusqueda) {
+            self.una(c, A::EditarBusqueda, t!("corregir la búsqueda"));
+        }
+        if c.tiene(A::Filtros) {
+            self.una(
+                c,
+                A::Filtros,
+                t!("filtros: temporada, año, formato, géneros…"),
+            )
+            .en_barra(t!("filtros"));
+            self.una(
+                c,
+                A::Temporada,
+                t!("solo lo de esta temporada (otra vez: todo)"),
             );
-            pestañas.teclas.push_str("  1-6");
-            let mut v = vec![
-                pestañas,
-                f.moverse(),
-                f.una(
-                    C::Lista,
-                    A::AbrirFicha,
-                    t!("ver la ficha"),
-                    Some(t!("ficha")),
-                ),
-            ];
-            v.extend(f.de_un_anime(true));
-            v.extend([
-                f.una(
-                    C::Lista,
-                    A::Buscar,
-                    t!("buscar por título (en todas las pestañas)"),
-                    Some(t!("buscar")),
-                ),
-                f.una(
-                    C::Lista,
-                    A::Filtros,
-                    t!("filtrar la pestaña (los mismos filtros que en Buscar)"),
-                    Some(t!("filtros")),
-                ),
-                f.fija("Esc", t!("quitar la búsqueda; otra vez, los filtros")),
-                f.una(C::Lista, A::Orden, t!("elegir el orden"), Some(t!("orden"))),
-                f.una(C::Anime, A::Recargar, t!("recargar desde AniList"), None),
-            ]);
-            (t!("Lista"), v)
         }
-        Seccion::Biblioteca => {
-            let mut v = vec![
-                f.una(
-                    C::Biblioteca,
-                    A::CambiarVista,
-                    t!("sin identificar / todos"),
-                    Some(t!("vista")),
-                ),
-                f.moverse(),
-                f.una(
-                    C::Biblioteca,
-                    A::Vincular,
-                    t!("vincular a un anime"),
-                    Some(t!("vincular")),
-                ),
-                f.una(
-                    C::Biblioteca,
-                    A::Reproducir,
-                    t!("reproducir el archivo"),
-                    Some(t!("reproducir")),
-                ),
-                f.juntas(
-                    C::Biblioteca,
-                    &[A::Marcar, A::MarcarTodos],
-                    t!("marcar uno / todos"),
-                    Some(t!("marcar")),
-                ),
-                f.una(
-                    C::Biblioteca,
-                    A::Borrar,
-                    t!("borrar los marcados (o el seleccionado)"),
-                    Some(t!("borrar")),
-                ),
-                f.una(
-                    C::Biblioteca,
-                    A::BorrarAnime,
-                    t!("borrar el anime entero"),
-                    Some(t!("borrar anime")),
-                ),
-                f.una(
-                    C::Biblioteca,
-                    A::OrdenFecha,
-                    t!("ordenar por fecha (lo último descargado primero) / por nombre"),
-                    Some(t!("fecha")),
-                ),
-            ];
-            if web {
-                v.push(f.una(
-                    C::Biblioteca,
-                    A::Organizar,
-                    t!("organizar en una carpeta por anime"),
-                    Some(t!("organizar")),
-                ));
-            }
-            v.extend([
-                f.una(C::Biblioteca, A::Buscar, t!("filtrar"), Some(t!("filtrar"))),
-                f.fija("Esc", t!("quitar el filtro")),
-                f.una(C::Biblioteca, A::Recargar, t!("recargar"), None),
-            ]);
-            (t!("Biblioteca"), v)
+        if c.tiene(A::Orden) {
+            self.una(c, A::Orden, t!("elegir el orden"))
+                .en_barra(t!("orden"));
         }
-        Seccion::Torrents => {
-            let mut v = vec![
-                f.una(C::Torrents, A::Buscar, t!("búsqueda nueva"), Some(t!("buscar"))),
-                f.una(
-                    C::Torrents,
-                    A::EditarBusqueda,
-                    t!("editar la búsqueda"),
-                    Some(t!("editar")),
-                ),
-                f.moverse(),
-                f.una(C::Torrents, A::Descargar, t!("descargar"), Some(t!("descargar"))),
-                f.una(
-                    C::Torrents,
-                    A::AbrirFicha,
-                    t!("ficha del anime del torrent"),
-                    Some(t!("ficha")),
-                ),
-                f.una(
-                    C::Torrents,
-                    A::AbrirNyaa,
-                    t!("abrir la página del torrent (navegador)"),
-                    Some(t!("web")),
-                ),
-                f.una(
-                    C::Torrents,
-                    A::Comprobar,
-                    t!("volver a comprobar los subtítulos (y, si hace falta, la cabecera del vídeo)"),
-                    Some(t!("comprobar")),
-                ),
-            ];
-            if web {
-                v.push(f.una(
-                    C::Torrents,
-                    A::Seguir,
-                    t!("descarga automática del anime buscado"),
-                    Some(t!("automática")),
-                ));
-                v.push(f.una(
-                    C::Torrents,
-                    A::GestionarAutomaticas,
-                    t!("gestionar las descargas automáticas"),
-                    None,
-                ));
-            }
-            v.extend([
-                f.una(
-                    C::Torrents,
-                    A::Orden,
-                    t!("elegir el orden"),
-                    Some(t!("orden")),
-                ),
-                f.una(
-                    C::Torrents,
-                    A::Grupos,
-                    t!("tus grupos preferidos"),
-                    Some(t!("grupos")),
-                ),
-                f.una(C::Torrents, A::Recargar, t!("repetir la búsqueda"), None),
-                f.fija("Esc", t!("dejar de buscar para un anime concreto")),
-            ]);
-            (t!("Torrents"), v)
-        }
-        Seccion::Buscar => {
-            let mut v = vec![
-                f.una(
-                    C::Buscar,
-                    A::Buscar,
-                    t!("buscar por nombre"),
-                    Some(t!("buscar")),
-                ),
-                f.una(C::Buscar, A::Filtros, t!("filtros"), Some(t!("filtros"))),
-                f.juntas(
-                    C::Buscar,
-                    &[A::Temporada, A::Orden],
-                    t!("filtros: temporada / orden"),
-                    None,
-                ),
-                f.moverse(),
-                f.una(
-                    C::Buscar,
-                    A::AbrirFicha,
-                    t!("ver la ficha"),
-                    Some(t!("ficha")),
-                ),
-            ];
-            v.extend(f.de_un_anime(app.objetivo_en_lista()));
-            v.push(f.una(C::Buscar, A::Recargar, t!("repetir la búsqueda"), None));
-            (t!("Buscar"), v)
-        }
-        Seccion::Calendario => (
-            t!("Calendario"),
-            vec![
-                f.juntas(
-                    C::Calendario,
-                    &[A::Anterior, A::Siguiente],
-                    t!("semana anterior / siguiente"),
-                    Some(t!("semana")),
-                ),
-                f.una(
-                    C::Calendario,
-                    A::Hoy,
-                    t!("volver a esta semana"),
-                    Some(t!("hoy")),
-                ),
-                f.moverse(),
-                f.una(
-                    C::Calendario,
-                    A::AbrirFicha,
-                    t!("ver la ficha"),
-                    Some(t!("ficha")),
-                ),
-                f.una(
-                    C::Calendario,
-                    A::BuscarTorrents,
-                    t!("buscar torrents de ese episodio"),
-                    Some(t!("torrents")),
-                ),
-                f.una(
-                    C::Calendario,
-                    A::Reproducir,
-                    t!("reproducir ese episodio (si está en el servidor)"),
-                    Some(t!("reproducir")),
-                ),
-                f.una(C::Calendario, A::AbrirAnilist, t!("abrir en AniList"), None),
-                f.una(C::Calendario, A::Recargar, t!("recargar"), None),
-            ],
-        ),
-        Seccion::Opciones if app.opciones.teclas.is_some() => (
-            t!("Teclas"),
-            vec![
-                f.moverse(),
-                f.una(
-                    C::Teclas,
-                    A::Añadir,
-                    t!("añadir una tecla (se pulsa a continuación)"),
-                    Some(t!("añadir")),
-                ),
-                f.una(
-                    C::Teclas,
-                    A::Quitar,
-                    t!("quitar todas las teclas de la acción"),
-                    Some(t!("quitar")),
-                ),
-                f.una(
-                    C::Teclas,
-                    A::PorDefecto,
-                    t!("volver a las de fábrica"),
-                    Some(t!("de fábrica")),
-                ),
-                f.fija("Esc", t!("volver a Opciones")),
-            ],
-        ),
-        Seccion::Opciones => (
-            t!("Opciones"),
-            vec![
-                f.moverse(),
-                f.juntas(
-                    C::Opciones,
-                    &[A::Anterior, A::Siguiente],
-                    t!("cambiar el valor (se guarda al momento)"),
-                    Some(t!("cambiar")),
-                ),
-                f.una(
-                    C::Opciones,
-                    A::Elegir,
-                    t!("editar el texto / abrir los grupos / valor siguiente"),
-                    Some(t!("editar")),
-                ),
-                f.una(
-                    C::Opciones,
-                    A::PorDefecto,
-                    t!("volver al valor por defecto"),
-                    Some(t!("por defecto")),
-                ),
-            ],
-        ),
-    }
-}
-
-/// Contexto de la sección que se ve (para su tecla de salir).
-fn contexto_seccion(s: Seccion) -> C {
-    match s {
-        Seccion::Lista => C::Lista,
-        Seccion::Biblioteca => C::Biblioteca,
-        Seccion::Torrents => C::Torrents,
-        Seccion::Buscar => C::Buscar,
-        Seccion::Calendario => C::Calendario,
-        Seccion::Opciones => C::Opciones,
-    }
-}
-
-/// Barra de abajo: las teclas que quepan en `ancho`, siempre con la ayuda al final.
-pub(super) fn barra(app: &App, ancho: u16) -> Line<'static> {
-    const SEP: &str = " · ";
-    let fin = t!(
-        "%{valor} ayuda",
-        valor = app.teclado.texto(C::Global, A::Ayuda)
-    )
-    .to_string();
-    let (_, teclas) = de_la_seccion(app);
-    let primera = if app.ficha().is_some() {
-        None
-    } else {
-        Some(
-            t!(
-                "%{valor} sección",
-                valor = app.teclado.texto(C::Global, A::SeccionSiguiente)
+        if c.tiene(A::Grupos) {
+            self.una(
+                c,
+                A::Grupos,
+                t!("tus grupos preferidos: salen los primeros"),
             )
-            .to_string(),
-        )
-    };
-    let disponible = (ancho as usize).saturating_sub(1 + fin.chars().count());
-    let mut texto = String::new();
-    for p in primera
-        .into_iter()
-        .chain(teclas.into_iter().filter_map(|t| t.barra))
-    {
-        if texto.chars().count() + p.chars().count() + SEP.chars().count() > disponible {
-            break;
+            .en_barra(t!("grupos"));
         }
-        texto.push_str(&p);
-        texto.push_str(SEP);
-    }
-    Line::from(Span::styled(
-        format!(" {texto}{fin}"),
-        Style::new().dark_gray(),
-    ))
-}
-
-/// Una línea de la ayuda: teclas y explicación, o una línea ya hecha (encabezados, leyenda).
-enum Renglon {
-    Tecla(String, String),
-    Libre(Line<'static>),
-}
-
-/// Ventana de ayuda de lo que se ve ahora.
-pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App) {
-    let (nombre, teclas) = de_la_seccion(app);
-    let t = &app.teclado;
-    let fila = |k: String, d: String| Renglon::Tecla(k, d);
-    let vacia = || Renglon::Libre(Line::default());
-    let encabezado =
-        |s: String| Renglon::Libre(Line::from(Span::styled(s, Style::new().fg(ACENTO).bold())));
-    let mut r: Vec<Renglon> = teclas
-        .into_iter()
-        .map(|t| fila(t.teclas, t.ayuda))
-        .collect();
-    r.push(vacia());
-    r.push(encabezado(t!(" En todas las secciones").into()));
-    r.push(fila(
-        t.juntas(C::Global, &[A::SeccionSiguiente, A::SeccionAnterior]),
-        t!("sección siguiente / anterior").into(),
-    ));
-    r.push(fila(
-        t.principales(
-            C::Global,
-            &[
-                A::IrLista,
-                A::IrBiblioteca,
-                A::IrTorrents,
-                A::IrBuscar,
-                A::IrCalendario,
-                A::IrOpciones,
-            ],
-        ),
-        t!("ir a cada sección").into(),
-    ));
-    r.push(fila(
-        t.todas(C::Global, A::Deshacer),
-        t!("deshacer el último cambio de episodio, estado o nota").into(),
-    ));
-    r.push(fila(
-        t.todas(contexto_seccion(app.seccion), A::Salir),
-        t!("salir (Ctrl+C desde cualquier sitio; otra vez, sin esperar)").into(),
-    ));
-    r.push(fila(
-        t.principales(
-            C::Campo,
-            &[
-                A::CursorIzquierda,
-                A::CursorDerecha,
-                A::CursorInicio,
-                A::CursorFinal,
-            ],
-        ),
-        t!(
-            "al escribir: mover el cursor (%{valor} / %{valor2} borran)",
-            valor = t.texto(C::Campo, A::BorrarPalabra),
-            valor2 = t.texto(C::Campo, A::BorrarHastaInicio)
-        )
-        .to_string(),
-    ));
-    r.push(fila(
-        t.juntas(C::Escribiendo, &[A::Subir, A::Bajar]),
-        t!("al escribir: moverse por la lista").into(),
-    ));
-    if matches!(app.seccion, Seccion::Lista | Seccion::Buscar) && app.ficha().is_none() {
-        let filtros = if app.seccion == Seccion::Lista {
-            t.texto(C::Lista, A::Filtros)
-        } else {
-            t.texto(C::Buscar, A::Filtros)
+        self.esc(match self.app.seccion {
+            Seccion::Lista | Seccion::Buscar => t!("quitar la búsqueda; después, los filtros"),
+            Seccion::Biblioteca => t!("quitar la búsqueda; después, las marcas"),
+            Seccion::Torrents => t!("dejar de buscar para un anime; después, quitar la búsqueda"),
+            Seccion::Calendario => t!("quitar la búsqueda; después, volver a esta semana"),
+            Seccion::Opciones => "".into(),
+        });
+        match self.app.seccion {
+            Seccion::Torrents | Seccion::Buscar => {
+                self.una(c, A::Recargar, t!("repetir la búsqueda"))
+            }
+            Seccion::Lista => self.una(C::Anime, A::Recargar, t!("recargar")),
+            _ => self.una(c, A::Recargar, t!("recargar")),
         };
-        r.push(vacia());
-        r.push(encabezado(
-            t!(" Filtrar (%{filtros})", filtros = filtros).to_string(),
-        ));
-        if app.seccion == Seccion::Buscar {
-            r.push(fila(
-                String::new(),
-                t!("orden · ocultar los de tu lista").into(),
-            ));
-        }
-        r.push(fila(
-            String::new(),
-            t!("temporada · año · formato · emisión · país · fuente · episodios").into(),
-        ));
-        r.push(fila(
-            String::new(),
-            t!("nota mínima · géneros · etiquetas").into(),
-        ));
-        r.push(fila(
-            t.principales(C::Filtros, &[A::Abrir, A::Quitar, A::QuitarTodas]),
-            t!(
-                "abrir una fila / quitarla / quitar todas (%{valor}: temporada actual)",
-                valor = t.texto(C::Filtros, A::Temporada)
-            )
-            .to_string(),
-        ));
-        r.push(fila(
-            String::new(),
-            t!(
-                "géneros y etiquetas: %{valor} rota con ✓ → sin ✗ → nada; se escribe para buscar",
-                valor = t.texto(C::Selector, A::Elegir)
-            )
-            .to_string(),
-        ));
-        r.push(fila(
-            "Esc".into(),
-            t!("cerrar el panel y aplicar los filtros").into(),
-        ));
     }
-    if app.seccion == Seccion::Lista && app.ficha().is_none() {
-        r.push(vacia());
-        r.extend(leyenda_lista().into_iter().map(Renglon::Libre));
-    }
+}
 
-    // La columna de las teclas, tan ancha como la tecla más larga.
-    let columna = r
+/// Las teclas de lo que se ve ahora.
+fn teclas(app: &App) -> Vec<Tecla> {
+    let mut t = Teclas {
+        app,
+        teclas: Vec::new(),
+    };
+    if app.ficha().is_some() {
+        t.de_la_ficha();
+    } else if !app.falta_servidor() {
+        t.de_la_seccion();
+    }
+    t.teclas
+}
+
+// ---------- barra de abajo ----------
+
+/// Lo que se puede hacer ahora: las teclas que quepan, siempre con la ayuda al final. Con una
+/// ventana abierta, nada: las suyas van en su marco.
+pub(super) fn barra(app: &App, ancho: u16) -> Line<'static> {
+    let t = &app.teclado;
+    let mut p = Pistas::new(t);
+    let o = &app.opciones;
+    match &app.modo {
+        Modo::Buscando(_) => return al_buscar(app).linea(ancho),
+        Modo::Normal => {}
+        _ => return Line::default(),
+    }
+    if app.seccion == Seccion::Opciones && app.ficha().is_none() {
+        if o.editando.is_some() {
+            return p
+                .una(C::Escribiendo, A::Confirmar, t!("aceptar"))
+                .esc(t!("cancelar"))
+                .linea(ancho);
+        }
+        if let Some(ed) = &o.teclas {
+            if ed.capturando {
+                return p.esc(t!("cancelar")).linea(ancho);
+            }
+            for tecla in teclas(app) {
+                if let Some(corto) = tecla.corto {
+                    p = p.fija(tecla.principal, corto);
+                }
+            }
+            return p.esc(t!("volver")).linea(ancho);
+        }
+    }
+    // Primero, cómo salir de donde se está.
+    if let Some(f) = app.ficha() {
+        p = p.esc(t!("volver"));
+        if f.hay_anterior() {
+            p = p.una(C::Ficha, A::Cerrar, t!("cerrar"));
+        }
+    } else if let Some(capa) = app.capa() {
+        p = p.esc(match capa {
+            Capa::Busqueda => t!("quitar la búsqueda"),
+            Capa::Filtros => t!("quitar los filtros"),
+            Capa::Marcas => t!("desmarcar"),
+            Capa::Objetivo => t!("quitar el anime"),
+            Capa::Semana => t!("volver a esta semana"),
+        });
+    }
+    p = p.una(C::Global, A::SeccionSiguiente, t!("sección"));
+    for tecla in teclas(app) {
+        if let Some(corto) = tecla.corto {
+            p = p.fija(tecla.principal, corto);
+        }
+    }
+    p.una(C::Global, A::Ayuda, t!("ayuda")).linea(ancho)
+}
+
+/// Mientras se escribe en la línea de búsqueda.
+fn al_buscar(app: &App) -> Pistas<'_> {
+    let aceptar = match app.seccion {
+        Seccion::Torrents => t!("buscar"),
+        _ => t!("aceptar"),
+    };
+    let mut p = Pistas::new(&app.teclado)
+        .una(C::Escribiendo, A::Confirmar, aceptar)
+        .juntas(C::Escribiendo, &[A::Subir, A::Bajar], t!("moverse"));
+    // Con lo de antes seleccionado, lo que se escriba lo sustituye.
+    if app.consulta().is_some_and(Campo::seleccionado) {
+        p = p.juntas(
+            C::Campo,
+            &[A::CursorIzquierda, A::CursorDerecha],
+            t!("corregir"),
+        );
+    }
+    p.esc(t!("cancelar"))
+}
+
+// ---------- ayuda ----------
+
+/// Un apartado de la ayuda: su título y, en cada fila, una tecla (o una marca) y lo que es.
+type Apartado = (String, Vec<(Span<'static>, Cow<'static, str>)>);
+
+/// Lo que se puede hacer en lo que se ve y lo que significan sus colores y marcas.
+fn apartados(app: &App) -> Vec<Apartado> {
+    let t = &app.teclado;
+    let tecla = |teclas: String| Span::raw(teclas).fg(ACENTO).bold();
+    let en_ficha = app.ficha().is_some();
+    let c = app.seccion.contexto();
+    let nombre = if en_ficha {
+        t!("Ficha")
+    } else {
+        app.seccion.nombre()
+    };
+    let filas = teclas(app);
+    let mut v: Vec<Apartado> = Vec::new();
+    if !filas.is_empty() {
+        let filas = filas.into_iter().map(|x| (tecla(x.teclas), x.que));
+        v.push((nombre.into(), filas.collect()));
+    }
+    let con_tabla = !en_ficha && !app.falta_servidor() && app.consulta().is_some();
+    if con_tabla && c.tiene(A::Filtros) {
+        let filtros = t.texto(c, A::Filtros);
+        v.push((
+            t!("Filtros (%{tecla})", tecla = filtros).into(),
+            vec![
+                (
+                    tecla(t.texto(C::Filtros, A::Abrir)),
+                    t!("abrir el elegido; en géneros y etiquetas: con él ✓, sin él ✗ o nada"),
+                ),
+                (
+                    tecla(t.principales(C::Filtros, &[A::Quitar, A::QuitarTodas])),
+                    t!("quitar el elegido / todos"),
+                ),
+                (
+                    tecla(t.texto(C::Filtros, A::Temporada)),
+                    t!("la temporada actual"),
+                ),
+                (tecla("Esc".into()), t!("cerrar el panel y aplicarlos")),
+            ],
+        ));
+    }
+    if con_tabla {
+        let mover = [A::CursorIzquierda, A::CursorDerecha];
+        let borrar = [A::BorrarPalabra, A::BorrarHastaInicio];
+        v.push((
+            t!("Al buscar").into(),
+            vec![
+                (
+                    tecla(t.juntas(C::Campo, &mover)),
+                    t!("corregir lo de antes (si se escribe, es una búsqueda nueva)"),
+                ),
+                (
+                    tecla(t.juntas(C::Escribiendo, &[A::Subir, A::Bajar])),
+                    t!("moverse por la tabla sin dejar de escribir"),
+                ),
+                (
+                    tecla(t.principales(C::Campo, &borrar)),
+                    t!("borrar la palabra / todo lo de delante"),
+                ),
+                (
+                    tecla(t.texto(C::Escribiendo, A::Confirmar)),
+                    match app.seccion {
+                        Seccion::Torrents => t!("buscar"),
+                        _ => t!("quedarse con lo encontrado"),
+                    },
+                ),
+                (tecla("Esc".into()), t!("dejarlo todo como estaba")),
+            ],
+        ));
+    }
+    // Con la ficha o el editor de teclas abiertos, la de salir los cierra.
+    let mut salir = vec!["Ctrl+C".to_string()];
+    if !en_ficha && app.opciones.teclas.is_none() && t.texto(c, A::Salir) != SIN_TECLA {
+        salir.insert(0, t.todas(c, A::Salir));
+    }
+    let secciones = [
+        A::IrLista,
+        A::IrBiblioteca,
+        A::IrTorrents,
+        A::IrBuscar,
+        A::IrCalendario,
+        A::IrOpciones,
+    ];
+    v.push((
+        t!("En todas las secciones").into(),
+        vec![
+            (
+                tecla(t.juntas(C::Global, &[A::SeccionSiguiente, A::SeccionAnterior])),
+                t!("sección siguiente / anterior"),
+            ),
+            (
+                tecla(t.principales(C::Global, &secciones)),
+                t!("ir a cada sección"),
+            ),
+            (
+                tecla(t.todas(C::Global, A::Deshacer)),
+                t!("deshacer el último cambio de episodio, estado o nota"),
+            ),
+            (
+                tecla(salir.join("  ")),
+                t!("salir (si está guardando, Ctrl+C otra vez para no esperar)"),
+            ),
+        ],
+    ));
+    if con_tabla {
+        v.push((t!("Colores y marcas").into(), marcas(app)));
+    }
+    v
+}
+
+/// Ventana de ayuda de lo que se ve ahora. Si no cabe, se puede mover: `scroll` es la primera
+/// línea que se ve.
+pub(super) fn dibujar_ayuda(f: &mut Frame, app: &App, scroll: &mut u16) {
+    let apartados = apartados(app);
+    // La primera columna, tan ancha como la tecla más larga.
+    let columna = apartados
         .iter()
-        .filter_map(|x| match x {
-            Renglon::Tecla(k, _) => Some(k.chars().count()),
-            Renglon::Libre(_) => None,
-        })
+        .flat_map(|(_, filas)| filas)
+        .map(|(tecla, _)| tecla.width())
         .max()
-        .unwrap_or(0)
-        .max(14);
-    let lineas: Vec<Line> = r
-        .into_iter()
-        .map(|x| match x {
-            Renglon::Tecla(k, d) => Line::from(vec![
-                Span::styled(format!(" {k:<columna$}  "), Style::new().fg(ACENTO).bold()),
-                Span::raw(d),
-            ]),
-            Renglon::Libre(l) => l,
-        })
-        .collect();
-    let titulo = t!(" Ayuda · %{nombre} ", nombre = nombre).to_string();
-    let area = centrado(f.area(), columna as u16 + 82, lineas.len() as u16 + 2);
+        .unwrap_or(0);
+    let mut lineas: Vec<Line> = Vec::new();
+    for (titulo, filas) in apartados {
+        if !lineas.is_empty() {
+            lineas.push(Line::default());
+        }
+        lineas.push(Line::from(titulo).fg(ACENTO).bold());
+        for (tecla, que) in filas {
+            let hueco = " ".repeat(columna - tecla.width() + 2);
+            lineas.push(Line::from(vec![
+                Span::raw("  "),
+                tecla,
+                Span::raw(hueco),
+                Span::raw(que),
+            ]));
+        }
+    }
+    let ancho = lineas.iter().map(Line::width).max().unwrap_or(0) as u16 + 4;
+    let ancho = ancho.min(f.area().width);
+    let alto = lineas.len() as u16 + 2;
+    let area = centrado(f.area(), ancho, alto);
+    let maximo = alto - area.height;
+    *scroll = (*scroll).min(maximo);
+    let mut pistas = Pistas::new(&app.teclado);
+    if maximo > 0 {
+        pistas = pistas.juntas(C::Movimiento, &[A::Subir, A::Bajar], t!("moverse"));
+    }
+    let marco = ventana(t!(" Ayuda "), pistas.esc(t!("cerrar")), area.width)
+        .padding(Padding::horizontal(1));
     f.render_widget(Clear, area);
     f.render_widget(
-        Paragraph::new(lineas).block(
-            bloque(titulo.as_str())
-                .title_bottom(Line::from(t!(" cualquier tecla para cerrar ")).right_aligned()),
-        ),
+        Paragraph::new(lineas).scroll((*scroll, 0)).block(marco),
         area,
     );
 }
 
-/// Qué significan los colores y marcas de la Lista.
-fn leyenda_lista() -> Vec<Line<'static>> {
-    vec![
-        Line::from(vec![
-            Span::raw(t!(" Títulos: ")),
-            Span::styled(t!("verde"), Style::new().fg(COLOR_DESCARGADO)),
-            Span::raw(t!(" siguiente episodio descargado")),
-        ]),
-        Line::from(vec![
-            Span::raw("          "),
-            Span::styled(t!("amarillo"), Style::new().fg(COLOR_DISPONIBLE)),
-            Span::raw(t!(" episodios emitidos sin ver")),
-        ]),
-        Line::from(vec![
-            Span::raw("          "),
-            Span::styled(t!("magenta"), Style::new().fg(COLOR_REVIENDO)),
-            Span::raw(t!(" reviendo")),
-        ]),
-        Line::from(vec![
-            Span::raw(t!(" Emisión: ")),
-            indicador(Emision::Emitiendo),
-            Span::raw(t!("en emisión  ")),
-            indicador(Emision::Finalizado),
-            Span::raw(t!("finalizado  ")),
-            indicador(Emision::PorEstrenar),
-            Span::raw(t!("por estrenar  ")),
-            indicador(Emision::Cancelado),
-            Span::raw(t!("cancelado")),
-        ]),
-        Line::from(Span::styled(
-            t!(" * cambio pendiente de enviar a AniList"),
-            Style::new().fg(Color::Yellow),
-        )),
-    ]
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::super::app::pruebas::{app_con, config_con_servidor, pantalla, pulsar};
+    use super::super::super::app::pruebas::{
+        app_con, config_con_servidor, entrada, pantalla, pulsar,
+    };
     use super::*;
     use crate::config::Config;
     use crossterm::event::KeyCode;
@@ -691,31 +720,72 @@ mod tests {
             for ancho in [40u16, 70, 200] {
                 let t = texto(&barra(&app, ancho));
                 assert!(t.chars().count() <= ancho as usize, "{ancho}: «{t}»");
-                assert!(t.ends_with("? ayuda"), "«{t}»");
+                assert!(t.trim_end().ends_with("? ayuda"), "«{t}»");
             }
         }
         // Con sitio, se ven más teclas.
         app.seccion = Seccion::Torrents;
-        assert!(texto(&barra(&app, 200)).contains("f grupos"));
-        assert!(!texto(&barra(&app, 40)).contains("f grupos"));
+        assert!(texto(&barra(&app, 200)).contains("P grupos"));
+        assert!(!texto(&barra(&app, 40)).contains("P grupos"));
+    }
+
+    #[tokio::test]
+    async fn la_barra_dice_lo_que_hace_esc() {
+        let mut app = app_con(config_con_servidor());
+        app.mi_lista.entradas = vec![entrada(1, "Uno")];
+        let t = |app: &App| texto(&barra(app, 100));
+        assert!(!t(&app).contains("Esc"), "{}", t(&app));
+        // Escribiendo: lo de la búsqueda, y Esc para dejarlo.
+        pulsar(&mut app, KeyCode::Char('/'));
+        assert_eq!(t(&app), " Intro aceptar · ↑/↓ moverse · Esc cancelar ");
+        pulsar(&mut app, KeyCode::Char('u'));
+        pulsar(&mut app, KeyCode::Enter);
+        assert!(t(&app).starts_with(" Esc quitar la búsqueda · Tab sección"));
+        // Con lo de antes seleccionado se puede corregir.
+        pulsar(&mut app, KeyCode::Char('/'));
+        assert!(t(&app).contains("←/→ corregir"), "{}", t(&app));
+        pulsar(&mut app, KeyCode::Esc);
+        // Con una ventana abierta, sus teclas van en su marco.
+        pulsar(&mut app, KeyCode::Char('o'));
+        assert_eq!(t(&app), "");
+        pulsar(&mut app, KeyCode::Esc);
+        pulsar(&mut app, KeyCode::Enter);
+        assert!(t(&app).starts_with(" Esc volver · Tab sección"));
     }
 
     #[test]
     fn la_ayuda_es_de_la_seccion() {
-        let mut app = app_con(Config::default());
-        app.mi_lista.entradas = vec![super::super::super::app::pruebas::entrada(1, "Uno")];
+        let mut app = app_con(config_con_servidor());
+        app.mi_lista.entradas = vec![entrada(1, "Uno")];
         pulsar(&mut app, KeyCode::Char('?'));
-        let p = pantalla(&mut app, 120, 40);
-        assert!(p.contains("Ayuda · Lista") && p.contains("amarillo"), "{p}");
+        let p = pantalla(&mut app, 120, 60);
+        assert!(p.contains("emitido sin ver"), "{p}");
         assert!(!p.contains("grupos preferidos"), "{p}");
         pulsar(&mut app, KeyCode::Esc);
         pulsar(&mut app, KeyCode::F(3));
         pulsar(&mut app, KeyCode::Char('?'));
-        let p = pantalla(&mut app, 120, 40);
-        assert!(
-            p.contains("Ayuda · Torrents") && p.contains("grupos preferidos"),
-            "{p}"
-        );
-        assert!(!p.contains("amarillo"), "{p}");
+        let p = pantalla(&mut app, 120, 60);
+        assert!(p.contains("grupos preferidos"), "{p}");
+        assert!(!p.contains("emitido sin ver"), "{p}");
+    }
+
+    #[test]
+    fn la_ayuda_se_mueve_si_no_cabe() {
+        let mut app = app_con(Config::default());
+        pulsar(&mut app, KeyCode::Char('?'));
+        let p = pantalla(&mut app, 100, 20);
+        assert!(p.contains("cambiar de pestaña") && !p.contains("sin guardar"));
+        assert!(p.contains("moverse · Esc cerrar"), "{p}");
+        // Hasta el final y vuelta al principio.
+        pulsar(&mut app, KeyCode::End);
+        let p = pantalla(&mut app, 100, 20);
+        assert!(!p.contains("cambiar de pestaña") && p.contains("sin guardar"));
+        pulsar(&mut app, KeyCode::Up);
+        pulsar(&mut app, KeyCode::Home);
+        let p = pantalla(&mut app, 100, 20);
+        assert!(p.contains("cambiar de pestaña"), "{p}");
+        // Cualquier otra tecla la cierra.
+        pulsar(&mut app, KeyCode::Char('?'));
+        assert!(matches!(app.modo, Modo::Normal));
     }
 }

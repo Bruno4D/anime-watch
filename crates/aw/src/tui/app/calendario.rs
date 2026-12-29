@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::calendario::{Reloj, Semana};
+use crate::entradas::Buscado;
 use aw_comun::anilist::Programado;
 
 /// Cuánto vale una semana cargada antes de volver a pedirla.
@@ -18,7 +19,8 @@ pub struct VistaCalendario {
     /// Semana que se ve: 0 = esta, 1 = la siguiente, -1 = la anterior…
     pub semana: i32,
     pub tabla: TableState,
-    pub ficha: Option<VistaFicha>,
+    /// Búsqueda por título en la semana que se ve.
+    pub consulta: Campo,
     /// None hasta pedirla por primera vez.
     pub datos: Option<Carga<Vec<Programado>>>,
     /// Semanas ya cargadas (por su lunes) y cuándo se pidieron.
@@ -69,15 +71,12 @@ impl VistaCalendario {
         v
     }
 
-    pub fn programados(&self) -> &[Programado] {
+    /// Todo lo de la semana que se ve.
+    fn programados(&self) -> &[Programado] {
         match &self.datos {
             Some(Carga::Lista(v)) => v,
             _ => &[],
         }
-    }
-
-    pub fn seleccionado(&self) -> Option<&Programado> {
-        self.programados().get(self.tabla.selected()?)
     }
 }
 
@@ -94,20 +93,44 @@ fn en_calendario(e: &Entrada) -> bool {
     }
 }
 
-/// Pone en la tabla los episodios de una semana, conservando la selección si sigue ahí; si
-/// no, lo siguiente por emitir.
-fn poner_lista(c: &mut VistaCalendario, v: Vec<Programado>) {
-    let antes = c.seleccionado().map(|p| (p.media_id, p.episodio));
-    let ahora = aw_comun::ahora();
-    let pos = antes
-        .and_then(|a| v.iter().position(|p| (p.media_id, p.episodio) == a))
-        .or_else(|| v.iter().position(|p| p.emision >= ahora))
-        .or(v.len().checked_sub(1));
-    c.tabla.select(pos);
-    c.datos = Some(Carga::Lista(v));
-}
-
 impl App {
+    /// Los episodios de la semana que se ve que coinciden con la búsqueda, si la hay.
+    pub fn programados_visibles(&self) -> Vec<&Programado> {
+        let buscado = Buscado::new(&self.calendario.consulta);
+        self.calendario
+            .programados()
+            .iter()
+            .filter(|p| {
+                buscado.vacio()
+                    || self
+                        .entrada(p.media_id)
+                        .is_some_and(|e| buscado.en_entrada(e))
+            })
+            .collect()
+    }
+
+    pub fn programado_seleccionado(&self) -> Option<&Programado> {
+        let pos = self.calendario.tabla.selected()?;
+        self.programados_visibles().get(pos).copied()
+    }
+
+    /// Posición de lo siguiente que se emite (lo último, si ya se ha emitido todo).
+    pub(super) fn siguiente_emision(&self) -> usize {
+        let (v, ahora) = (self.programados_visibles(), aw_comun::ahora());
+        v.iter()
+            .position(|p| p.emision >= ahora)
+            .unwrap_or(v.len().saturating_sub(1))
+    }
+
+    /// Pone en la tabla los episodios de una semana. Si el elegido no está, lo siguiente por
+    /// emitir.
+    fn poner_semana(&mut self, v: Vec<Programado>) {
+        let s = Seccion::Calendario;
+        let fila = self.fila_elegida(s);
+        self.calendario.datos = Some(Carga::Lista(v));
+        self.elegir_fila_o_primera(s, fila.as_ref());
+    }
+
     pub fn situacion_episodio(&self, p: &Programado) -> SituacionEpisodio {
         let progreso = self.entrada(p.media_id).map_or(0, |e| e.progreso);
         let reviendo = self
@@ -141,7 +164,7 @@ impl App {
             return false;
         };
         c.pedir_en = None;
-        poner_lista(c, v);
+        self.poner_semana(v);
         true
     }
 
@@ -206,19 +229,25 @@ impl App {
                 }
                 // Si mientras tanto se cambió a una semana que no venía, solo se guarda.
                 let vista = c.rango().desde;
-                if let Some((_, v)) = c
+                let semana = c
                     .cache
                     .get(&vista)
                     .filter(|_| c.pedidas.iter().any(|s| s.desde == vista))
-                {
-                    poner_lista(c, v.clone());
+                    .map(|(_, v)| v.clone());
+                if let Some(v) = semana {
+                    self.poner_semana(v);
                 }
+            }
+            // Si lo que falla es recargarla, la semana que se veía sigue ahí.
+            Err(e) if matches!(c.datos, Some(Carga::Lista(_))) => {
+                self.avisar_error(t!("No se pudo cargar el calendario: %{e}", e = e).into())
             }
             Err(e) => c.datos = Some(Carga::Error(e)),
         }
     }
 
-    fn cambiar_semana(&mut self, delta: i32) {
+    /// Pasa tantas semanas adelante o atrás; con 0, vuelve a esta.
+    pub(super) fn cambiar_semana(&mut self, delta: i32) {
         let c = &mut self.calendario;
         c.semana = if delta == 0 { 0 } else { c.semana + delta };
         if self.mostrar_de_cache() {
@@ -230,61 +259,36 @@ impl App {
         c.pedir_en = Some(Instant::now() + ESPERA);
     }
 
-    pub(super) fn tecla_calendario(&mut self, t: KeyEvent) {
-        let Some(accion) = self.teclado.accion(Contexto::Calendario, &t) else {
-            if let Some(d) = self.teclado.desplazamiento(&t) {
-                let n = self.calendario.programados().len();
-                mover(&mut self.calendario.tabla, n, d);
-            }
-            return;
-        };
-        match accion {
+    pub(super) fn accion_calendario(&mut self, a: Accion) {
+        match a {
             Accion::Siguiente => self.cambiar_semana(1),
             Accion::Anterior => self.cambiar_semana(-1),
             Accion::Hoy => self.cambiar_semana(0),
             Accion::Recargar => self.pedir_calendario(),
-            Accion::Salir => self.salir(),
             Accion::AbrirFicha => {
-                if let Some(id) = self.calendario.seleccionado().map(|p| p.media_id) {
+                if let Some(id) = self.media_objetivo() {
                     self.abrir_ficha(id);
                 }
             }
+            // El episodio de la fila, no el siguiente por ver.
             Accion::BuscarTorrents => {
-                if let Some(p) = self.calendario.seleccionado() {
-                    let (id, ep) = (p.media_id, p.episodio);
+                if let Some((id, ep)) = self.episodio_elegido() {
                     self.buscar_torrents_episodio(id, Some(ep));
                 }
             }
-            Accion::Reproducir => self.reproducir_del_calendario(),
-            Accion::AbrirAnilist => {
-                if let Some(p) = self.calendario.seleccionado() {
-                    crate::abrir_url(&format!("https://anilist.co/anime/{}", p.media_id));
+            Accion::Reproducir => {
+                if let Some((id, ep)) = self.episodio_elegido() {
+                    let seguidos = self.sin_ver(id, ep);
+                    self.reproducir_episodio(id, ep, seguidos);
                 }
             }
             _ => {}
         }
     }
 
-    fn reproducir_del_calendario(&mut self) {
-        let Some(p) = self.calendario.seleccionado() else {
-            return;
-        };
-        let (id, ep) = (p.media_id, p.episodio);
-        let titulo = self.entrada(id).map_or_else(
-            || t!("anime %{id}", id = id).into(),
-            |e| e.media.titulo.visible().to_string(),
-        );
-        let Some(archivo) = self.descargados.get(&id).and_then(|m| m.get(&ep)).cloned() else {
-            return self.avisar_error(
-                t!(
-                    "El episodio %{ep} de «%{titulo}» no está en el servidor",
-                    ep = ep,
-                    titulo = titulo
-                )
-                .into(),
-            );
-        };
-        self.reproducir(&archivo, id, ep, &titulo);
+    fn episodio_elegido(&self) -> Option<(u64, u32)> {
+        self.programado_seleccionado()
+            .map(|p| (p.media_id, p.episodio))
     }
 }
 
@@ -379,7 +383,7 @@ mod tests {
 #[cfg(test)]
 mod tests_dibujo {
     use super::*;
-    use crate::tui::app::pruebas::{app_con, archivo_de, entrada, pantalla, pulsar};
+    use crate::tui::app::pruebas::{app_con, archivo_de, entrada, escribir, pantalla, pulsar};
 
     #[tokio::test]
     async fn dibuja_la_semana() {
@@ -410,11 +414,24 @@ mod tests_dibujo {
         );
         // Seleccionado: lo siguiente por emitir.
         assert_eq!(app.calendario.tabla.selected(), Some(2));
-        let s = pantalla(&mut app, 110, 14);
-        println!("{s}");
-        assert!(s.contains("Frieren"));
-        assert!(s.contains("en el servidor"));
-        assert!(s.contains("sin descargar"));
+        let s = pantalla(&mut app, 110, 24);
+        assert!(s.contains("Frieren"), "{s}");
+        assert!(s.contains("Esta semana · "), "{s}");
+        assert!(s.contains("descargado"), "{s}");
+        assert!(s.contains("sin descargar"), "{s}");
+        // Se busca como en las demás: por cualquiera de sus títulos, y Esc lo quita.
+        pulsar(&mut app, KeyCode::Char('/'));
+        escribir(&mut app, "dan");
+        assert_eq!(app.programados_visibles().len(), 1);
+        pulsar(&mut app, KeyCode::Enter);
+        pulsar(&mut app, KeyCode::Esc);
+        assert_eq!(app.programados_visibles().len(), 3);
+        app.calendario.tabla.select(Some(2));
+        // Si no se puede recargar, la semana sigue ahí.
+        pulsar(&mut app, KeyCode::Char('r'));
+        app.calendario_recibido(app.calendario.peticion, Err("sin red".into()));
+        assert_eq!(app.programados_visibles().len(), 3);
+        assert!(pantalla(&mut app, 110, 24).contains("sin red"));
         // Intro abre la ficha de ese anime.
         pulsar(&mut app, KeyCode::Enter);
         assert_eq!(app.ficha().map(|f| f.media_id), Some(1));

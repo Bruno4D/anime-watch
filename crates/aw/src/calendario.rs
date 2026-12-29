@@ -111,7 +111,7 @@ impl Reloj {
         match self.dia(ts) - self.dia(ahora) {
             0 => t!("hoy · %{nombre}", nombre = nombre).to_string(),
             1 => t!("mañana · %{nombre}", nombre = nombre).to_string(),
-            -1 => format!("ayer · {nombre}"),
+            -1 => t!("ayer · %{nombre}", nombre = nombre).to_string(),
             _ => nombre,
         }
     }

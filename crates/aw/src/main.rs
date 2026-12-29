@@ -516,17 +516,13 @@ async fn mostrar_lista(sesion: Sesion, estado: Estado) -> Result<()> {
     }
     println!("{} ({})", estado.nombre(), entradas.len());
     for e in &entradas {
-        let proximo = entradas::texto_proximo(e);
+        let proximo = entradas::texto_proximo(e.media.proximo.as_ref());
         println!(
             "  {:>8}  {:>4}  {}{}",
             entradas::texto_progreso(e),
             entradas::texto_puntuacion(e),
             e.media.titulo.visible(),
-            if proximo.is_empty() {
-                String::new()
-            } else {
-                format!("  ({proximo})")
-            }
+            proximo.map_or_else(String::new, |p| format!("  ({p})"))
         );
     }
     Ok(())

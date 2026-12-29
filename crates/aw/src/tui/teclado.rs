@@ -22,7 +22,7 @@ pub enum Contexto {
     Campo,
     /// Menús emergentes (estado, orden…).
     Menu,
-    /// Lo que se hace con un anime en la Lista, la ficha y Buscar.
+    /// Lo que se hace con un anime: en la ficha y en todas las tablas de anime.
     Anime,
     Lista,
     Ficha,
@@ -91,7 +91,7 @@ impl Contexto {
             Contexto::Escribiendo => t!("Al escribir con una lista debajo"),
             Contexto::Campo => t!("Al escribir texto"),
             Contexto::Menu => t!("Menús"),
-            Contexto::Anime => t!("Un anime (Lista, ficha y Buscar)"),
+            Contexto::Anime => t!("Un anime (en las tablas y en su ficha)"),
             Contexto::Lista => t!("Lista"),
             Contexto::Ficha => t!("Ficha"),
             Contexto::Biblioteca => t!("Biblioteca"),
@@ -110,6 +110,11 @@ impl Contexto {
             Contexto::Seguir => t!("Confirmar la descarga automática"),
             Contexto::Automaticas => t!("Descargas automáticas"),
         }
+    }
+
+    /// ¿Hay alguna tecla para esa acción en este contexto?
+    pub fn tiene(self, a: Accion) -> bool {
+        DEFS.iter().any(|d| d.contexto == self && d.accion == a)
     }
 
     /// ¿Se escribe texto mientras valen estas teclas? Ahí no sirven las que escriben.
@@ -150,12 +155,28 @@ fn se_miran_juntos(a: Contexto, b: Contexto) -> bool {
     };
     par(&comunes, &comunes)
         || par(&[Global, Movimiento], &secciones)
-        || par(&[Anime], &[Lista, Ficha, Buscar])
+        || par(&[Anime], &[Lista, Ficha, Biblioteca, Buscar, Calendario])
         || par(&[Movimiento], &dialogos)
         || par(&[Vincular], &[Escribiendo, Campo])
 }
 
 impl Accion {
+    /// ¿Va a otra sección?
+    pub fn cambia_de_seccion(self) -> bool {
+        use Accion::*;
+        matches!(
+            self,
+            SeccionSiguiente
+                | SeccionAnterior
+                | IrLista
+                | IrBiblioteca
+                | IrTorrents
+                | IrBuscar
+                | IrCalendario
+                | IrOpciones
+        )
+    }
+
     /// Qué hace, para el editor de teclas.
     pub fn descripcion(self) -> Cow<'static, str> {
         use Accion::*;
@@ -215,15 +236,12 @@ impl Accion {
             MarcarTodos => t!("marcar todos"),
             Borrar => t!("borrar"),
             Organizar => t!("organizar"),
-            OrdenFecha => t!("ordenar por fecha / nombre"),
-            CambiarVista => t!("cambiar de vista"),
             Vincular => t!("vincular"),
             EditarBusqueda => t!("editar la búsqueda"),
             Descargar => t!("descargar"),
             Comprobar => t!("comprobar los subtítulos"),
             AbrirNyaa => t!("abrir su página"),
             Seguir => t!("descarga automática"),
-            Desactivar => t!("desactivar"),
             GestionarAutomaticas => t!("gestionar las descargas automáticas"),
             Pausar => t!("pausar / reanudar"),
             EpisodioInicial => t!("cambiar el primer episodio"),
@@ -306,15 +324,12 @@ pub enum Accion {
     MarcarTodos,
     Borrar,
     Organizar,
-    OrdenFecha,
-    CambiarVista,
     Vincular,
     EditarBusqueda,
     Descargar,
     Comprobar,
     AbrirNyaa,
     Seguir,
-    Desactivar,
     GestionarAutomaticas,
     Pausar,
     EpisodioInicial,
@@ -439,7 +454,7 @@ pub const DEFS: &[Def] = &[
     // Menús
     d(C::Menu, A::Elegir, "elegir", &["enter"]),
     d(C::Menu, A::Cancelar, "cancelar", &["q"]),
-    // Un anime (Lista, ficha y Buscar)
+    // Un anime (en las tablas de anime y en su ficha)
     d(
         C::Anime,
         A::EpisodioSiguiente,
@@ -454,7 +469,7 @@ pub const DEFS: &[Def] = &[
     d(C::Anime, A::Reproducir, "reproducir", &["p"]),
     d(C::Anime, A::GestionarEpisodios, "episodios", &["v"]),
     d(C::Anime, A::BorrarVistos, "borrar_vistos", &["x"]),
-    d(C::Anime, A::BorrarAnime, "borrar_anime", &["X"]),
+    d(C::Anime, A::BorrarAnime, "borrar_anime", &["X", "D"]),
     d(C::Anime, A::BuscarTorrents, "buscar_torrents", &["b"]),
     // Lista
     d(C::Lista, A::Salir, "salir", &["q"]),
@@ -463,6 +478,7 @@ pub const DEFS: &[Def] = &[
     d(C::Lista, A::AbrirFicha, "ficha", &["enter", "i"]),
     d(C::Lista, A::Buscar, "buscar", &["/"]),
     d(C::Lista, A::Filtros, "filtros", &["f"]),
+    d(C::Lista, A::Temporada, "temporada", &["t"]),
     d(C::Lista, A::Orden, "orden", &["o"]),
     // Ficha
     d(C::Ficha, A::Volver, "volver", &["backspace"]),
@@ -479,19 +495,25 @@ pub const DEFS: &[Def] = &[
     d(C::Biblioteca, A::Salir, "salir", &["q"]),
     d(
         C::Biblioteca,
-        A::CambiarVista,
-        "cambiar_vista",
-        &["right", "left", "l", "h"],
+        A::Siguiente,
+        "pestaña_siguiente",
+        &["right", "l"],
     ),
-    d(C::Biblioteca, A::Vincular, "vincular", &["enter", "v"]),
+    d(
+        C::Biblioteca,
+        A::Anterior,
+        "pestaña_anterior",
+        &["left", "h"],
+    ),
+    d(C::Biblioteca, A::Vincular, "vincular", &["enter"]),
+    d(C::Biblioteca, A::AbrirFicha, "ficha", &["i"]),
     d(C::Biblioteca, A::Reproducir, "reproducir", &["p"]),
     d(C::Biblioteca, A::Marcar, "marcar", &["space"]),
     d(C::Biblioteca, A::MarcarTodos, "marcar_todos", &["*"]),
     d(C::Biblioteca, A::Borrar, "borrar", &["d", "delete"]),
-    d(C::Biblioteca, A::BorrarAnime, "borrar_anime", &["D"]),
-    d(C::Biblioteca, A::OrdenFecha, "orden_fecha", &["f"]),
-    d(C::Biblioteca, A::Organizar, "organizar", &["o"]),
-    d(C::Biblioteca, A::Buscar, "filtrar", &["/"]),
+    d(C::Biblioteca, A::Buscar, "buscar", &["/"]),
+    d(C::Biblioteca, A::Orden, "orden", &["o"]),
+    d(C::Biblioteca, A::Organizar, "organizar", &["O"]),
     d(C::Biblioteca, A::Recargar, "recargar", &["r"]),
     // Torrents
     d(C::Torrents, A::Salir, "salir", &["q"]),
@@ -509,7 +531,7 @@ pub const DEFS: &[Def] = &[
         &["S"],
     ),
     d(C::Torrents, A::Orden, "orden", &["o"]),
-    d(C::Torrents, A::Grupos, "grupos", &["f"]),
+    d(C::Torrents, A::Grupos, "grupos", &["P"]),
     d(C::Torrents, A::Recargar, "repetir_busqueda", &["r"]),
     // Buscar
     d(C::Buscar, A::Salir, "salir", &["q"]),
@@ -537,13 +559,15 @@ pub const DEFS: &[Def] = &[
     d(C::Calendario, A::AbrirFicha, "ficha", &["enter", "i"]),
     d(C::Calendario, A::BuscarTorrents, "buscar_torrents", &["b"]),
     d(C::Calendario, A::Reproducir, "reproducir", &["p"]),
-    d(C::Calendario, A::AbrirAnilist, "abrir_anilist", &["a"]),
+    d(C::Calendario, A::Buscar, "buscar", &["/"]),
     d(C::Calendario, A::Recargar, "recargar", &["r"]),
+    // Opciones
     d(C::Opciones, A::Salir, "salir", &["q"]),
     d(C::Opciones, A::Anterior, "anterior", &["left", "h"]),
     d(C::Opciones, A::Siguiente, "siguiente", &["right", "l"]),
     d(C::Opciones, A::Elegir, "elegir", &["enter"]),
     d(C::Opciones, A::PorDefecto, "por_defecto", &["d"]),
+    // Editor de teclas
     d(C::Teclas, A::Cerrar, "cerrar", &["q"]),
     d(C::Teclas, A::Añadir, "añadir", &["enter", "a"]),
     d(C::Teclas, A::Quitar, "quitar", &["x", "delete"]),
@@ -556,7 +580,7 @@ pub const DEFS: &[Def] = &[
     d(C::Episodios, A::Borrar, "borrar", &["d", "delete"]),
     d(C::Episodios, A::BorrarVistos, "borrar_vistos", &["x"]),
     // Grupos preferidos
-    d(C::Grupos, A::Cerrar, "cerrar", &["enter", "q", "f"]),
+    d(C::Grupos, A::Cerrar, "cerrar", &["enter", "q", "P"]),
     d(
         C::Grupos,
         A::MoverArriba,
@@ -574,7 +598,7 @@ pub const DEFS: &[Def] = &[
         C::Grupos,
         A::Quitar,
         "quitar",
-        &["d", "-", "delete", "backspace"],
+        &["d", "x", "-", "delete", "backspace"],
     ),
     // Filtros
     d(C::Filtros, A::Cerrar, "cerrar", &["q", "f"]),
@@ -589,7 +613,7 @@ pub const DEFS: &[Def] = &[
         C::Filtros,
         A::Quitar,
         "quitar",
-        &["x", "delete", "backspace"],
+        &["x", "d", "delete", "backspace"],
     ),
     d(C::Filtros, A::QuitarTodas, "quitar_todos", &["X"]),
     // Submenú de los filtros
@@ -602,8 +626,8 @@ pub const DEFS: &[Def] = &[
     d(C::Confirmar, A::Si, "si", &["s", "S"]),
     d(C::Descargar, A::Si, "si", &["enter", "s", "S"]),
     d(C::Descargar, A::AbrirNyaa, "abrir_nyaa", &["a"]),
-    d(C::Seguir, A::Si, "si", &["enter"]),
-    d(C::Seguir, A::Desactivar, "desactivar", &["d"]),
+    d(C::Seguir, A::Si, "si", &["enter", "s", "S"]),
+    d(C::Seguir, A::Quitar, "quitar", &["d", "x", "delete"]),
     // Gestionar las descargas automáticas
     d(C::Automaticas, A::Cerrar, "cerrar", &["q"]),
     d(C::Automaticas, A::Pausar, "pausar", &["p", "space"]),
@@ -611,7 +635,7 @@ pub const DEFS: &[Def] = &[
     d(C::Automaticas, A::BuscarTorrents, "buscar_torrents", &["b"]),
     d(C::Automaticas, A::AbrirFicha, "ficha", &["enter", "i"]),
     d(C::Automaticas, A::Recargar, "revisar", &["r"]),
-    d(C::Automaticas, A::Quitar, "quitar", &["d", "delete"]),
+    d(C::Automaticas, A::Quitar, "quitar", &["d", "x", "delete"]),
 ];
 
 /// Una tecla con sus modificadores (Ctrl, Alt, Mayús).
@@ -999,15 +1023,6 @@ impl Teclado {
             _ => return None,
         })
     }
-
-    /// Solo arriba/abajo (listas cortas de menús y diálogos).
-    pub fn arriba_abajo(&self, t: &KeyEvent) -> Option<isize> {
-        match self.accion(Contexto::Movimiento, t)? {
-            A::Bajar => Some(1),
-            A::Subir => Some(-1),
-            _ => None,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1084,7 +1099,7 @@ mod tests {
         assert_eq!(t.texto(C::Global, A::SeccionAnterior), "Mayús+Tab");
         assert_eq!(t.texto(C::Grupos, A::MoverArriba), "Mayús+↑");
         assert_eq!(t.texto(C::Biblioteca, A::Marcar), "espacio");
-        assert_eq!(t.texto(C::Lista, A::Desactivar), SIN_TECLA);
+        assert_eq!(t.texto(C::Lista, A::Marcar), SIN_TECLA);
     }
 
     #[test]

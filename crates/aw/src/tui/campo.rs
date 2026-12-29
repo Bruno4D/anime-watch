@@ -1,4 +1,7 @@
-//! Campo de texto de una línea con cursor, para búsquedas y filtros.
+//! Campo de texto de una línea con cursor: el mismo para las búsquedas y para editar valores.
+//!
+//! Los que se abren con algo ya escrito lo traen seleccionado, como la barra de direcciones de
+//! un navegador: escribir lo sustituye y mover el cursor lo suelta para corregirlo.
 //!
 //! Las teclas de edición son las del contexto `Campo` del [`Teclado`]: por defecto ←/→ (Ctrl:
 //! por palabras), Inicio/Fin (también Ctrl+E), Retroceso/Supr, Ctrl+W o Ctrl+Retroceso borra la
@@ -16,6 +19,8 @@ pub struct Campo {
     texto: String,
     /// Posición del cursor en caracteres (no bytes).
     cursor: usize,
+    /// Todo el texto está seleccionado: lo que se escriba lo sustituye.
+    seleccionado: bool,
 }
 
 /// Qué ha hecho una tecla en el campo.
@@ -34,12 +39,39 @@ impl Campo {
     pub fn new(texto: impl Into<String>) -> Self {
         let texto = texto.into();
         let cursor = texto.chars().count();
-        Self { texto, cursor }
+        Self {
+            texto,
+            cursor,
+            seleccionado: false,
+        }
+    }
+
+    /// Lo mismo con el texto seleccionado, para abrir un campo que ya tiene un valor.
+    pub fn con_valor(texto: impl Into<String>) -> Self {
+        let mut c = Self::new(texto);
+        c.seleccionar();
+        c
+    }
+
+    /// Selecciona todo el texto (si hay): lo siguiente que se escriba lo sustituye.
+    pub fn seleccionar(&mut self) {
+        self.cursor = self.largo();
+        self.seleccionado = !self.texto.is_empty();
+    }
+
+    /// Lo suelta y deja el cursor al final.
+    pub fn soltar(&mut self) {
+        self.cursor = self.largo();
+        self.seleccionado = false;
+    }
+
+    /// ¿Está todo seleccionado? (Lo que se escriba ahora empieza de cero.)
+    pub fn seleccionado(&self) -> bool {
+        self.seleccionado
     }
 
     pub fn clear(&mut self) {
-        self.texto.clear();
-        self.cursor = 0;
+        *self = Self::default();
     }
 
     fn largo(&self) -> usize {
@@ -96,8 +128,45 @@ impl Campo {
     }
 
     pub fn tecla(&mut self, t: &KeyEvent, teclado: &Teclado) -> Edicion {
-        if let Some(a) = teclado.accion(Contexto::Campo, t) {
-            return match a {
+        self.tecla_de(t, teclado, usize::MAX, |_| true)
+    }
+
+    /// Lo mismo en un campo que solo admite esos caracteres (una nota, un episodio…) y hasta
+    /// `maximo`.
+    pub fn tecla_de(
+        &mut self,
+        t: &KeyEvent,
+        teclado: &Teclado,
+        maximo: usize,
+        admite: impl Fn(char) -> bool,
+    ) -> Edicion {
+        let accion = teclado.accion(Contexto::Campo, t);
+        let letra = match t.code {
+            KeyCode::Char(c)
+                if !t
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                Some(c).filter(|&c| admite(c))
+            }
+            _ => None,
+        };
+        // Lo que no es de edición no suelta lo seleccionado (p. ej. moverse por la lista).
+        if accion.is_none() && letra.is_none() {
+            return Edicion::Ignorada;
+        }
+        let todo = std::mem::take(&mut self.seleccionado);
+        match (accion, letra) {
+            (Some(a), _) => match a {
+                Accion::BorrarPalabra
+                | Accion::BorrarHastaInicio
+                | Accion::BorrarHastaFinal
+                | Accion::BorrarAtras
+                | Accion::BorrarDelante
+                    if todo =>
+                {
+                    self.borrar(0, self.largo())
+                }
                 Accion::BorrarPalabra => self.borrar(self.palabra_atras(), self.cursor),
                 Accion::BorrarHastaInicio => self.borrar(0, self.cursor),
                 Accion::BorrarHastaFinal => self.borrar(self.cursor, self.largo()),
@@ -112,27 +181,35 @@ impl Campo {
                 Accion::CursorInicio => self.mover(0),
                 Accion::CursorFinal => self.mover(usize::MAX),
                 _ => Edicion::Ignorada,
-            };
-        }
-        let ctrl = t.modifiers.contains(KeyModifiers::CONTROL);
-        let alt = t.modifiers.contains(KeyModifiers::ALT);
-        match t.code {
-            KeyCode::Char(_) if ctrl || alt => Edicion::Ignorada,
-            KeyCode::Char(c) => {
+            },
+            (None, Some(c)) => {
+                if todo {
+                    self.clear();
+                }
+                if self.largo() >= maximo {
+                    return Edicion::Ignorada;
+                }
                 let b = self.byte(self.cursor);
                 self.texto.insert(b, c);
                 self.cursor += 1;
                 Edicion::Cambiado
             }
-            _ => Edicion::Ignorada,
+            (None, None) => Edicion::Ignorada,
         }
     }
 
-    /// El texto con el cursor dibujado (o sin él si no se está editando).
+    /// El texto con el cursor dibujado (o sin él si no se está editando). Seleccionado, en vídeo
+    /// inverso.
     pub fn spans(&self, estilo: Style, cursor: Option<Style>) -> Vec<Span<'static>> {
         let Some(estilo_cursor) = cursor else {
             return vec![Span::styled(self.texto.clone(), estilo)];
         };
+        if self.seleccionado {
+            return vec![
+                Span::styled(self.texto.clone(), estilo.add_modifier(Modifier::REVERSED)),
+                Span::styled("▏", estilo_cursor),
+            ];
+        }
         let (a, b) = (self.byte(self.cursor), self.byte(self.cursor + 1));
         let mut v = vec![Span::styled(self.texto[..a].to_string(), estilo)];
         if a == self.texto.len() {
@@ -231,6 +308,65 @@ mod tests {
         assert_eq!(c, "del ");
         assert_eq!(c.pulsar(&ctrl(KeyCode::Char('p'))), Edicion::Ignorada);
         assert_eq!(c.pulsar(&k(KeyCode::Up)), Edicion::Ignorada);
+    }
+
+    #[test]
+    fn seleccionado_escribir_sustituye_y_moverse_corrige() {
+        // Escribir empieza de cero.
+        let mut c = Campo::con_valor("re zero");
+        assert!(c.seleccionado());
+        assert_eq!(c.pulsar(&k(KeyCode::Char('f'))), Edicion::Cambiado);
+        assert_eq!(c, "f");
+        c.pulsar(&k(KeyCode::Char('r')));
+        assert_eq!(c, "fr");
+
+        // Mover el cursor lo suelta, desde el final, y ya se corrige.
+        let mut c = Campo::con_valor("re zeto");
+        assert_eq!(c.pulsar(&k(KeyCode::Left)), Edicion::Movido);
+        assert!(!c.seleccionado());
+        c.pulsar(&k(KeyCode::Backspace));
+        c.pulsar(&k(KeyCode::Char('r')));
+        assert_eq!(c, "re zero");
+
+        // Borrar lo que sea lo quita entero.
+        for t in [
+            k(KeyCode::Backspace),
+            k(KeyCode::Delete),
+            ctrl(KeyCode::Char('w')),
+            ctrl(KeyCode::Char('u')),
+        ] {
+            let mut c = Campo::con_valor("re zero");
+            assert_eq!(c.pulsar(&t), Edicion::Cambiado);
+            assert!(c.is_empty());
+        }
+
+        // Las teclas que no son del campo (Ctrl+J mueve la lista) no lo sueltan.
+        let mut c = Campo::con_valor("re zero");
+        assert_eq!(c.pulsar(&ctrl(KeyCode::Char('j'))), Edicion::Ignorada);
+        assert!(c.seleccionado());
+        let v = c.spans(Style::new(), Some(Style::new()));
+        assert!(v[0].style.add_modifier.contains(Modifier::REVERSED));
+
+        // Sin texto no hay nada que seleccionar.
+        assert!(!Campo::con_valor("").seleccionado());
+    }
+
+    #[test]
+    fn campos_que_solo_admiten_numeros() {
+        let mut c = Campo::con_valor("12");
+        let pulsar = |c: &mut Campo, l: char| {
+            c.tecla_de(&k(KeyCode::Char(l)), &Teclado::default(), 3, |x| {
+                x.is_ascii_digit()
+            })
+        };
+        // Lo que no se admite no cambia nada (ni suelta lo seleccionado).
+        assert_eq!(pulsar(&mut c, 'x'), Edicion::Ignorada);
+        assert!(c.seleccionado());
+        for l in ['1', '0', '5'] {
+            assert_eq!(pulsar(&mut c, l), Edicion::Cambiado);
+        }
+        assert_eq!(pulsar(&mut c, '9'), Edicion::Ignorada);
+        assert_eq!(c, "105");
     }
 
     #[test]

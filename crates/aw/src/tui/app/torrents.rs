@@ -5,15 +5,15 @@ use aw_comun::api::{Descarga, PeticionDescarga, Seguimiento, Terminado};
 use aw_comun::nyaa::{Fuente, Resultado};
 use aw_comun::subs::{Comprobacion, Subs};
 
+use super::orden::OrdenTorrents;
 use super::*;
 use crate::config::ConfigDescargas;
-use crate::tui::campo::Campo;
-use std::borrow::Cow;
 
 /// Cuántos de los primeros resultados se comprueban automáticamente.
 const COMPROBAR_AUTOMATICOS: usize = 8;
 /// Espera antes de comprobar el resultado seleccionado al moverse por la lista.
 const ESPERA_COMPROBAR: Duration = Duration::from_millis(300);
+
 /// Lo que no se puede hacer sin la interfaz web de qBittorrent.
 pub fn sin_interfaz_web() -> String {
     t!("Necesita la interfaz web de qBittorrent: actívala con `aw configurar`").into()
@@ -37,44 +37,7 @@ pub struct ConfirmarDescarga {
     pub objetivo: Option<Objetivo>,
 }
 
-/// Orden de los resultados de nyaa (`o`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum OrdenTorrents {
-    #[default]
-    Fecha,
-    Recomendado,
-    Semillas,
-    Tamaño,
-}
-
-impl OrdenTorrents {
-    pub const TODOS: [OrdenTorrents; 4] = [
-        OrdenTorrents::Fecha,
-        OrdenTorrents::Recomendado,
-        OrdenTorrents::Semillas,
-        OrdenTorrents::Tamaño,
-    ];
-
-    pub fn nombre(self) -> Cow<'static, str> {
-        match self {
-            OrdenTorrents::Fecha => t!("fecha"),
-            OrdenTorrents::Recomendado => t!("recomendado"),
-            OrdenTorrents::Semillas => t!("semillas"),
-            OrdenTorrents::Tamaño => t!("tamaño"),
-        }
-    }
-
-    pub fn descripcion(self) -> Cow<'static, str> {
-        match self {
-            OrdenTorrents::Fecha => t!("lo más nuevo primero"),
-            OrdenTorrents::Recomendado => t!("tu episodio, subtítulos, tus grupos y resolución"),
-            OrdenTorrents::Semillas => t!("más semillas primero"),
-            OrdenTorrents::Tamaño => t!("más pequeño primero"),
-        }
-    }
-}
-
-/// Ventana para ordenar, añadir y quitar los grupos preferidos (`f`).
+/// Ventana para ordenar, añadir y quitar los grupos preferidos.
 pub struct EditorGrupos {
     pub grupos: Vec<String>,
     pub lista: ListState,
@@ -109,11 +72,7 @@ pub struct GestorAutomaticas {
 
 #[derive(Default)]
 pub struct VistaTorrents {
-    pub(super) ficha: Option<VistaFicha>,
     pub consulta: Campo,
-    pub editando: bool,
-    /// Búsqueda y objetivo de antes de empezar a escribir, para recuperarlos con Esc.
-    anterior: Option<(Campo, Option<Objetivo>)>,
     pub resultados: Vec<Resultado>,
     pub tabla: TableState,
     pub buscando: bool,
@@ -124,6 +83,8 @@ pub struct VistaTorrents {
     /// La consulta con la que se empezó a buscar `objetivo`: mientras no se cambie, vale
     /// buscar por el anime y no por el texto.
     consulta_objetivo: String,
+    /// El texto de la última búsqueda lanzada (vacío: lo último publicado).
+    buscado: String,
     pub orden: OrdenTorrents,
     /// Torrents que son de un anime que estás viendo (id de nyaa → id de AniList).
     pub de_mi_lista: HashMap<u64, u64>,
@@ -132,6 +93,8 @@ pub struct VistaTorrents {
     pub descargas: Vec<Descarga>,
     pub error_descargas: Option<String>,
     peticion: u64,
+    /// Se ha repetido con «r»: al llegar no se pierde la fila elegida.
+    repetida: bool,
     comprobar_en: Option<(u64, Instant)>,
     proximas_descargas: Option<Instant>,
 }
@@ -139,6 +102,16 @@ pub struct VistaTorrents {
 impl VistaTorrents {
     pub fn seleccionado(&self) -> Option<&Resultado> {
         self.resultados.get(self.tabla.selected()?)
+    }
+
+    /// ¿Hay que volver a buscar aunque no cambie el texto? (Aún no se ha buscado o falló.)
+    pub(super) fn falta_buscar(&self) -> bool {
+        !self.cargado || self.error.is_some()
+    }
+
+    /// ¿Se ve lo último publicado, y no una búsqueda?
+    pub fn lo_ultimo(&self) -> bool {
+        self.buscado.is_empty()
     }
 
     /// Comprobación vigente de un resultado: la de su página si ya se hizo y dijo algo, y si
@@ -166,12 +139,10 @@ impl VistaTorrents {
         }
     }
 
-    /// Ordena al recibir los resultados: episodio buscado, subtítulos según el título
-    /// (castellano primero), grupo y resolución preferidos, y semillas. Las comprobaciones
-    /// que llegan después solo cambian la etiqueta, no la posición.
-    /// Con `mantener`, sigue seleccionado el mismo torrent; si no, el primero.
-    pub(super) fn ordenar(&mut self, prefs: &ConfigDescargas, mantener: bool) {
-        let sel = self.seleccionado().map(|r| r.id).filter(|_| mantener);
+    /// Ordena los resultados: siempre primero lo que estás viendo y, después, tus grupos
+    /// preferidos (en su orden); dentro de eso, el orden elegido. Las comprobaciones que
+    /// llegan después solo cambian la etiqueta, no la posición.
+    fn ordenar(&mut self, prefs: &ConfigDescargas) {
         let grupo = |r: &Resultado| {
             let g = r.analisis.grupo.as_deref().unwrap_or("").to_lowercase();
             prefs
@@ -186,8 +157,7 @@ impl VistaTorrents {
         };
         use std::cmp::Reverse;
         let mut v = std::mem::take(&mut self.resultados);
-        // Siempre primero lo que estás viendo y, después, tus grupos preferidos (en su orden);
-        // dentro de eso, el orden elegido. sort_by es estable, así que basta ordenar dos veces.
+        // sort_by es estable, así que basta ordenar dos veces.
         match self.orden {
             OrdenTorrents::Fecha => v.sort_by_key(|r| (Reverse(r.fecha), Reverse(r.seeders))),
             OrdenTorrents::Semillas => v.sort_by_key(|r| (Reverse(r.seeders), Reverse(r.fecha))),
@@ -207,32 +177,14 @@ impl VistaTorrents {
         }
         v.sort_by_cached_key(|r| (Reverse(self.de_mi_lista.contains_key(&r.id)), grupo(r)));
         self.resultados = v;
-        let pos = sel
-            .and_then(|id| self.resultados.iter().position(|r| r.id == id))
-            .or((!self.resultados.is_empty()).then_some(0));
-        self.tabla.select(pos);
-        if !mantener {
-            *self.tabla.offset_mut() = 0;
-        }
-    }
-
-    /// Empieza a escribir: con la búsqueda en blanco (y sin anime objetivo, porque se busca
-    /// otra cosa) o editando la actual.
-    pub fn empezar_a_escribir(&mut self, en_blanco: bool) {
-        self.anterior = Some((self.consulta.clone(), self.objetivo.clone()));
-        if en_blanco {
-            self.consulta.clear();
-            self.objetivo = None;
-        }
-        self.editando = true;
     }
 }
 
 impl App {
-    /// Desde la Lista o la ficha: buscar torrents del siguiente episodio del anime.
+    /// Buscar torrents del siguiente episodio del anime de la fila elegida o de la ficha.
     /// Si no está en tu lista (Buscar, relacionados), se busca desde el episodio 1.
     pub(super) fn buscar_torrents_de(&mut self) {
-        if let Some(media_id) = self.media_objetivo() {
+        if let Some(media_id) = self.media_o_aviso() {
             self.buscar_torrents_episodio(media_id, None);
         }
     }
@@ -255,18 +207,24 @@ impl App {
             Some(total) if progreso >= total => None,
             _ => Some(progreso + 1),
         });
-        self.torrents.objetivo = Some(Objetivo {
-            media_id,
-            titulo: datos.titulo,
-            episodio,
-        });
+        self.buscar_torrents_para(
+            Objetivo {
+                media_id,
+                titulo: datos.titulo,
+                episodio,
+            },
+            consulta,
+        );
+    }
+
+    /// Va a Torrents a buscar `consulta` para ese anime.
+    fn buscar_torrents_para(&mut self, objetivo: Objetivo, consulta: String) {
+        self.torrents.objetivo = Some(objetivo);
         self.torrents.consulta_objetivo = consulta.trim().to_string();
         self.torrents.consulta = Campo::new(consulta);
-        self.torrents.editando = false;
-        // Desde la ficha abierta en Torrents: cerrarla para ver los resultados.
-        self.torrents.ficha = None;
-        self.torrents.anterior = None;
         self.seccion = Seccion::Torrents;
+        // Si es desde una ficha abierta en Torrents, cerrarla para ver los resultados.
+        self.cerrar_ficha();
         self.buscar_torrents();
     }
 
@@ -280,11 +238,11 @@ impl App {
             .map(|a| a.analisis.titulo.trim().to_string())
     }
 
+    /// Busca lo que hay escrito; sin nada, lo último publicado.
     pub(super) fn buscar_torrents(&mut self) {
-        if self.servidor.is_none() {
-            return self.avisar_error(t!("No hay servidor configurado").into());
+        if !self.hay_servidor() {
+            return;
         }
-        // Vacía = lo último publicado en nyaa.
         let consulta = self.torrents.consulta.trim().to_string();
         let anilist = self
             .torrents
@@ -293,9 +251,11 @@ impl App {
             .filter(|_| consulta == self.torrents.consulta_objetivo)
             .map(|o| o.media_id);
         self.torrents.cargado = true;
+        self.torrents.buscado = consulta.clone();
         self.busquedas += 1;
         let n = self.busquedas;
         self.torrents.peticion = n;
+        self.torrents.repetida = false;
         self.torrents.buscando = true;
         self.torrents.error = None;
         self.al_servidor(
@@ -311,10 +271,12 @@ impl App {
         self.torrents.buscando = false;
         match r {
             Ok(rs) => {
+                let s = Seccion::Torrents;
+                let fila = self.fila_elegida(s).filter(|_| self.torrents.repetida);
                 self.torrents.resultados = rs;
                 self.calcular_de_mi_lista();
-                let prefs = self.config_descargas.clone();
-                self.torrents.ordenar(&prefs, false);
+                self.ordenar_torrents();
+                self.elegir_fila_o_primera(s, fila.as_ref());
                 // Comprobar automáticamente los primeros.
                 let ids: Vec<u64> = self
                     .torrents
@@ -329,6 +291,20 @@ impl App {
             }
             Err(e) => self.torrents.error = Some(e),
         }
+    }
+
+    /// Vuelve a ordenar los resultados con tus preferencias.
+    pub(super) fn ordenar_torrents(&mut self) {
+        self.torrents.ordenar(&self.config_descargas);
+    }
+
+    /// Comprueba los subtítulos del torrent de esa fila si te quedas un momento en ella.
+    pub(super) fn comprobar_luego(&mut self, fila: usize) {
+        self.torrents.comprobar_en = self
+            .torrents
+            .resultados
+            .get(fila)
+            .map(|r| (r.id, Instant::now() + ESPERA_COMPROBAR));
     }
 
     pub(super) fn comprobar_torrent(&mut self, id: u64) {
@@ -502,8 +478,12 @@ impl App {
 
     pub(super) fn info_torrent_recibida(&mut self, texto: String, r: Result<Option<u64>, String>) {
         match r {
-            // Solo si sigues en Torrents y sin otra ficha abierta.
-            Ok(Some(id)) if self.seccion == Seccion::Torrents && self.ficha().is_none() => {
+            // Solo si sigues en Torrents, sin otra ficha abierta ni nada a medias.
+            Ok(Some(id))
+                if self.seccion == Seccion::Torrents
+                    && self.ficha().is_none()
+                    && matches!(self.modo, Modo::Normal) =>
+            {
                 self.aviso = None;
                 self.abrir_ficha(id);
             }
@@ -536,7 +516,7 @@ impl App {
         // Al abrir la sección por primera vez, lo último publicado.
         if self.seccion == Seccion::Torrents
             && !self.torrents.cargado
-            && !self.torrents.editando
+            && !self.buscando()
             && self.servidor.is_some()
         {
             self.buscar_torrents();
@@ -552,14 +532,6 @@ impl App {
             && self.torrents.proximas_descargas.is_none_or(|t| t <= ahora)
         {
             self.refrescar_descargas();
-        }
-    }
-
-    fn mover_torrents(&mut self, delta: isize) {
-        let n = self.torrents.resultados.len();
-        if let Some(nuevo) = mover(&mut self.torrents.tabla, n, delta) {
-            let id = self.torrents.resultados[nuevo].id;
-            self.torrents.comprobar_en = Some((id, Instant::now() + ESPERA_COMPROBAR));
         }
     }
 
@@ -638,14 +610,11 @@ impl App {
     }
 
     pub(super) fn tecla_seguir(&mut self, t: KeyEvent, c: ConfirmarSeguir) {
-        if self.servidor.is_none() {
-            return;
-        }
         match (self.teclado.accion(Contexto::Seguir, &t), c.nuevo, c.actual) {
             (Some(Accion::Si), Some(mut s), actual) => {
                 // Cambiar de grupo no la reanuda.
                 s.pausado = actual.is_some_and(|a| a.pausado);
-                let aviso = t!("Descarga automática de «%{titulo_anime}» (%{grupo}) desde el ep %{desde_episodio}", titulo_anime = s.titulo_anime, grupo = s.grupo, desde_episodio = s.desde_episodio).to_string();
+                let aviso = self.aviso_seguimiento(&s);
                 // Se ve ya; el estado real llega con la siguiente recarga de la biblioteca.
                 self.seguimientos.retain(|x| x.media_id != s.media_id);
                 self.seguimientos.push(s.clone());
@@ -654,19 +623,34 @@ impl App {
                     Mensaje::Seguido,
                 );
             }
-            (Some(Accion::Desactivar), _, Some(s)) => {
+            (Some(Accion::Quitar), _, Some(s)) => {
                 self.dejar_de_seguir(&s);
             }
             _ => {}
         }
     }
 
+    /// El título del anime de una descarga automática, como se muestra en todas partes.
+    pub fn titulo_seguido(&self, s: &Seguimiento) -> String {
+        self.titulo_visible_o(s.media_id, &s.titulo_anime)
+    }
+
+    fn aviso_seguimiento(&self, s: &Seguimiento) -> String {
+        t!(
+            "Descarga automática de «%{titulo_anime}» (%{grupo}) desde el ep %{desde_episodio}",
+            titulo_anime = self.titulo_seguido(s),
+            grupo = s.grupo,
+            desde_episodio = s.desde_episodio
+        )
+        .into()
+    }
+
     fn dejar_de_seguir(&mut self, s: &Seguimiento) {
         let id = s.media_id;
         self.seguimientos.retain(|x| x.media_id != id);
         let aviso = t!(
-            "Descarga automática de «%{titulo_anime}» desactivada",
-            titulo_anime = s.titulo_anime
+            "Descarga automática de «%{titulo_anime}» quitada",
+            titulo_anime = self.titulo_seguido(s)
         )
         .to_string();
         self.al_servidor(
@@ -704,7 +688,7 @@ impl App {
             self.avisar(
                 t!(
                     "Descarga automática de «%{titulo}» terminada: %{motivo}",
-                    titulo = t.titulo_anime,
+                    titulo = self.titulo_visible_o(t.media_id, &t.titulo_anime),
                     motivo = t.motivo
                 )
                 .into(),
@@ -757,26 +741,20 @@ impl App {
                     (Ok(ep), Some(s)) if ep > 0 => {
                         g.episodio = None;
                         if ep != s.desde_episodio {
-                            let aviso = t!(
-                                "Descarga automática de «%{titulo_anime}» (%{grupo}) desde el ep %{desde_episodio}",
-                                titulo_anime = s.titulo_anime,
-                                grupo = s.grupo,
-                                desde_episodio = ep
-                            )
-                            .into();
                             let s = Seguimiento {
                                 desde_episodio: ep,
                                 revisado: None,
                                 estado: None,
                                 ..s
                             };
+                            let aviso = self.aviso_seguimiento(&s);
                             self.cambiar_seguimiento(s, aviso);
                         }
                     }
                     _ => self.avisar_error(t!("Escribe un número de episodio").into()),
                 }
             } else {
-                campo.tecla(&t, &self.teclado);
+                campo.tecla_de(&t, &self.teclado, 4, |c| c.is_ascii_digit());
             }
             self.modo = Modo::Automaticas(g);
             return;
@@ -812,15 +790,16 @@ impl App {
                 }
             }
             (Some(Accion::Pausar), Some(s)) => {
+                let titulo = self.titulo_seguido(&s);
                 let aviso = if s.pausado {
                     t!(
                         "Descarga automática de «%{titulo}» reanudada",
-                        titulo = s.titulo_anime
+                        titulo = titulo
                     )
                 } else {
                     t!(
                         "Descarga automática de «%{titulo}» en pausa",
-                        titulo = s.titulo_anime
+                        titulo = titulo
                     )
                 }
                 .into();
@@ -833,7 +812,7 @@ impl App {
                 self.cambiar_seguimiento(s, aviso);
             }
             (Some(Accion::EpisodioInicial), Some(s)) => {
-                g.episodio = Some(Campo::new(s.desde_episodio.to_string()));
+                g.episodio = Some(Campo::con_valor(s.desde_episodio.to_string()));
             }
             (Some(Accion::AbrirFicha), Some(s)) => return self.abrir_ficha(s.media_id),
             // Para cambiar de grupo o resolución: buscar y pulsar «s» en otro torrent.
@@ -841,7 +820,7 @@ impl App {
                 return self.buscar_torrents_seguimiento(&s);
             }
             _ => {
-                if let Some(d) = self.teclado.arriba_abajo(&t) {
+                if let Some(d) = self.teclado.desplazamiento(&t) {
                     let nuevo = pos.saturating_add_signed(d).min(n.saturating_sub(1));
                     g.media_id = self.seguimientos.get(nuevo).map(|s| s.media_id);
                 }
@@ -852,16 +831,14 @@ impl App {
 
     /// Busca los torrents de un anime seguido (aunque no esté en la lista).
     fn buscar_torrents_seguimiento(&mut self, s: &Seguimiento) {
-        self.torrents.objetivo = Some(Objetivo {
-            media_id: s.media_id,
-            titulo: s.titulo_anime.clone(),
-            episodio: None,
-        });
-        self.torrents.consulta_objetivo = s.consulta.trim().to_string();
-        self.torrents.consulta = Campo::new(s.consulta.clone());
-        self.torrents.editando = false;
-        self.torrents.anterior = None;
-        self.buscar_torrents();
+        self.buscar_torrents_para(
+            Objetivo {
+                media_id: s.media_id,
+                titulo: s.titulo_anime.clone(),
+                episodio: None,
+            },
+            s.consulta.clone(),
+        );
     }
 
     pub(super) fn seguido_recibido(&mut self, r: Result<String, String>) {
@@ -927,7 +904,7 @@ impl App {
                     .and_then(|r| r.analisis.grupo.clone())
                     .filter(|g| !ed.grupos.iter().any(|x| x.eq_ignore_ascii_case(g)))
                     .unwrap_or_default();
-                ed.nuevo = Some(Campo::new(propuesto));
+                ed.nuevo = Some(Campo::con_valor(propuesto));
             }
             Some(Accion::Quitar) => {
                 if let Some(i) = sel {
@@ -937,9 +914,8 @@ impl App {
                 }
             }
             _ => {
-                if let Some(d) = self.teclado.arriba_abajo(&t) {
-                    ed.lista
-                        .select(sel.map(|i| i.saturating_add_signed(d).min(n.saturating_sub(1))));
+                if let Some(d) = self.teclado.desplazamiento(&t) {
+                    mover_lista(&mut ed.lista, n, d);
                 }
             }
         }
@@ -962,8 +938,7 @@ impl App {
             return;
         }
         self.config_descargas.grupos_preferidos = grupos.clone();
-        let prefs = self.config_descargas.clone();
-        self.torrents.ordenar(&prefs, true);
+        self.conservando_fila(Seccion::Torrents, Self::ordenar_torrents);
         if !self.guardar_config {
             return;
         }
@@ -972,18 +947,6 @@ impl App {
             Err(e) => self.avisar_error(
                 t!("No se pudieron guardar los grupos: %{e}", e = e : {:#}).to_string(),
             ),
-        }
-    }
-
-    pub(super) fn tecla_orden_torrents(&mut self, t: KeyEvent, mut lista: ListState) {
-        match tecla_menu(&self.teclado, t, &mut lista, OrdenTorrents::TODOS.len()) {
-            Menu::Abierto => self.modo = Modo::OrdenTorrents(lista),
-            Menu::Elegido(i) => {
-                self.torrents.orden = OrdenTorrents::TODOS[i];
-                let prefs = self.config_descargas.clone();
-                self.torrents.ordenar(&prefs, true);
-            }
-            Menu::Cancelado => {}
         }
     }
 
@@ -997,9 +960,6 @@ impl App {
             }
             Some(Accion::Si) => {}
             _ => return,
-        }
-        if self.servidor.is_none() {
-            return;
         }
         let peticion = PeticionDescarga {
             url_torrent: c.resultado.url_torrent.clone(),
@@ -1029,46 +989,9 @@ impl App {
         }
     }
 
-    pub(super) fn tecla_torrents(&mut self, t: KeyEvent) {
-        if self.torrents.editando {
-            match t.code {
-                _ if self.teclado.accion(Contexto::Escribiendo, &t) == Some(Accion::Confirmar) => {
-                    self.torrents.editando = false;
-                    self.torrents.anterior = None;
-                    self.buscar_torrents();
-                }
-                KeyCode::Esc => {
-                    // Dejar la búsqueda como estaba.
-                    self.torrents.editando = false;
-                    if let Some((consulta, objetivo)) = self.torrents.anterior.take() {
-                        self.torrents.consulta = consulta;
-                        self.torrents.objetivo = objetivo;
-                    }
-                }
-                // Moverse por los resultados sin dejar de escribir.
-                _ if let Some(d) = self.teclado.desplazamiento_escribiendo(&t) => {
-                    self.mover_torrents(d)
-                }
-                _ => {
-                    self.torrents.consulta.tecla(&t, &self.teclado);
-                }
-            }
-            return;
-        }
-        if t.code == KeyCode::Esc {
-            self.torrents.objetivo = None;
-            return;
-        }
-        let Some(accion) = self.teclado.accion(Contexto::Torrents, &t) else {
-            if let Some(d) = self.teclado.desplazamiento(&t) {
-                self.mover_torrents(d);
-            }
-            return;
-        };
-        match accion {
-            Accion::Salir => self.salir(),
-            Accion::Buscar => self.torrents.empezar_a_escribir(true),
-            Accion::EditarBusqueda => self.torrents.empezar_a_escribir(false),
+    pub(super) fn accion_torrents(&mut self, a: Accion) {
+        match a {
+            Accion::EditarBusqueda => self.corregir_busqueda(),
             Accion::AbrirFicha => self.info_torrent(),
             Accion::Descargar => self.preparar_descarga(),
             // Volver a leer la página (p. ej. si falló o no decía nada) y, si hace falta, la
@@ -1079,16 +1002,13 @@ impl App {
                     crate::abrir_url(&url);
                 }
             }
-            Accion::Recargar => self.buscar_torrents(),
+            Accion::Recargar => {
+                self.buscar_torrents();
+                self.torrents.repetida = true;
+            }
             Accion::Seguir => self.preparar_seguir(),
             Accion::GestionarAutomaticas => self.gestionar_automaticas(),
             Accion::Grupos => self.abrir_grupos(),
-            Accion::Orden => {
-                let pos = OrdenTorrents::TODOS
-                    .iter()
-                    .position(|&o| o == self.torrents.orden);
-                self.modo = Modo::OrdenTorrents(ListState::default().with_selected(pos));
-            }
             _ => {}
         }
     }
@@ -1193,13 +1113,15 @@ pub fn etiqueta_subs(
 #[cfg(test)]
 mod tests {
     use super::super::pruebas::{
-        app_con, config_con_servidor, entrada, pantalla, pulsar, pulsar_ctrl, rss,
+        app_con, config_con_servidor, entrada, escribir, pantalla, pulsar, pulsar_ctrl, rss,
     };
     use super::*;
 
+    /// App en Torrents, sin haber buscado nada.
     fn app() -> App {
-        let mut app = app_con(Config::default());
+        let mut app = app_con(config_con_servidor());
         app.seccion = Seccion::Torrents;
+        app.torrents.cargado = true;
         app
     }
 
@@ -1231,8 +1153,8 @@ mod tests {
         assert_eq!(app.torrents.consulta.trim(), "Nombre Torrent");
     }
 
-    #[test]
-    fn las_comprobaciones_no_mueven_los_resultados() {
+    #[tokio::test]
+    async fn las_comprobaciones_no_mueven_los_resultados() {
         let mut app = app();
         let rs = rss();
         assert!(rs.len() >= 3);
@@ -1255,6 +1177,22 @@ mod tests {
         assert_eq!(app.torrents.tabla.selected(), Some(1));
         let r = app.torrents.resultados.last().unwrap().clone();
         assert_eq!(app.torrents.comprobacion(&r).subs, Subs::Castellano);
+    }
+
+    #[tokio::test]
+    async fn repetir_la_busqueda_no_pierde_la_fila() {
+        let mut app = app();
+        app.nyaa_recibido(0, Ok(rss()[1..].to_vec()));
+        pulsar(&mut app, KeyCode::Down);
+        let elegido = app.torrents.seleccionado().map(|r| r.id);
+        // Con «r» llega uno más, y se sigue en el mismo.
+        pulsar(&mut app, KeyCode::Char('r'));
+        app.nyaa_recibido(app.torrents.peticion, Ok(rss()));
+        assert_eq!(app.torrents.seleccionado().map(|r| r.id), elegido);
+        // Si es otra búsqueda, a la primera.
+        app.buscar_torrents();
+        app.nyaa_recibido(app.torrents.peticion, Ok(rss()));
+        assert_eq!(app.torrents.tabla.selected(), Some(0));
     }
 
     #[test]
@@ -1292,8 +1230,8 @@ mod tests {
         assert!(nuevo_seguimiento(&o, &r("Sayonara Lara - 05"), "").is_err());
     }
 
-    #[test]
-    fn dialogo_de_descarga_automatica() {
+    #[tokio::test]
+    async fn dialogo_de_descarga_automatica() {
         let mut app = app();
         let rs = rss();
         app.nyaa_recibido(0, Ok(rs));
@@ -1319,7 +1257,7 @@ mod tests {
             c.nuevo,
             c.motivo
         );
-        // Sin servidor configurado, cualquier tecla lo cierra sin hacer nada.
+        // Cualquier otra tecla lo cierra sin hacer nada.
         pulsar(&mut app, KeyCode::Esc);
         assert!(matches!(app.modo, Modo::Normal));
         assert!(app.seguimientos.is_empty());
@@ -1327,8 +1265,7 @@ mod tests {
 
     #[tokio::test]
     async fn se_ve_el_panel_y_el_dialogo() {
-        let mut app = app_con(config_con_servidor());
-        app.seccion = Seccion::Torrents;
+        let mut app = app();
         app.nyaa_recibido(0, Ok(rss()));
         // Un torrent con grupo y episodio.
         let pos = app
@@ -1371,7 +1308,7 @@ mod tests {
         assert!(pantalla.contains("auto: Erai-raws"));
         assert!(pantalla.contains("Ahora:"));
         assert!(pantalla.contains("Cambiar a:"));
-        assert!(pantalla.contains("Intro cambiar · d desactivar"));
+        assert!(pantalla.contains("Intro cambiar · d quitar · otra tecla cancelar"));
     }
 
     fn seguido(media_id: u64, titulo: &str) -> Seguimiento {
@@ -1394,9 +1331,7 @@ mod tests {
     #[tokio::test]
     async fn gestionar_las_automaticas() {
         use aw_comun::api::MotivoFin;
-        let mut app = app_con(config_con_servidor());
-        app.seccion = Seccion::Torrents;
-        app.torrents.cargado = true;
+        let mut app = app();
         app.seguimientos = vec![seguido(1, "Alfa"), seguido(2, "Beta"), seguido(3, "Gamma")];
         app.terminados = vec![Terminado {
             media_id: 9,
@@ -1430,13 +1365,13 @@ mod tests {
         assert!(!app.seguimiento(1).unwrap().pausado);
         pulsar(&mut app, KeyCode::Char('p'));
         assert!(!app.seguimiento(2).unwrap().pausado);
-        // Cambiar el episodio: lo que no es un número no se guarda.
+        // Cambiar el episodio: lo que no es un número no se escribe, y vacío no se guarda.
         pulsar(&mut app, KeyCode::Char('e'));
         pulsar(&mut app, KeyCode::Char('x'));
+        pulsar(&mut app, KeyCode::Backspace);
         pulsar(&mut app, KeyCode::Enter);
         assert_eq!(app.seguimiento(2).unwrap().desde_episodio, 3);
-        pulsar(&mut app, KeyCode::Backspace);
-        pulsar(&mut app, KeyCode::Char('0'));
+        escribir(&mut app, "30");
         pulsar(&mut app, KeyCode::Enter);
         assert_eq!(app.seguimiento(2).unwrap().desde_episodio, 30);
         // Quitar pide confirmación; Esc la cancela sin cerrar.
@@ -1458,8 +1393,8 @@ mod tests {
         assert_eq!(app.torrents.consulta.trim(), "Gamma");
     }
 
-    #[test]
-    fn avisa_de_las_que_se_quitan_solas() {
+    #[tokio::test]
+    async fn avisa_de_las_que_se_quitan_solas() {
         let mut app = app();
         let fin = Terminado {
             media_id: 1,
@@ -1479,8 +1414,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn orden_por_fecha_y_menu() {
+    #[tokio::test]
+    async fn orden_por_fecha_y_menu() {
         let mut app = app();
         let rs = rss();
         app.nyaa_recibido(0, Ok(rs));
@@ -1491,7 +1426,7 @@ mod tests {
         let sel = app.torrents.seleccionado().unwrap().id;
         // «o» y elegir «semillas» (3): reordena y sigue seleccionado el mismo torrent.
         pulsar(&mut app, KeyCode::Char('o'));
-        assert!(matches!(app.modo, Modo::OrdenTorrents(_)));
+        assert!(matches!(app.modo, Modo::Orden(_)));
         pulsar(&mut app, KeyCode::Char('3'));
         assert_eq!(app.torrents.orden, OrdenTorrents::Semillas);
         let semillas: Vec<u32> = app.torrents.resultados.iter().map(|r| r.seeders).collect();
@@ -1519,8 +1454,6 @@ mod tests {
     #[tokio::test]
     async fn resultados_de_nekobt() {
         let mut app = app();
-        app.servidor = Some(crate::servidor::Servidor::new("http://127.0.0.1:9", "t"));
-        app.seccion = Seccion::Torrents;
         app.mi_lista.entradas = vec![viendo(7, "Sayonara Lara", 5)];
         // Con el título en inglés: se sabe que es el que estás viendo por el id.
         let mut r = resultado(1, "[X] Goodbye, Lara - 06 [1080p]", 900);
@@ -1539,12 +1472,12 @@ mod tests {
         }
         assert!(pantalla.contains("nekoBT") && pantalla.contains("según nekoBT"));
         assert!(pantalla.contains("nyaa"));
-        assert!(pantalla.contains("español de España y latino · según nekoBT"));
+        assert!(pantalla.contains("✔ CAST  según nekoBT · español de España y latino"));
         assert!(!pantalla.contains("pt-br"));
     }
 
-    #[test]
-    fn lo_que_estas_viendo_y_tus_grupos_primero() {
+    #[tokio::test]
+    async fn lo_que_estas_viendo_y_tus_grupos_primero() {
         let mut app = app();
         app.mi_lista.entradas = vec![
             viendo(1, "Sayonara Lara", 5),
@@ -1609,9 +1542,9 @@ mod tests {
         pulsar(&mut app, KeyCode::Esc);
         assert!(app.ficha().is_none());
         assert!(!app.saliendo());
-        // «e» sigue editando la búsqueda.
+        // «e» corrige la búsqueda.
         pulsar(&mut app, KeyCode::Char('e'));
-        assert!(app.torrents.editando);
+        assert!(app.buscando());
     }
 
     #[test]
@@ -1637,24 +1570,22 @@ mod tests {
         assert_eq!(elegir_resultado("x", &[]), None);
     }
 
-    #[test]
-    fn editar_grupos_preferidos() {
+    #[tokio::test]
+    async fn editar_grupos_preferidos() {
         let mut app = app();
         app.nyaa_recibido(
             0,
             Ok(vec![resultado(1, "[Erai-raws] Serie - 01 [1080p]", 1)]),
         );
         app.config_descargas.grupos_preferidos = vec!["SubsPlease".into()];
-        pulsar(&mut app, KeyCode::Char('f'));
+        pulsar(&mut app, KeyCode::Char('P'));
         assert!(matches!(app.modo, Modo::Grupos(_)));
         // «a» propone el grupo del torrent seleccionado.
         pulsar(&mut app, KeyCode::Char('a'));
         pulsar(&mut app, KeyCode::Enter);
         // Otro escrito a mano, luego subirlo al principio y quitar SubsPlease.
         pulsar(&mut app, KeyCode::Char('a'));
-        for c in "ASW".chars() {
-            pulsar(&mut app, KeyCode::Char(c));
-        }
+        escribir(&mut app, "ASW");
         pulsar(&mut app, KeyCode::Enter);
         app.evento(Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)));
         app.evento(Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)));
@@ -1669,54 +1600,63 @@ mod tests {
         assert_eq!(app.config_descargas.grupos_preferidos, ["ASW", "Erai-raws"]);
     }
 
-    #[test]
-    fn busqueda_nueva_y_editar() {
+    #[tokio::test]
+    async fn buscar_para_un_anime_o_corregir() {
         let mut app = app();
         app.torrents.consulta = Campo::new("sayonara lara");
+        app.torrents.consulta_objetivo = "sayonara lara".into();
+        app.torrents.buscado = "sayonara lara".into();
         app.torrents.objetivo = Some(Objetivo {
             media_id: 1,
             titulo: "Sayonara Lara".into(),
             episodio: Some(3),
         });
 
-        // «/» empieza en blanco y sin objetivo; Esc lo deja todo como estaba.
+        // «/» y escribir es otra búsqueda, ya no la de ese anime; Esc lo deja como estaba.
         pulsar(&mut app, KeyCode::Char('/'));
-        assert!(app.torrents.editando);
-        assert!(app.torrents.consulta.is_empty());
+        escribir(&mut app, "q");
+        assert_eq!(app.torrents.consulta, "q");
         assert!(app.torrents.objetivo.is_none());
-        pulsar(&mut app, KeyCode::Char('q')); // es texto, no salir
         assert!(!app.saliendo());
         pulsar(&mut app, KeyCode::Esc);
-        assert!(!app.torrents.editando);
+        assert!(!app.buscando() && !app.torrents.buscando);
         assert_eq!(app.torrents.consulta, "sayonara lara");
         assert!(app.torrents.objetivo.is_some());
 
-        // «e» edita la búsqueda actual en cualquier posición.
+        // «e» corrige la que hay: sigue siendo la de ese anime.
         pulsar(&mut app, KeyCode::Char('e'));
-        assert!(app.torrents.editando);
         for _ in 0..4 {
             pulsar(&mut app, KeyCode::Left);
         }
         pulsar(&mut app, KeyCode::Backspace);
         assert_eq!(app.torrents.consulta, "sayonaralara");
         assert!(app.torrents.objetivo.is_some());
+        // Se busca al aceptar, no con cada letra.
+        assert!(!app.torrents.buscando);
+        pulsar(&mut app, KeyCode::Enter);
+        assert!(app.torrents.buscando);
+        assert_eq!(app.torrents.buscado, "sayonaralara");
+
+        // Esc deja de buscar para el anime y, otra vez, vuelve a lo último publicado.
+        app.torrents.buscando = false;
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(app.torrents.objetivo.is_none() && !app.torrents.buscando);
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(app.torrents.lo_ultimo() && app.torrents.buscando);
     }
 
-    #[test]
-    fn ctrl_j_k_mueven_mientras_se_escribe() {
+    #[tokio::test]
+    async fn ctrl_j_k_mueven_mientras_se_escribe() {
         let mut app = app();
         app.torrents.resultados = rss();
         app.torrents.tabla.select(Some(0));
-        pulsar(&mut app, KeyCode::Char('e'));
+        pulsar(&mut app, KeyCode::Char('/'));
         pulsar_ctrl(&mut app, 'j');
         pulsar_ctrl(&mut app, 'j');
         pulsar_ctrl(&mut app, 'k');
-        assert!(app.torrents.editando);
+        assert!(app.buscando());
         assert_eq!(app.torrents.tabla.selected(), Some(1));
         // No se ha escrito nada.
-        pulsar(&mut app, KeyCode::Esc);
-        pulsar(&mut app, KeyCode::Char('/'));
-        pulsar_ctrl(&mut app, 'k');
         assert!(app.torrents.consulta.is_empty());
     }
 }

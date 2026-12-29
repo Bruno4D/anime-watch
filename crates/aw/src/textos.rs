@@ -226,6 +226,11 @@ pub fn limpiar_descripcion(html: &str) -> String {
     salida.trim_end().to_string()
 }
 
+/// Nota media de AniList, que va sobre 100, como se enseña: sobre 10, igual que las tuyas.
+pub fn nota_media(n: u32) -> String {
+    format!("{:.1}", f64::from(n) / 10.0)
+}
+
 /// Subtítulos exigidos, dentro de una frase («sin castellano», «no publica español»).
 pub fn subs_exigidos(e: aw_comun::subs::Exigencia) -> Cow<'static, str> {
     use aw_comun::subs::Exigencia;

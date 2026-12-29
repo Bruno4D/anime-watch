@@ -1,8 +1,11 @@
-//! Sección «Lista»: tu lista de AniList por pestañas (según el estado), con filtro y orden.
+//! Sección «Lista»: tu lista de AniList por pestañas (según el estado).
 
-use aw_comun::anilist::{Filtros, Media};
+use aw_comun::anilist::Filtros;
 
+use super::busqueda::Vuelta;
+use super::filtros::cumple;
 use super::*;
+use crate::entradas::Buscado;
 use std::borrow::Cow;
 
 /// Pestañas dentro de «Lista». «Viendo» incluye lo que se está reviendo; «Todos», todo.
@@ -36,13 +39,14 @@ impl Grupo {
             .unwrap_or(Grupo::Todos)
     }
 
+    /// Como se llama el estado en el resto de la interfaz.
     pub fn nombre(self) -> Cow<'static, str> {
         match self {
-            Grupo::Viendo => t!("Viendo"),
-            Grupo::Pendiente => t!("Pendiente"),
-            Grupo::EnPausa => t!("En pausa"),
-            Grupo::Completado => t!("Completado"),
-            Grupo::Abandonado => t!("Abandonado"),
+            Grupo::Viendo => Estado::Current.nombre(),
+            Grupo::Pendiente => Estado::Planning.nombre(),
+            Grupo::EnPausa => Estado::Paused.nombre(),
+            Grupo::Completado => Estado::Completed.nombre(),
+            Grupo::Abandonado => Estado::Dropped.nombre(),
             Grupo::Todos => t!("Todos"),
         }
     }
@@ -60,104 +64,50 @@ impl Grupo {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Orden {
-    #[default]
-    Titulo,
-    Emision,
-    Proximo,
-    Actualizado,
-    Puntuacion,
-    Descargados,
-}
-
-impl Orden {
-    pub const TODOS: [Orden; 6] = [
-        Orden::Titulo,
-        Orden::Emision,
-        Orden::Proximo,
-        Orden::Actualizado,
-        Orden::Puntuacion,
-        Orden::Descargados,
-    ];
-
-    pub fn nombre(self) -> Cow<'static, str> {
-        match self {
-            Orden::Titulo => t!("título"),
-            Orden::Emision => t!("emisión"),
-            Orden::Proximo => t!("próximo episodio"),
-            Orden::Actualizado => t!("actualizado"),
-            Orden::Puntuacion => t!("nota"),
-            Orden::Descargados => t!("descargados"),
-        }
-    }
-
-    /// Explicación corta para el menú.
-    pub fn descripcion(self) -> Cow<'static, str> {
-        match self {
-            Orden::Titulo => t!("A → Z"),
-            Orden::Emision => t!("en emisión → por estrenar → finalizado"),
-            Orden::Proximo => t!("el que se emite antes, primero"),
-            Orden::Actualizado => t!("cambiado más recientemente"),
-            Orden::Puntuacion => t!("tu nota, de mayor a menor"),
-            Orden::Descargados => t!("el siguiente por ver ya descargado, primero"),
-        }
-    }
-}
-
 /// Estado de la sección «Lista».
 #[derive(Default)]
 pub struct VistaLista {
     pub grupo: Grupo,
+    /// Dónde volver al quitar la búsqueda, que pasa a «Todos».
+    pub(super) vuelta: Option<Vuelta<Grupo>>,
     pub tabla: TableState,
-    /// Búsqueda por título (en todas las pestañas).
-    pub filtro: Campo,
-    /// Los mismos filtros que en «Buscar» (sin el orden), dentro de la pestaña.
+    /// Búsqueda por título.
+    pub consulta: Campo,
+    /// Los mismos filtros que en «Buscar».
     pub filtros: Filtros,
     pub orden: Orden,
-    pub(super) ficha: Option<VistaFicha>,
 }
 
 impl App {
-    /// Con texto en el filtro se busca en todas las pestañas, no solo en la elegida.
-    pub fn filtrando(&self) -> bool {
-        !self.lista.filtro.trim().is_empty()
+    /// ¿Coincide la entrada con la búsqueda y los filtros?
+    fn se_ve_en_la_lista(&self, buscado: &Buscado, e: &Entrada) -> bool {
+        buscado.en_entrada(e) && cumple(&e.media, &self.lista.filtros)
     }
 
-    /// ¿Se ven todas las entradas (pestaña «Todos» o filtrando)?
-    pub fn viendo_todas(&self) -> bool {
-        self.lista.grupo == Grupo::Todos || self.filtrando()
-    }
-
-    /// ¿Hay algún filtro (de los de «f») puesto?
-    pub fn con_filtros(&self) -> bool {
-        self.lista.filtros != Filtros::default()
-    }
-
-    /// Entradas de esa pestaña (que coinciden con la búsqueda y los filtros, si los hay).
-    pub fn cuenta(&self, grupo: Grupo) -> usize {
-        let filtro = self.lista.filtro.to_lowercase();
-        self.mi_lista
-            .entradas
-            .iter()
-            .filter(|e| grupo.contiene(e.estado))
-            .filter(|e| filtro.is_empty() || entradas::coincide(e, &filtro))
-            .filter(|e| cumple(&e.media, &self.lista.filtros))
-            .count()
+    /// Entradas de cada pestaña (las que coinciden con la búsqueda y los filtros, si los hay).
+    pub fn cuentas(&self) -> [usize; Grupo::TODOS.len()] {
+        let buscado = Buscado::new(&self.lista.consulta);
+        let mut n = [0; Grupo::TODOS.len()];
+        for e in &self.mi_lista.entradas {
+            if self.se_ve_en_la_lista(&buscado, e) {
+                for (i, g) in Grupo::TODOS.iter().enumerate() {
+                    n[i] += usize::from(g.contiene(e.estado));
+                }
+            }
+        }
+        n
     }
 
     /// Índices (en `entradas`) de lo que se ve en la pestaña actual, filtrado y ordenado.
     pub fn visibles(&self) -> Vec<usize> {
-        let filtro = self.lista.filtro.to_lowercase();
+        let buscado = Buscado::new(&self.lista.consulta);
         let mut v: Vec<usize> = self
             .mi_lista
             .entradas
             .iter()
             .enumerate()
-            .filter(|(_, e)| !filtro.is_empty() || self.lista.grupo.contiene(e.estado))
-            .filter(|(_, e)| filtro.is_empty() || entradas::coincide(e, &filtro))
-            .filter(|(_, e)| cumple(&e.media, &self.lista.filtros))
+            .filter(|(_, e)| self.lista.grupo.contiene(e.estado))
+            .filter(|(_, e)| self.se_ve_en_la_lista(&buscado, e))
             .map(|(i, _)| i)
             .collect();
         let e = &self.mi_lista.entradas;
@@ -191,134 +141,27 @@ impl App {
         self.mi_lista.entradas.get(i)
     }
 
-    // ---------- selección ----------
-
-    pub(super) fn ajustar_seleccion(&mut self) {
-        let n = self.visibles().len();
-        ajustar(&mut self.lista.tabla, n);
-    }
-
-    pub(super) fn reseleccionar(&mut self, media_id: Option<u64>) {
-        if let Some(id) = media_id {
-            let visibles = self.visibles();
-            let pos = visibles
-                .iter()
-                .position(|&i| self.mi_lista.entradas[i].media.id == id);
-            if pos.is_some() {
-                self.lista.tabla.select(pos);
-                return;
-            }
-        }
-        self.ajustar_seleccion();
-    }
-
-    pub(super) fn mover(&mut self, delta: isize) {
-        let n = self.visibles().len();
-        mover(&mut self.lista.tabla, n, delta);
-    }
-
-    pub(super) fn cambiar_grupo(&mut self, i: usize) {
-        self.lista.grupo = Grupo::TODOS[i % Grupo::TODOS.len()];
-        *self.lista.tabla.offset_mut() = 0;
-        self.lista.tabla.select(None);
-        self.ajustar_seleccion();
-    }
-
-    pub(super) fn indice_grupo(&self) -> usize {
-        Grupo::TODOS
-            .iter()
-            .position(|&g| g == self.lista.grupo)
-            .unwrap_or(0)
-    }
-
-    pub(super) fn tecla_lista(&mut self, t: KeyEvent) {
-        if self.tecla_entrada(t) {
-            return;
-        }
-        match t.code {
-            // Esc quita primero la búsqueda y luego los filtros.
-            KeyCode::Esc if !self.lista.filtro.is_empty() => {
-                self.lista.filtro.clear();
-                self.ajustar_seleccion();
-                return;
-            }
-            KeyCode::Esc if self.con_filtros() => {
-                let id_sel = self.seleccionada().map(|e| e.media.id);
-                self.lista.filtros = Filtros::default();
-                self.reseleccionar(id_sel);
-                return;
-            }
-            KeyCode::Char(c @ '1'..='6') => return self.cambiar_grupo(c as usize - '1' as usize),
-            _ => {}
-        }
-        match self.teclado.accion(Contexto::Lista, &t) {
-            Some(Accion::Salir) => self.salir(),
-            Some(Accion::Filtros) => self.abrir_filtros_lista(),
-            Some(Accion::Siguiente) => self.cambiar_grupo(self.indice_grupo() + 1),
-            Some(Accion::Anterior) => {
-                self.cambiar_grupo(self.indice_grupo() + Grupo::TODOS.len() - 1)
-            }
-            Some(Accion::AbrirFicha) => {
+    pub(super) fn accion_lista(&mut self, a: Accion) {
+        match a {
+            Accion::Siguiente => self.pasar_de_pestaña(1),
+            Accion::Anterior => self.pasar_de_pestaña(-1),
+            Accion::AbrirFicha => {
                 if let Some(id) = self.seleccionada().map(|e| e.media.id) {
                     self.abrir_ficha(id);
                 }
             }
-            Some(Accion::Buscar) => self.modo = Modo::Filtro,
-            Some(Accion::Orden) => {
-                let pos = Orden::TODOS.iter().position(|&o| o == self.lista.orden);
-                self.modo = Modo::Orden(ListState::default().with_selected(pos));
-            }
-            _ => {
-                if let Some(d) = self.teclado.desplazamiento(&t) {
-                    self.mover(d);
-                }
-            }
+            Accion::Filtros => self.abrir_filtros(),
+            Accion::Temporada => self.alternar_temporada(),
+            _ => {}
         }
     }
-
-    pub(super) fn tecla_orden(&mut self, t: KeyEvent, mut lista: ListState) {
-        match tecla_menu(&self.teclado, t, &mut lista, Orden::TODOS.len()) {
-            Menu::Abierto => self.modo = Modo::Orden(lista),
-            Menu::Elegido(i) => {
-                let id_sel = self.seleccionada().map(|e| e.media.id);
-                self.lista.orden = Orden::TODOS[i];
-                self.reseleccionar(id_sel);
-            }
-            Menu::Cancelado => {}
-        }
-    }
-}
-
-/// ¿Cumple el anime los filtros? (Lo mismo que pide «Buscar» a AniList, pero en local.)
-/// Si falta el dato que se filtra, no cumple.
-fn cumple(m: &Media, f: &Filtros) -> bool {
-    let igual = |filtro: &Option<String>, dato: &Option<String>| {
-        filtro.is_none() || filtro.as_deref() == dato.as_deref()
-    };
-    let tiene_etiqueta = |nombre: &String| m.etiquetas.iter().any(|t| &t.name == nombre);
-    (f.temporada.is_none() || f.temporada == m.temporada)
-        && (f.año.is_none() || f.año == m.año)
-        && igual(&f.formato, &m.formato)
-        && igual(&f.emision, &m.emision)
-        && igual(&f.pais, &m.pais)
-        && igual(&f.fuente, &m.fuente)
-        && f.nota_minima
-            .is_none_or(|n| m.nota_media.is_some_and(|x| x >= n))
-        && f.episodios_min
-            .is_none_or(|n| m.episodios.is_some_and(|x| x >= n))
-        && f.episodios_max
-            .is_none_or(|n| m.episodios.is_some_and(|x| x <= n))
-        && f.generos.iter().all(|g| m.generos.contains(g))
-        && !f.generos_excluidos.iter().any(|g| m.generos.contains(g))
-        && f.etiquetas.iter().all(tiene_etiqueta)
-        && !f.etiquetas_excluidas.iter().any(tiene_etiqueta)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::pruebas::{self, app_con, pantalla, pulsar};
+    use super::super::pruebas::{self, app_con, escribir, pantalla, pulsar};
     use super::*;
-    use aw_comun::anilist::ProximoEpisodio;
+    use aw_comun::anilist::{Media, ProximoEpisodio};
 
     fn entrada(id: u64, titulo: &str, emision: &str, proximo: Option<i64>) -> Entrada {
         let mut e = pruebas::entrada(id, titulo);
@@ -344,6 +187,11 @@ mod tests {
             .iter()
             .map(|&i| app.mi_lista.entradas[i].media.titulo.preferido.as_str())
             .collect()
+    }
+    /// ¿Sale en la tabla con ese estado?
+    fn sale_con_estado(p: &str, titulo: &str, estado: &str) -> bool {
+        let fila = p.lines().find(|l| l.contains(titulo));
+        fila.is_some_and(|l| l.contains(estado))
     }
     #[test]
     fn ordenes() {
@@ -376,27 +224,26 @@ mod tests {
     }
 
     #[test]
-    fn el_filtro_busca_en_todas_las_pestañas() {
+    fn se_busca_en_todas_las_pestañas() {
         let mut app = app();
         app.mi_lista.entradas[0].estado = Estado::Completed;
         assert_eq!(titulos(&app), ["Alfa", "Beta", "Gamma"]);
+        app.lista.tabla.select(Some(1));
         pulsar(&mut app, KeyCode::Char('/'));
-        for c in "zeta".chars() {
-            pulsar(&mut app, KeyCode::Char(c));
-        }
+        escribir(&mut app, "zeta");
         // «Zeta» está en Completado y se encuentra desde Viendo.
         assert_eq!(titulos(&app), ["Zeta"]);
-        assert_eq!(app.cuenta(Grupo::Completado), 1);
-        assert_eq!(app.cuenta(Grupo::Viendo), 0);
+        assert_eq!(app.cuentas(), [0, 0, 0, 1, 0, 1]);
         let p = pantalla(&mut app, 120, 30);
         assert!(
-            p.contains("Todas las listas") && p.contains("Zeta  Completado"),
+            p.contains("Todos 1") && sale_con_estado(&p, "Zeta", "Completado"),
             "{p}"
         );
-        // Esc quita el filtro (y no sale de aw).
+        // Esc quita la búsqueda (y no sale de aw): se vuelve a donde se estaba.
         pulsar(&mut app, KeyCode::Enter);
         pulsar(&mut app, KeyCode::Esc);
-        assert_eq!(titulos(&app), ["Alfa", "Beta", "Gamma"]);
+        assert!(app.lista.grupo == Grupo::Viendo);
+        assert_eq!(app.seleccionada().map(|e| e.media.id), Some(2));
         pulsar(&mut app, KeyCode::Esc);
         assert!(!app.saliendo());
     }
@@ -419,15 +266,11 @@ mod tests {
         m(&mut app, 1).nota_media = Some(80);
         m(&mut app, 3).nota_media = Some(70);
 
-        // «f» abre el panel sin las filas de orden ni «ocultar los de tu lista».
+        // «f» abre el mismo panel que en Buscar, sin «ocultar los de tu lista».
         pulsar(&mut app, KeyCode::Char('f'));
-        let Modo::Filtros(ed) = &app.modo else {
-            panic!()
-        };
-        assert!(ed.en_lista && ed.fila() == FilaFiltro::Temporada);
         let p = pantalla(&mut app, 120, 30);
         assert!(
-            p.contains("Filtrar tu lista") && !p.contains("Orden"),
+            p.contains(" Filtros ") && p.contains("Etiquetas") && !p.contains("Ocultar"),
             "{p}"
         );
         pulsar(&mut app, KeyCode::Esc);
@@ -443,7 +286,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(titulos(&app), ["Beta"]);
-        assert_eq!(app.cuenta(Grupo::Viendo), 1);
+        assert_eq!(app.cuentas()[0], 1);
         let p = pantalla(&mut app, 160, 30);
         assert!(p.contains("filtros: nota 7.5 o más"), "{p}");
         // Esc los quita.
@@ -461,19 +304,17 @@ mod tests {
         pulsar(&mut app, KeyCode::Char('6'));
         assert!(app.lista.grupo == Grupo::Todos);
         assert_eq!(titulos(&app), ["Alfa", "Beta", "Gamma", "Zeta"]);
-        assert_eq!(app.cuenta(Grupo::Todos), 4);
+        assert_eq!(app.cuentas(), [2, 0, 0, 1, 1, 4]);
         let p = pantalla(&mut app, 120, 30);
         assert!(
             p.contains("Todos 4")
-                && p.contains("Beta  Abandonado")
-                && p.contains("Zeta  Completado"),
+                && sale_con_estado(&p, "Beta", "Abandonado")
+                && sale_con_estado(&p, "Zeta", "Completado"),
             "{p}"
         );
-        // El filtro de texto también funciona aquí, y → vuelve a «Viendo».
+        // Buscar no cambia de pestaña, y → da la vuelta hasta «Viendo».
         pulsar(&mut app, KeyCode::Char('/'));
-        for c in "eta".chars() {
-            pulsar(&mut app, KeyCode::Char(c));
-        }
+        escribir(&mut app, "eta");
         pulsar(&mut app, KeyCode::Enter);
         assert_eq!(titulos(&app), ["Beta", "Zeta"]);
         pulsar(&mut app, KeyCode::Esc);

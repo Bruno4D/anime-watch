@@ -1,364 +1,217 @@
 //! Dibujo de la sección «Biblioteca» y del diálogo para vincular archivos.
 
-use aw_comun::api::{Alcance, Origen};
+use aw_comun::api::{Alcance, Archivo, Origen};
 
 use super::*;
-use crate::tui::app::{PasoVinculo, PestañaBiblioteca, etiqueta_subs};
+use crate::tui::app::{PasoVinculo, PestañaBiblioteca, Vinculo, etiqueta_subs};
 
 pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
-    if !app.tiene_servidor() {
-        f.render_widget(bloque(t!(" Biblioteca ")), area);
-        let lineas = vec![
-            Line::from(Span::styled(
-                t!("No hay servidor configurado"),
-                Style::new().bold(),
-            )),
-            Line::default(),
-            Line::from(Span::styled(
-                t!("Cierra aw y ejecuta una de estas, luego vuelve a abrirlo:"),
-                Style::new().dark_gray(),
-            )),
-            Line::default(),
-            Line::from(t!("  aw configurar   el anime está en este PC")),
-            Line::from(t!("  aw vincular     el anime está en tu servidor")),
-        ];
-        let area = centrado(area, 60, lineas.len() as u16);
-        f.render_widget(Paragraph::new(lineas), area);
-        return;
-    }
+    let [tabla, detalle] = tabla_y_detalle(area);
+    dibujar_archivos(f, app, tabla);
+    dibujar_detalle(f, detalle_de(app, app.archivo_seleccionado()), detalle);
+}
 
-    let [pestañas, tabla, detalle] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Min(5),
-        Constraint::Length(5),
-    ])
-    .areas(area);
-
-    let [izq, der] =
-        Layout::horizontal([Constraint::Min(0), Constraint::Length(46)]).areas(pestañas);
-    let titulos: Vec<Line> = PestañaBiblioteca::TODAS
-        .iter()
-        .map(|&v| Line::from(format!("{} {}", v.nombre(), app.cuenta_biblioteca(v))))
-        .collect();
-    let indice = PestañaBiblioteca::TODAS
-        .iter()
-        .position(|&v| v == app.biblioteca.pestaña);
-    f.render_widget(
-        Tabs::new(titulos)
-            .select(indice)
-            .highlight_style(Style::new().fg(ACENTO).bold())
-            .divider(Span::styled("·", Style::new().dark_gray())),
-        izq,
-    );
-    let estado = if !app.biblioteca.marcados.is_empty() {
+/// A la derecha de las pestañas: lo marcado, lo que está haciendo el servidor o lo que le falta.
+pub(super) fn estado(app: &App) -> Line<'static> {
+    let marcados = &app.biblioteca.marcados;
+    if !marcados.is_empty() {
         let bytes: u64 = app
             .archivos
             .iter()
-            .filter(|a| app.biblioteca.marcados.contains(&a.ruta))
+            .filter(|a| marcados.contains(&a.ruta))
             .map(|a| a.tamaño)
             .sum();
-        Some(Span::styled(
-            t!(
-                "◆ %{n} marcado(s), %{valor} · %{valor2} borrar ",
-                n = app.biblioteca.marcados.len(),
-                valor = crate::servidor::texto_tamaño(bytes),
-                valor2 = app.teclado.texto(C::Biblioteca, A::Borrar)
-            )
-            .to_string(),
-            Style::new().fg(Color::Red),
+        Line::from(t!(
+            "◆ %{n} marcado(s), %{valor} ",
+            n = marcados.len(),
+            valor = crate::servidor::texto_tamaño(bytes)
         ))
+        .red()
     } else if app.emparejando > 0 {
-        Some(Span::styled(
-            t!(
-                "buscando %{emparejando} serie(s) en AniList… ",
-                emparejando = app.emparejando
-            )
-            .to_string(),
-            Style::new().fg(ACENTO),
+        Line::from(t!(
+            "buscando %{emparejando} serie(s) en AniList… ",
+            emparejando = app.emparejando
         ))
+        .fg(ACENTO)
     } else if app.ffprobe == Some(false) {
-        Some(Span::styled(
-            t!("instala ffmpeg en el servidor para ver los subtítulos "),
-            Style::new().fg(Color::Yellow),
-        ))
+        Line::from(t!("instala ffmpeg en el servidor para ver los subtítulos ")).yellow()
     } else {
-        None
-    };
-    if let Some(estado) = estado {
-        f.render_widget(Paragraph::new(estado).alignment(Alignment::Right), der);
+        Line::default()
     }
+}
 
-    let visibles = app.archivos_visibles();
+fn dibujar_archivos(f: &mut Frame, app: &mut App, area: Rect) {
     let seleccion = app.biblioteca.tabla.selected();
-    let filas: Vec<Row> = visibles
+    let filas: Vec<_> = app
+        .archivos_visibles()
         .iter()
         .enumerate()
         .map(|(pos, &i)| {
             let a = &app.archivos[i];
-            let MarcasFila {
-                apertura,
-                cierre,
-                tenue,
-            } = marcas_fila(seleccion == Some(pos));
-            let (icono, color) = if a.ignorado {
-                ("· ", Color::DarkGray)
-            } else if a.media_id.is_none() {
-                ("? ", Color::Yellow)
-            } else {
-                ("✓ ", Color::Green)
-            };
-            let anime = match (&a.titulo_anime, a.ignorado) {
-                (_, true) => Span::styled(t!("ignorado"), tenue),
-                (Some(t), _) => {
-                    let titulo = app
-                        .entrada(a.media_id.unwrap_or(0))
-                        .map(|e| e.media.titulo.visible().to_string())
-                        .unwrap_or_else(|| t.clone());
-                    Span::raw(titulo)
-                }
-                (None, _) => Span::styled(
-                    t!("«%{busqueda}»", busqueda = a.analisis.busqueda()).to_string(),
-                    Style::new().fg(Color::Yellow),
-                ),
-            };
-            let origen = match a.origen {
-                Some(Origen::Automatico) => "auto",
-                Some(Origen::Regla) if !a.ignorado => "manual",
-                _ => "",
-            };
+            let tenue = tenue(seleccion == Some(pos));
             // Marcado para borrar: rombo rojo en lugar del icono y nombre en rojo.
             let marcado = app.biblioteca.marcados.contains(&a.ruta);
-            let (icono, color) = if marcado {
-                ("◆ ", Color::Red)
+            let icono = if marcado {
+                Span::raw("◆ ").red()
+            } else if a.ignorado {
+                Span::styled("· ", tenue)
+            } else if a.media_id.is_none() {
+                Span::raw("? ").yellow()
             } else {
-                (icono, color)
+                Span::raw("✓ ").green()
             };
-            let estilo_nombre = if marcado {
-                Style::new().fg(Color::Red)
-            } else {
-                Style::new()
+            let nombre = Span::raw(a.nombre().to_string());
+            let nombre = if marcado { nombre.red() } else { nombre };
+            let anime = match (&a.titulo_anime, a.ignorado) {
+                (_, true) => Span::styled(t!("ignorado"), tenue),
+                (Some(t), _) => Span::raw(match a.media_id {
+                    Some(id) => app.titulo_visible_o(id, t),
+                    None => t.clone(),
+                }),
+                (None, _) => {
+                    Span::raw(t!("«%{busqueda}»", busqueda = a.analisis.busqueda())).yellow()
+                }
             };
             // Subtítulos reales del archivo (ffprobe), o el progreso si aún se descarga.
             let subs = match (&a.descargando, &a.subs) {
-                (Some(p), _) => {
-                    Span::styled(format!("⬇ {:.0}%", p * 100.0), Style::new().fg(ACENTO))
-                }
+                (Some(p), _) => Span::raw(format!("⬇ {:.0}%", p * 100.0)).fg(ACENTO),
                 (None, Some(c)) => {
                     let (texto, color) = etiqueta_subs(c, app.config_descargas().subs);
-                    Span::styled(texto, Style::new().fg(color))
+                    Span::raw(texto).fg(color)
                 }
                 (None, None) if app.ffprobe != Some(false) && !a.ignorado => {
                     Span::styled("…", tenue)
                 }
                 _ => Span::raw(""),
             };
-            Row::new(vec![
-                Cell::from(Line::from(vec![
-                    apertura,
-                    Span::styled(icono, Style::new().fg(color)),
-                    Span::styled(a.nombre().to_string(), estilo_nombre),
-                ])),
-                Cell::from(subs),
-                Cell::from(anime),
-                Cell::from(
-                    Line::from(a.episodio.map(|e| e.to_string()).unwrap_or_default())
-                        .alignment(Alignment::Right),
-                ),
-                Cell::from(Span::styled(origen, tenue)),
-                Cell::from(Span::styled(
-                    crate::textos::fecha_hora(a.modificado),
-                    if app.biblioteca.recientes {
-                        Style::new()
-                    } else {
-                        tenue
-                    },
-                )),
-                cierre,
-            ])
+            [
+                vec![icono, nombre].into(),
+                subs.into(),
+                anime.into(),
+                a_la_derecha(a.episodio.map(|e| e.to_string()).unwrap_or_default()),
+                Span::styled(textos::fecha_hora(a.modificado), tenue).into(),
+            ]
         })
         .collect();
 
-    let cabecera = Row::new(vec![
-        Cell::from(t!("   Archivo")),
-        Cell::from("Subs"),
-        Cell::from(t!("Anime")),
-        Cell::from(Line::from("Ep").alignment(Alignment::Right)),
-        Cell::from(""),
-        Cell::from(if app.biblioteca.recientes {
-            t!("Añadido ▼")
-        } else {
-            t!("Añadido")
-        }),
-        Cell::from(""),
-    ])
-    .style(Style::new().fg(ACENTO).bold());
     let vacio = filas.is_empty();
-    let leyenda = Line::from(vec![
-        Span::raw(" "),
-        Span::styled("✓", Style::new().fg(Color::Green)),
-        Span::styled(t!(" vinculado  "), Style::new().dark_gray()),
-        Span::styled("?", Style::new().fg(Color::Yellow)),
-        Span::styled(t!(" sin identificar  "), Style::new().dark_gray()),
-        Span::styled("·", Style::new().dark_gray()),
-        Span::styled(t!(" ignorado "), Style::new().dark_gray()),
-    ]);
-    let mut titulo_tabla = format!(" {} ", app.biblioteca.pestaña.nombre());
-    if app.biblioteca.recientes {
-        titulo_tabla.push_str(&t!("· más recientes primero "));
+    let mut marco = marco_tabla(app, &app.biblioteca.pestaña.nombre(), area.width);
+    if let Some(e) = app.espacio {
+        let espacio = Line::from(t!(
+            " %{libre} libres de %{total} ",
+            libre = crate::servidor::texto_tamaño(e.libre),
+            total = crate::servidor::texto_tamaño(e.total)
+        ));
+        let espacio = if app.espacio_bajo() {
+            espacio.red()
+        } else {
+            espacio.gray()
+        };
+        marco = marco.title_top(espacio.right_aligned());
     }
-    if !app.biblioteca.filtro.is_empty() {
-        titulo_tabla.push_str(t!("· filtro «%{filtro}» ", filtro = app.biblioteca.filtro).as_ref());
-    }
-    let tabla_w = Table::new(
-        filas,
-        [
-            Constraint::Fill(3),
-            Constraint::Length(7),
-            Constraint::Fill(2),
-            Constraint::Length(4),
-            Constraint::Length(6),
-            Constraint::Length(14),
-            Constraint::Length(2),
-        ],
-    )
-    .header(cabecera)
-    .column_spacing(2)
-    .block({
-        let b = bloque(titulo_tabla.as_str()).title_bottom(leyenda);
-        match app.espacio {
-            Some(e) => {
-                let color = if app.espacio_bajo() {
-                    Color::Red
-                } else {
-                    Color::Gray
-                };
-                b.title_top(
-                    Line::from(Span::styled(
-                        t!(
-                            " %{libre} libres de %{total} ",
-                            libre = crate::servidor::texto_tamaño(e.libre),
-                            total = crate::servidor::texto_tamaño(e.total)
-                        )
-                        .to_string(),
-                        Style::new().fg(color),
-                    ))
-                    .right_aligned(),
-                )
-            }
-            None => b,
-        }
-    })
-    .row_highlight_style(estilo_seleccion());
-    f.render_stateful_widget(tabla_w, tabla, &mut app.biblioteca.tabla);
+    let columnas = [
+        Columna::elastica(titulo_con_indicador(t!("Archivo")), 3),
+        Columna::fija("Subs", 6),
+        Columna::elastica(t!("Anime"), 2),
+        Columna::fija(a_la_derecha("Ep"), 4),
+        Columna::fija(t!("Añadido"), 14).sobra(1),
+    ];
+    let tabla = &mut app.biblioteca.tabla;
+    dibujar_tabla(f, area, marco, columnas, filas, tabla);
 
     if vacio {
         let texto = match (&app.estado_servidor, app.biblioteca.pestaña) {
-            (EstadoServidor::SinConexion(e), _) => {
-                t!("Sin conexión con el servidor: %{e}", e = e).to_string()
-            }
-            (EstadoServidor::Conectando, _) => t!("Conectando con el servidor…").into(),
-            _ if !app.biblioteca.filtro.is_empty() => t!("Nada coincide con el filtro.").into(),
-            (_, PestañaBiblioteca::SinIdentificar) => t!("Todo está identificado. ✓").into(),
-            _ => t!("La biblioteca está vacía.").into(),
+            (EstadoServidor::SinConexion(e), _) => t!("Sin conexión con el servidor: %{e}", e = e),
+            (EstadoServidor::Conectando, _) => t!("Conectando con el servidor…"),
+            (_, pestaña) => nada_coincide(app).unwrap_or_else(|| match pestaña {
+                PestañaBiblioteca::SinIdentificar => t!("Todo está identificado. ✓"),
+                PestañaBiblioteca::Todos => t!("La biblioteca está vacía."),
+            }),
         };
-        mensaje_centrado(f, tabla, &texto);
+        mensaje_centrado(f, area, texto);
     }
+}
 
-    // Detalle del archivo seleccionado.
-    let seleccionado = seleccion
-        .and_then(|s| visibles.get(s))
-        .map(|&i| &app.archivos[i]);
-    let lineas = match seleccionado {
-        Some(a) => {
-            let an = &a.analisis;
-            let mut datos =
-                vec![t!("título detectado «%{busqueda}»", busqueda = an.busqueda()).to_string()];
-            if let Some(e) = an.episodio {
-                datos.push(match an.episodio_fin {
-                    Some(fin) => t!("episodios %{e}-%{fin}", e = e, fin = fin).to_string(),
-                    None => t!("episodio %{e}", e = e).to_string(),
-                });
-            }
-            if let Some(g) = &an.grupo {
-                datos.push(t!("grupo %{g}", g = g).to_string());
-            }
-            if let Some(r) = &an.resolucion {
-                datos.push(r.clone());
-            }
-            datos.push(crate::servidor::texto_tamaño(a.tamaño));
-            let mut lineas = vec![
-                Line::from(Span::styled(a.ruta.clone(), Style::new().dark_gray())),
-                Line::from(datos.join(" · ")),
-            ];
-            if let Some(c) = &a.subs {
-                let (texto, color) = etiqueta_subs(c, app.config_descargas().subs);
-                let pistas = if c.detalle.is_empty() {
-                    t!("sin pistas de subtítulos").to_string()
-                } else {
-                    c.detalle.join(" · ")
-                };
-                lineas.push(Line::from(vec![
-                    Span::styled(format!("{texto}  "), Style::new().fg(color)),
-                    Span::styled(pistas, Style::new().fg(Color::Gray)),
-                ]));
-            }
-            lineas
-        }
-        None => vec![],
-    };
-    f.render_widget(
-        Paragraph::new(lineas)
-            .block(bloque_detalle())
-            .wrap(Wrap { trim: true }),
-        detalle,
-    );
+/// Lo que se sabe de un archivo, para el panel de debajo de la tabla.
+fn detalle_de(app: &App, a: Option<&Archivo>) -> Vec<Line<'static>> {
+    let Some(a) = a else { return vec![] };
+    let an = &a.analisis;
+    let mut datos =
+        vec![t!("título detectado «%{busqueda}»", busqueda = an.busqueda()).to_string()];
+    match a.origen {
+        Some(Origen::Automatico) => datos.push(t!("vinculado por el título").into()),
+        Some(Origen::Regla) if !a.ignorado => datos.push(t!("vinculado a mano").into()),
+        _ => {}
+    }
+    if let Some(e) = an.episodio {
+        datos.push(match an.episodio_fin {
+            Some(fin) => t!("episodios %{e}-%{fin}", e = e, fin = fin).into(),
+            None => t!("episodio %{e}", e = e).into(),
+        });
+    }
+    if let Some(g) = &an.grupo {
+        datos.push(t!("grupo %{g}", g = g).into());
+    }
+    if let Some(r) = &an.resolucion {
+        datos.push(r.clone());
+    }
+    datos.push(crate::servidor::texto_tamaño(a.tamaño));
+    let mut lineas = vec![
+        Line::from(a.ruta.clone()).bold(),
+        Line::from(datos.join(" · ")),
+    ];
+    if let Some(c) = &a.subs {
+        let (texto, color) = etiqueta_subs(c, app.config_descargas().subs);
+        let pistas = if c.detalle.is_empty() {
+            t!("sin pistas de subtítulos").to_string()
+        } else {
+            c.detalle.join(" · ")
+        };
+        lineas.push(Line::from(vec![
+            Span::raw(format!("{texto}  ")).fg(color),
+            Span::raw(pistas).gray(),
+        ]));
+    }
+    lineas
 }
 
 /// Diálogo de vincular: casi a pantalla completa, con la lista a la izquierda y una vista
 /// previa (portada, títulos, sinopsis) del anime seleccionado a la derecha.
-pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App) {
-    let App {
-        modo,
-        fichas,
-        portadas,
-        picker,
-        ..
-    } = app;
-    let Modo::Vincular(v) = modo else { return };
-
+pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App, v: &mut Vinculo) {
     let pantalla = f.area();
     let ancho = pantalla.width.saturating_sub(6).min(150);
     let alto = pantalla.height.saturating_sub(2);
     let area = centrado(pantalla, ancho, alto);
-    f.render_widget(Clear, area);
-    let titulo = match v.paso {
-        PasoVinculo::Buscar => t!(" Vincular archivo · 1/2: elegir anime "),
-        PasoVinculo::Alcance => t!(" Vincular archivo · 2/2: confirmar "),
-    };
     let t = &app.teclado;
-    let confirmar = t.texto(C::Escribiendo, A::Confirmar);
-    let ver_archivo = t.texto(C::Vincular, A::VerArchivo);
-    let ayuda = match v.paso {
-        PasoVinculo::Buscar => t!(" escribe para buscar · %{valor} elegir · %{confirmar} siguiente · %{valor2} ver en AniList · \
-             %{ver_archivo} ver el archivo · Esc cancelar ", valor = t.principales(C::Escribiendo, &[A::Subir, A::Bajar]), confirmar = confirmar, valor2 = t.texto(C::Vincular, A::AbrirAnilist), ver_archivo = ver_archivo).to_string(),
-        PasoVinculo::Alcance => t!(" %{valor} alcance · números: episodio · %{confirmar} vincular · %{ver_archivo} ver el \
-             archivo · Esc volver ", valor = t.principales(C::Movimiento, &[A::Subir, A::Bajar]), confirmar = confirmar, ver_archivo = ver_archivo).to_string(),
+    let (titulo, pistas) = match v.paso {
+        PasoVinculo::Buscar => (
+            t!(" Vincular archivo · 1/2: elegir anime "),
+            Pistas::new(t).una(C::Escribiendo, A::Confirmar, t!("elegir")),
+        ),
+        PasoVinculo::Alcance => (
+            t!(" Vincular archivo · 2/2: confirmar "),
+            Pistas::new(t).una(C::Escribiendo, A::Confirmar, t!("vincular")),
+        ),
     };
-    let exterior = bloque(titulo)
-        .title_bottom(Line::from(ayuda).right_aligned())
-        .padding(Padding::new(2, 2, 1, 0));
-    let interior = exterior.inner(area);
-    f.render_widget(exterior, area);
+    let pistas = pistas
+        .juntas(C::Escribiendo, &[A::Subir, A::Bajar], t!("moverse"))
+        .una(C::Vincular, A::AbrirAnilist, t!("abrir en AniList"))
+        .una(C::Vincular, A::VerArchivo, t!("ver el archivo"))
+        .esc(match v.paso {
+            PasoVinculo::Buscar => t!("cancelar"),
+            PasoVinculo::Alcance => t!("volver"),
+        });
+    let marco = ventana(titulo, pistas, area.width).padding(Padding::new(2, 2, 1, 0));
+    let interior = marco.inner(area);
+    f.render_widget(Clear, area);
+    f.render_widget(marco, area);
 
     // Ruta completa (con la carpeta, que a menudo ayuda a saber qué es).
     let [cabecera, cuerpo] =
         Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).areas(interior);
+    let ruta = Span::raw(v.archivo.ruta.as_str()).gray();
     f.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled(t!("Archivo: "), Style::new().fg(ACENTO)),
-            Span::styled(v.archivo.ruta.clone(), Style::new().fg(Color::Gray)),
-        ]))
-        .wrap(Wrap { trim: true }),
+        Paragraph::new(dato(t!("Archivo"), ruta)).wrap(Wrap { trim: true }),
         cabecera,
     );
 
@@ -370,124 +223,114 @@ pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App) {
     ])
     .areas(cuerpo);
     let elegido = v.elegido().map(|c| (c.media_id, c.titulo.clone()));
-    dibujar_vista_previa(f, picker, portadas, fichas, elegido, previa);
+    dibujar_vista_previa(
+        f,
+        &app.picker,
+        &mut app.portadas,
+        &app.fichas,
+        elegido,
+        previa,
+    );
 
     match v.paso {
         PasoVinculo::Buscar => {
             let [entrada, lista] =
                 Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).areas(cuerpo);
-            let mut spans = vec![Span::styled(t!("Buscar: "), Style::new().fg(ACENTO))];
-            spans.extend(
-                v.consulta
-                    .spans(Style::new().bold(), Some(Style::new().fg(ACENTO))),
-            );
-            if v.buscando {
-                spans.push(Span::styled(t!("   buscando…"), Style::new().dark_gray()));
-            } else if let Some(e) = &v.error {
-                spans.push(Span::styled(format!("   {e}"), Style::new().fg(Color::Red)));
+            let mut campo = linea_campo(t!("Buscar"), &v.consulta);
+            if let Some(aviso) = aviso_busqueda(v.buscando, v.error.as_deref()) {
+                campo.push_span("   ");
+                campo.push_span(aviso);
             }
-            f.render_widget(Paragraph::new(Line::from(spans)), entrada);
+            f.render_widget(linea_recortada(campo, entrada.width.into()), entrada);
 
-            // Dos líneas por candidato: título (entero si cabe) y detalle debajo.
-            let items: Vec<ListItem> = v
-                .candidatos
-                .iter()
-                .map(|c| {
-                    let marca = if c.en_lista {
-                        Span::styled("★ ", Style::new().fg(Color::Yellow))
-                    } else {
-                        Span::raw("  ")
-                    };
-                    let estilo = if c.media_id.is_none() {
-                        Style::new().fg(Color::Gray).italic()
-                    } else {
-                        Style::new().bold()
-                    };
-                    let mut lineas = vec![Line::from(vec![
-                        marca,
-                        Span::styled(c.titulo.clone(), estilo),
-                    ])];
-                    if !c.detalle.is_empty() {
-                        lineas.push(Line::from(Span::styled(
-                            format!("  {}", c.detalle),
-                            Style::new().fg(Color::Gray),
-                        )));
-                    }
-                    ListItem::new(lineas)
-                })
-                .collect();
-            let lista_w = List::new(items)
-                .highlight_style(Style::new().bg(FONDO_SELECCION).bold())
-                .highlight_symbol(Span::styled("› ", Style::new().fg(ACENTO)));
-            f.render_stateful_widget(lista_w, lista, &mut v.lista);
+            let elegido = v.lista.selected();
+            let candidatos = v.candidatos.iter().enumerate().map(|(i, c)| {
+                let marca = if c.en_lista { "★ " } else { "  " };
+                let titulo = Span::raw(c.titulo.clone());
+                let titulo = if c.media_id.is_none() {
+                    titulo.gray().italic()
+                } else {
+                    titulo.bold()
+                };
+                opcion(marca, titulo, &c.detalle, elegido == Some(i), lista.width)
+            });
+            let filas: Vec<ListItem> = candidatos.collect();
+            f.render_stateful_widget(lista_con_seleccion(filas), lista, &mut v.lista);
         }
         PasoVinculo::Alcance => {
             let Some(c) = v.elegido() else { return };
             let mut lineas = vec![match c.media_id {
-                Some(_) => Line::from(vec![
-                    Span::styled(t!("Anime: "), Style::new().fg(ACENTO)),
-                    Span::styled(c.titulo.clone(), Style::new().bold()),
-                ]),
-                None => Line::from(vec![
-                    Span::styled(t!("Ignorar: "), Style::new().fg(ACENTO)),
-                    Span::raw(t!(
-                        "no contarán como episodios ni aparecerán en «Sin identificar»"
-                    )),
-                ]),
+                Some(_) => dato(t!("Anime"), c.titulo.as_str().bold()),
+                None => dato(
+                    t!("Ignorar"),
+                    t!("no contarán como episodios ni aparecerán en «Sin identificar»"),
+                ),
             }];
             if v.pide_episodio() {
                 let en_nombre = v.archivo.analisis.episodio.unwrap_or(0);
+                let mut campo = linea_campo(t!("Episodio en AniList"), &v.episodio);
+                campo.push_span(
+                    Span::raw(t!(
+                        "  (en el nombre pone %{en_nombre})",
+                        en_nombre = en_nombre
+                    ))
+                    .dark_gray(),
+                );
                 lineas.push(Line::default());
-                lineas.push(Line::from(vec![
-                    Span::raw(t!("Este archivo es el episodio ")),
-                    Span::styled(
-                        format!(" {} ", v.episodio),
-                        Style::new().fg(Color::Black).bg(ACENTO).bold(),
-                    ),
-                    Span::raw(t!(" en AniList")),
-                    Span::styled(
-                        t!("  (en el nombre pone %{en_nombre})", en_nombre = en_nombre).to_string(),
-                        Style::new().dark_gray(),
-                    ),
-                ]));
-                lineas.push(Line::from(Span::styled(
-                    t!("Cámbialo si la serie sigue numerando desde la temporada anterior."),
-                    Style::new().dark_gray(),
-                )));
+                lineas.push(campo);
+                lineas.push(
+                    Line::from(t!(
+                        "Cámbialo si la serie sigue numerando desde la temporada anterior."
+                    ))
+                    .dark_gray(),
+                );
             }
             lineas.push(Line::default());
-            lineas.push(Line::from(Span::styled(
-                t!("Aplicar a:"),
-                Style::new().fg(ACENTO),
-            )));
-            let alto = lineas.len() as u16;
-            let [texto, opciones] =
+            lineas.push(dato(t!("Aplicar a"), ""));
+            let texto = Paragraph::new(lineas).wrap(Wrap { trim: false });
+            let alto = texto.line_count(cuerpo.width) as u16;
+            let [arriba, opciones] =
                 Layout::vertical([Constraint::Length(alto), Constraint::Min(1)]).areas(cuerpo);
-            f.render_widget(Paragraph::new(lineas), texto);
+            f.render_widget(texto, arriba);
 
+            let ruta = &v.archivo.ruta;
             let descripcion = |a: Alcance| match a {
-                Alcance::Titulo => t!("también los episodios que se descarguen en el futuro"),
-                Alcance::Carpeta => t!("todo lo que haya en la misma carpeta"),
-                Alcance::Archivo => t!("solo este"),
+                Alcance::Titulo => t!("también los que lleguen después"),
+                Alcance::Carpeta => t!(
+                    "«%{carpeta}» y sus subcarpetas",
+                    carpeta = aw_comun::api::carpeta_de(ruta)
+                ),
+                Alcance::Archivo => "".into(),
             };
-            let items: Vec<ListItem> = Alcance::TODOS
-                .iter()
-                .map(|&a| {
-                    ListItem::new(Line::from(vec![
-                        Span::raw(a.nombre()),
-                        Span::styled(
-                            format!("  {}", descripcion(a)),
-                            Style::new().fg(Color::Gray),
-                        ),
-                    ]))
-                })
-                .collect();
-            let lista_w = List::new(items)
-                .highlight_style(Style::new().bg(FONDO_SELECCION).bold())
-                .highlight_symbol(Span::styled("› ", Style::new().fg(ACENTO)));
-            f.render_stateful_widget(lista_w, opciones, &mut v.alcance);
+            let elegido = v.alcance.selected();
+            let alcances = v.alcances().into_iter().enumerate().map(|(i, a)| {
+                let nombre = Span::raw(a.nombre()).bold();
+                let elegida = elegido == Some(i);
+                opcion("", nombre, &descripcion(a), elegida, opciones.width)
+            });
+            let filas: Vec<ListItem> = alcances.collect();
+            f.render_stateful_widget(lista_con_seleccion(filas), opciones, &mut v.alcance);
         }
     }
+}
+
+/// Una opción de dos líneas: lo que es y, debajo, los detalles.
+fn opcion(
+    marca: &'static str,
+    nombre: Span<'static>,
+    detalle: &str,
+    elegida: bool,
+    ancho: u16,
+) -> ListItem<'static> {
+    // Delante va la marca de la elegida.
+    let ancho = usize::from(ancho).saturating_sub(2);
+    let mut lineas = vec![Line::from(vec![Span::raw(marca).yellow(), nombre])];
+    if !detalle.is_empty() {
+        let sangria = " ".repeat(ancho_de(marca));
+        lineas.push(Line::styled(format!("{sangria}{detalle}"), tenue(elegida)));
+    }
+    let lineas = lineas.into_iter().map(|l| linea_recortada(l, ancho));
+    ListItem::new(lineas.collect::<Vec<_>>())
 }
 
 /// Vista previa del candidato: portada a la izquierda y título completo, otros títulos,

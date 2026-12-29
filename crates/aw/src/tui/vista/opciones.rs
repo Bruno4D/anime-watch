@@ -1,203 +1,167 @@
-//! Dibujo de la sección «Opciones».
+//! Dibujo de la sección «Opciones» y del editor de teclas: en los dos hay una tabla de ajustes
+//! con su valor, agrupados por apartados, y debajo lo que hace el elegido.
 
 use super::*;
-use crate::tui::app::{Conexion, EditorTeclas, Opcion};
+use crate::tui::app::{Conexion, Opcion};
 use crate::tui::teclado::DEFS;
+use ratatui::widgets::TableState;
 
-pub(super) fn dibujar_opciones(f: &mut Frame, app: &App, area: Rect) {
-    let [arriba, detalle] =
-        Layout::vertical([Constraint::Min(5), Constraint::Length(4)]).areas(area);
-    if let Some(ed) = &app.opciones.teclas {
-        return dibujar_editor_teclas(f, app, ed, arriba, detalle);
+/// Ajustes y sus valores, agrupados por apartados.
+#[derive(Default)]
+struct Ajustes {
+    filas: Vec<Row<'static>>,
+    /// Fila del elegido.
+    elegida: usize,
+    /// Ancho de la columna de los nombres.
+    ancho: usize,
+}
+
+impl Ajustes {
+    fn apartado(&mut self, nombre: Cow<'static, str>) {
+        if !self.filas.is_empty() {
+            self.filas.push(Row::default());
+        }
+        let nombre = Line::from(format!(" {nombre}")).fg(ACENTO).bold();
+        self.ancho = self.ancho.max(nombre.width());
+        self.filas.push(Row::new([nombre]));
     }
+
+    fn ajuste(&mut self, nombre: Cow<'static, str>, valor: Line<'static>, elegido: bool) {
+        if elegido {
+            self.elegida = self.filas.len();
+        }
+        let apertura = if elegido { " › " } else { "   " };
+        let nombre = Line::from(vec![Span::raw(apertura).fg(ACENTO), Span::raw(nombre)]);
+        self.ancho = self.ancho.max(nombre.width());
+        self.filas.push(Row::new([nombre, valor]));
+    }
+
+    /// `desde`: la primera fila que se ve. Al moverse solo cambia si hace falta.
+    fn dibujar(self, f: &mut Frame, marco: Block, desde: &mut usize, area: Rect) {
+        let alto = usize::from(marco.inner(area).height);
+        // Que se vea también lo de encima, que puede ser el título del apartado, y lo que haya
+        // debajo del último.
+        let n = self.filas.len();
+        *desde = (*desde).min(self.elegida.saturating_sub(1));
+        if self.elegida + alto > n {
+            *desde = (*desde).max(n.saturating_sub(alto));
+        }
+        let mut estado = TableState::new()
+            .with_offset(*desde)
+            .with_selected(Some(self.elegida));
+        let ancho = self.ancho as u16;
+        let tabla = Table::new(self.filas, [Constraint::Length(ancho), Constraint::Fill(1)])
+            .column_spacing(2)
+            .block(marco)
+            .row_highlight_style(estilo_seleccion());
+        f.render_stateful_widget(tabla, area, &mut estado);
+        *desde = estado.offset();
+    }
+}
+
+/// Marco de los ajustes. Lo que se ha cambiado va en color.
+fn marco_ajustes(app: &App, titulo: Cow<'static, str>, ancho: u16) -> Block<'static> {
+    let guardar = Line::from(t!(" se guarda al momento ")).right_aligned();
+    let libre = ancho.saturating_sub(2 + guardar.width() as u16);
+    bloque(titulo)
+        .title_bottom(guardar)
+        .title_bottom(leyenda(marcas(app), libre))
+}
+
+/// Estilo de un valor: en color si no es el de fábrica.
+fn estilo_valor(de_fabrica: bool) -> Style {
+    if de_fabrica {
+        Style::new()
+    } else {
+        Style::new().fg(ACENTO)
+    }
+}
+
+pub(super) fn dibujar_opciones(f: &mut Frame, app: &mut App, area: Rect) {
+    if app.opciones.teclas.is_some() {
+        return dibujar_editor_teclas(f, app, area);
+    }
+    let [arriba, detalle] = tabla_y_detalle(area);
     let elegida = app.opciones.seleccionada();
-    let t = &app.teclado;
-
-    let ancho_nombre = Opcion::TODAS
-        .iter()
-        .map(|o| o.nombre().chars().count())
-        .max()
-        .unwrap_or(0) as u16
-        + 5;
-    let encabezado_fila = |texto: Cow<'static, str>| {
-        Row::new(vec![Cell::from(Span::styled(
-            format!(" {texto}"),
-            Style::new().fg(ACENTO).bold(),
-        ))])
-    };
-
-    let mut filas = Vec::new();
-    let mut fila_elegida = 0;
+    let mut ajustes = Ajustes::default();
     let mut apartado = None;
     for o in Opcion::TODAS {
         if apartado != Some(o.apartado()) {
-            if apartado.is_some() {
-                filas.push(Row::new(vec![Cell::from("")]));
-            }
             apartado = Some(o.apartado());
-            filas.push(encabezado_fila(o.apartado().nombre()));
+            ajustes.apartado(o.apartado().nombre());
         }
         let sel = o == elegida;
-        if sel {
-            fila_elegida = filas.len();
-        }
-        let apertura = if sel {
-            Span::styled(" › ", Style::new().fg(ACENTO))
-        } else {
-            Span::raw("   ")
-        };
-        let nombre = Line::from(vec![apertura, Span::raw(o.nombre())]);
-        let estilo_valor = if app.opcion_por_defecto(o) {
-            Style::new()
-        } else {
-            Style::new().fg(ACENTO)
-        };
-        let valor = match (&app.opciones.editando, sel) {
-            (Some(campo), true) => {
-                Line::from(campo.spans(Style::new(), Some(Style::new().reversed())))
+        let valor = Span::styled(app.valor_opcion(o), estilo_valor(app.opcion_por_defecto(o)));
+        let valor = match &app.opciones.editando {
+            Some(campo) if sel => {
+                Line::from(campo.spans(Style::new().bold(), Some(Style::new().fg(ACENTO))))
             }
-            _ if sel && !matches!(o, Opcion::Reproductor | Opcion::Grupos) => Line::from(vec![
-                Span::styled("‹ ", Style::new().dark_gray()),
-                Span::styled(app.valor_opcion(o), estilo_valor),
-                Span::styled(" ›", Style::new().dark_gray()),
-            ]),
-            _ => Line::from(Span::styled(app.valor_opcion(o), estilo_valor)),
+            // Con ← y → se pasa de un valor a otro.
+            _ if sel && !o.se_abre() => {
+                let tenue = tenue(true);
+                Line::from(vec![
+                    Span::styled("‹ ", tenue),
+                    valor,
+                    Span::styled(" ›", tenue),
+                ])
+            }
+            _ => valor.into(),
         };
-        filas.push(Row::new(vec![Cell::from(nombre), Cell::from(valor)]));
+        ajustes.ajuste(o.nombre(), valor, sel);
     }
-    filas.push(Row::new(vec![Cell::from("")]));
-    filas.push(encabezado_fila(t!("Conexión")));
+    ajustes.apartado(t!("Conexión"));
     let conexion = match &app.conexion {
-        Conexion::Servidor(url) => t!("servidor en %{url}", url = url),
-        Conexion::Local(ruta) => t!("biblioteca en este PC: %{ruta}", ruta = ruta),
-        Conexion::Ninguna => t!("solo la lista de AniList"),
+        Conexion::Servidor(url) => t!("en el servidor %{url}", url = url),
+        Conexion::Local(ruta) => t!("en este PC, en %{ruta}", ruta = ruta),
+        Conexion::Ninguna => t!("sin biblioteca: solo la lista de AniList"),
     };
-    filas.push(Row::new(vec![
-        Cell::from(format!("   {conexion}")),
-        Cell::from(Span::styled(
-            t!("se cambia con `aw configurar`"),
-            Style::new().dark_gray(),
-        )),
-    ]));
+    let conexion = Line::from(vec![
+        Span::raw(conexion),
+        Span::raw(t!("  se cambia con `aw configurar` o `aw vincular`")).dark_gray(),
+    ]);
+    ajustes.ajuste(t!("Biblioteca"), conexion, false);
 
-    let tabla = Table::new(
-        filas,
-        [Constraint::Length(ancho_nombre), Constraint::Fill(1)],
-    )
-    .column_spacing(1)
-    .block(bloque(t!(" Opciones ")).title_bottom(Line::from(
-        t!(
-            " %{cambiar} cambiar · %{editar} editar · %{defecto} por defecto · se guarda al momento ",
-            cambiar = t.juntas(C::Opciones, &[A::Anterior, A::Siguiente]),
-            editar = t.texto(C::Opciones, A::Elegir),
-            defecto = t.texto(C::Opciones, A::PorDefecto)
-        )
-        .to_string(),
-    )))
-    .row_highlight_style(estilo_seleccion());
-    let mut estado = ratatui::widgets::TableState::default().with_selected(Some(fila_elegida));
-    f.render_stateful_widget(tabla, arriba, &mut estado);
-
-    let texto = if app.opciones.editando.is_some() {
-        t!(
-            "%{aceptar}: aceptar · Esc: cancelar",
-            aceptar = t.texto(C::Escribiendo, A::Confirmar)
-        )
-        .to_string()
-    } else {
-        elegida.ayuda().into()
-    };
-    f.render_widget(
-        Paragraph::new(texto)
-            .wrap(Wrap { trim: true })
-            .block(bloque_detalle()),
-        detalle,
-    );
+    let marco = marco_ajustes(app, t!(" Opciones "), arriba.width);
+    ajustes.dibujar(f, marco, &mut app.opciones.desde, arriba);
+    dibujar_detalle(f, vec![elegida.ayuda().into()], detalle);
 }
 
-fn dibujar_editor_teclas(f: &mut Frame, app: &App, ed: &EditorTeclas, arriba: Rect, detalle: Rect) {
+fn dibujar_editor_teclas(f: &mut Frame, app: &mut App, area: Rect) {
+    let marco = marco_ajustes(app, t!(" Opciones · teclas "), area.width);
+    let Some(ed) = &mut app.opciones.teclas else {
+        return;
+    };
+    let [arriba, detalle] = tabla_y_detalle(area);
     let t = &app.teclado;
-    let ancho = DEFS
-        .iter()
-        .map(|d| d.accion.descripcion().chars().count())
-        .max()
-        .unwrap_or(0) as u16
-        + 5;
-    let mut filas = Vec::new();
-    let mut fila_elegida = 0;
+    let mut ajustes = Ajustes::default();
     let mut contexto = None;
     for (i, d) in DEFS.iter().enumerate() {
         if contexto != Some(d.contexto) {
-            if contexto.is_some() {
-                filas.push(Row::new(vec![Cell::from("")]));
-            }
             contexto = Some(d.contexto);
-            filas.push(Row::new(vec![Cell::from(Span::styled(
-                format!(" {}", d.contexto.nombre()),
-                Style::new().fg(ACENTO).bold(),
-            ))]));
+            ajustes.apartado(d.contexto.nombre());
         }
         let sel = i == ed.sel;
-        if sel {
-            fila_elegida = filas.len();
-        }
-        let apertura = if sel {
-            Span::styled(" › ", Style::new().fg(ACENTO))
-        } else {
-            Span::raw("   ")
-        };
-        let estilo = if t.de_fabrica(d) {
-            Style::new()
-        } else {
-            Style::new().fg(ACENTO)
-        };
         let teclas = if sel && ed.capturando {
-            Span::styled(t!("pulsa la tecla nueva…"), Style::new().fg(Color::Yellow))
+            Span::raw(t!("pulsa la tecla nueva…")).yellow()
         } else {
+            let estilo = estilo_valor(t.de_fabrica(d));
             Span::styled(t.todas(d.contexto, d.accion), estilo)
         };
-        filas.push(Row::new(vec![
-            Cell::from(Line::from(vec![
-                apertura,
-                Span::raw(d.accion.descripcion()),
-            ])),
-            Cell::from(teclas),
-        ]));
+        ajustes.ajuste(d.accion.descripcion(), teclas.into(), sel);
     }
-    let tabla = Table::new(filas, [Constraint::Length(ancho), Constraint::Fill(1)])
-        .column_spacing(1)
-        .block(bloque(t!(" Teclas ")).title_bottom(Line::from(
-            t!(
-                " %{anadir} añadir · %{quitar} quitar todas · %{defecto} de fábrica · Esc volver ",
-                anadir = t.texto(C::Teclas, A::Añadir),
-                quitar = t.texto(C::Teclas, A::Quitar),
-                defecto = t.texto(C::Teclas, A::PorDefecto)
-            )
-            .to_string(),
-        )))
-        .row_highlight_style(estilo_seleccion());
-    let mut estado = ratatui::widgets::TableState::default().with_selected(Some(fila_elegida));
-    f.render_stateful_widget(tabla, arriba, &mut estado);
-
-    let (texto, color) = match &ed.aviso {
-        _ if ed.capturando => (
-            t!("Pulsa la tecla (con Ctrl, Alt o Mayús si quieres). Esc: cancelar.").to_string(),
-            Color::Yellow,
-        ),
-        Some((texto, error)) if !texto.is_empty() => (
-            texto.clone(),
-            if *error { Color::Red } else { Color::Gray },
-        ),
-        _ => (
-            t!("Cambios al momento y en config.toml. Las flechas siempre mueven aquí; Esc, Ctrl+C y los números no se pueden asignar.")
-                .to_string(),
-            Color::Gray,
-        ),
+    let texto = match &ed.aviso {
+        _ if ed.capturando => {
+            Line::from(t!("Pulsa la tecla (con Ctrl, Alt o Mayús si quieres).")).yellow()
+        }
+        Some((texto, error)) if !texto.is_empty() => {
+            let color = if *error { Color::Red } else { Color::Green };
+            Line::from(texto.clone()).fg(color)
+        }
+        _ => Line::from(t!(
+            "Las flechas siempre mueven aquí. Esc (cancelar o volver), Ctrl+C (salir) y los \
+             números (pestañas y menús) no se pueden cambiar."
+        )),
     };
-    f.render_widget(
-        Paragraph::new(Span::styled(texto, Style::new().fg(color)))
-            .wrap(Wrap { trim: true })
-            .block(bloque_detalle()),
-        detalle,
-    );
+    ajustes.dibujar(f, marco, &mut ed.desde, arriba);
+    dibujar_detalle(f, vec![texto], detalle);
 }
