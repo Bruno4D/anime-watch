@@ -1209,6 +1209,7 @@ mod tests {
         r.anilist = Some(7);
         r.comprobacion.subs = Subs::Castellano;
         r.comprobacion.confirmado = true;
+        r.comprobacion.detalle = vec!["nekoBT: en, pt-br, es-419, es-es, ar".into()];
         let otro = resultado(2, "[X] Otra - 01 [1080p]", 950);
         app.nyaa_recibido(0, Ok(vec![r, otro]));
         assert_eq!(app.torrents.resultados[0].id, 1);
@@ -1219,6 +1220,8 @@ mod tests {
         }
         assert!(pantalla.contains("nekoBT") && pantalla.contains("según nekoBT"));
         assert!(pantalla.contains("nyaa"));
+        assert!(pantalla.contains("español de España y latino · según nekoBT"));
+        assert!(!pantalla.contains("pt-br"));
     }
 
     #[test]

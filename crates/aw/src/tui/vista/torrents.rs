@@ -575,6 +575,25 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
+/// De los idiomas que lista nekoBT («en, pt-br, es-419, es-es…», que pueden ser muchos), solo
+/// lo que importa: el español o, si es lo que se exige, el inglés.
+fn resumen_idiomas(idiomas: &str, exigencia: aw_comun::subs::Exigencia) -> Cow<'static, str> {
+    let hay = |codigo: &str| idiomas.split(',').any(|i| i.trim() == codigo);
+    if exigencia == aw_comun::subs::Exigencia::Ingles {
+        return if hay("en") {
+            t!("en inglés")
+        } else {
+            t!("el inglés no consta")
+        };
+    }
+    match (hay("es-es"), hay("es-419")) {
+        (true, true) => t!("español de España y latino"),
+        (true, false) => t!("español de España"),
+        (false, true) => t!("solo español latino"),
+        (false, false) => t!("el español no consta"),
+    }
+}
+
 fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
     let bloque = bloque_detalle();
     let t = &app.torrents;
@@ -587,6 +606,8 @@ fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
         r.titulo.clone(),
         Style::new().bold(),
     ))];
+    // Van en la línea de la etiqueta: el panel es bajo y otra línea más podría no caber.
+    let idiomas = c.detalle.first().and_then(|d| d.strip_prefix("nekoBT: "));
     let subs = if t.comprobando(r.id) {
         Span::styled(
             t!("comprobando la página del torrent…"),
@@ -609,7 +630,10 @@ fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
                 )
             )
         };
-        Span::styled(format!("{texto}  {origen}"), Style::new().fg(color))
+        let que = idiomas.map_or(String::new(), |i| {
+            format!("{} · ", resumen_idiomas(i, app.config_descargas().subs))
+        });
+        Span::styled(format!("{texto}  {que}{origen}"), Style::new().fg(color))
     };
     lineas.push(Line::from(subs));
     if let Some(e) = app.anime_de_torrent(r) {
@@ -626,7 +650,7 @@ fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
             ),
         ]));
     }
-    if !c.detalle.is_empty() {
+    if !c.detalle.is_empty() && idiomas.is_none() {
         let mut detalle = c.detalle.join(" · ");
         if c.cabecera {
             detalle = format!("{} {detalle}", t!("pistas del vídeo (cabecera del .mkv):"));
