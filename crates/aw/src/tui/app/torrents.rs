@@ -1,7 +1,7 @@
 //! Sección «Torrents»: búsqueda en nekoBT y nyaa con comprobación de subtítulos en español,
 //! descarga en qBittorrent (a una carpeta por serie) y descargas en curso.
 
-use aw_comun::api::{Descarga, PeticionDescarga, Seguimiento};
+use aw_comun::api::{Descarga, PeticionDescarga, Seguimiento, Terminado};
 use aw_comun::nyaa::{Fuente, Resultado};
 use aw_comun::subs::{Comprobacion, Subs};
 
@@ -94,6 +94,17 @@ pub struct ConfirmarSeguir {
     pub comprobacion: Option<Comprobacion>,
     /// Lo que hay ahora en el servidor.
     pub actual: Option<Seguimiento>,
+}
+
+/// Ventana para gestionar las descargas automáticas (`S`).
+#[derive(Default)]
+pub struct GestorAutomaticas {
+    /// Anime elegido (por id: la lista puede cambiar con la ventana abierta).
+    pub media_id: Option<u64>,
+    /// Escribiendo desde qué episodio se descarga.
+    pub episodio: Option<Campo>,
+    /// Se ha pedido quitar el elegido y falta confirmarlo.
+    pub quitar: bool,
 }
 
 #[derive(Default)]
@@ -582,6 +593,10 @@ impl App {
             return self.avisar_error(sin_interfaz_web());
         }
         let Some(o) = self.torrents.objetivo.clone() else {
+            // Sin anime buscado no se puede activar ninguna, pero sí gestionar las que hay.
+            if !self.seguimientos.is_empty() {
+                return self.gestionar_automaticas();
+            }
             return self.avisar_error(
                 t!(
                     "Para la descarga automática, busca el anime desde la Lista o la ficha (%{tecla})",
@@ -627,7 +642,9 @@ impl App {
             return;
         }
         match (self.teclado.accion(Contexto::Seguir, &t), c.nuevo, c.actual) {
-            (Some(Accion::Si), Some(s), _) => {
+            (Some(Accion::Si), Some(mut s), actual) => {
+                // Cambiar de grupo no la reanuda.
+                s.pausado = actual.is_some_and(|a| a.pausado);
                 let aviso = t!("Descarga automática de «%{titulo_anime}» (%{grupo}) desde el ep %{desde_episodio}", titulo_anime = s.titulo_anime, grupo = s.grupo, desde_episodio = s.desde_episodio).to_string();
                 // Se ve ya; el estado real llega con la siguiente recarga de la biblioteca.
                 self.seguimientos.retain(|x| x.media_id != s.media_id);
@@ -638,19 +655,213 @@ impl App {
                 );
             }
             (Some(Accion::Desactivar), _, Some(s)) => {
-                self.seguimientos.retain(|x| x.media_id != s.media_id);
-                let aviso = t!(
-                    "Descarga automática de «%{titulo_anime}» desactivada",
-                    titulo_anime = s.titulo_anime
-                )
-                .to_string();
-                self.al_servidor(
-                    move |srv| async move { srv.dejar_de_seguir(s.media_id).await.map(|()| aviso) },
-                    Mensaje::Seguido,
-                );
+                self.dejar_de_seguir(&s);
             }
             _ => {}
         }
+    }
+
+    fn dejar_de_seguir(&mut self, s: &Seguimiento) {
+        let id = s.media_id;
+        self.seguimientos.retain(|x| x.media_id != id);
+        let aviso = t!(
+            "Descarga automática de «%{titulo_anime}» desactivada",
+            titulo_anime = s.titulo_anime
+        )
+        .to_string();
+        self.al_servidor(
+            move |srv| async move { srv.dejar_de_seguir(id).await.map(|()| aviso) },
+            Mensaje::Seguido,
+        );
+    }
+
+    /// Guarda un seguimiento cambiado desde la ventana de gestión.
+    fn cambiar_seguimiento(&mut self, s: Seguimiento, aviso: String) {
+        if let Some(x) = self
+            .seguimientos
+            .iter_mut()
+            .find(|x| x.media_id == s.media_id)
+        {
+            *x = s.clone();
+        }
+        self.al_servidor(
+            move |srv| async move { srv.seguir(&s).await.map(|()| aviso) },
+            Mensaje::Seguido,
+        );
+    }
+
+    /// Lo que llega del servidor: avisa de las que se han quitado solas desde la última vez.
+    pub(super) fn seguimientos_recibidos(
+        &mut self,
+        nuevos: Vec<Seguimiento>,
+        terminados: Vec<Terminado>,
+    ) {
+        let fin = terminados.iter().find(|t| {
+            self.seguimiento(t.media_id).is_some()
+                && !nuevos.iter().any(|s| s.media_id == t.media_id)
+        });
+        if let Some(t) = fin {
+            self.avisar(
+                t!(
+                    "Descarga automática de «%{titulo}» terminada: %{motivo}",
+                    titulo = t.titulo_anime,
+                    motivo = t.motivo
+                )
+                .into(),
+            );
+        }
+        self.seguimientos = nuevos;
+        self.terminados = terminados;
+    }
+
+    /// `S`: ver y gestionar todas las descargas automáticas.
+    fn gestionar_automaticas(&mut self) {
+        if !self.qbit_interfaz_web {
+            return self.avisar_error(sin_interfaz_web());
+        }
+        // Empieza en el anime que se está buscando, si se sigue.
+        let media_id = self
+            .torrents
+            .objetivo
+            .as_ref()
+            .map(|o| o.media_id)
+            .filter(|&id| self.seguimiento(id).is_some())
+            .or(self.seguimientos.first().map(|s| s.media_id));
+        self.modo = Modo::Automaticas(Box::new(GestorAutomaticas {
+            media_id,
+            ..Default::default()
+        }));
+    }
+
+    pub(super) fn tecla_automaticas(&mut self, t: KeyEvent, mut g: Box<GestorAutomaticas>) {
+        let n = self.seguimientos.len();
+        // Si el elegido ya no está (se ha quitado solo), el primero; pero sin aplicarle una
+        // confirmación o un episodio que eran para otro.
+        let pos = self
+            .seguimientos
+            .iter()
+            .position(|s| Some(s.media_id) == g.media_id);
+        if pos.is_none() {
+            g.quitar = false;
+            g.episodio = None;
+        }
+        let pos = pos.unwrap_or(0);
+        let elegido = self.seguimientos.get(pos).cloned();
+        g.media_id = elegido.as_ref().map(|s| s.media_id);
+
+        if let Some(campo) = &mut g.episodio {
+            if t.code == KeyCode::Esc {
+                g.episodio = None;
+            } else if self.teclado.accion(Contexto::Escribiendo, &t) == Some(Accion::Confirmar) {
+                match (campo.trim().parse::<u32>(), elegido) {
+                    (Ok(ep), Some(s)) if ep > 0 => {
+                        g.episodio = None;
+                        if ep != s.desde_episodio {
+                            let aviso = t!(
+                                "Descarga automática de «%{titulo_anime}» (%{grupo}) desde el ep %{desde_episodio}",
+                                titulo_anime = s.titulo_anime,
+                                grupo = s.grupo,
+                                desde_episodio = ep
+                            )
+                            .into();
+                            let s = Seguimiento {
+                                desde_episodio: ep,
+                                revisado: None,
+                                estado: None,
+                                ..s
+                            };
+                            self.cambiar_seguimiento(s, aviso);
+                        }
+                    }
+                    _ => self.avisar_error(t!("Escribe un número de episodio").into()),
+                }
+            } else {
+                campo.tecla(&t, &self.teclado);
+            }
+            self.modo = Modo::Automaticas(g);
+            return;
+        }
+
+        let accion = if t.code == KeyCode::Esc {
+            Some(Accion::Cerrar)
+        } else {
+            self.teclado.accion(Contexto::Automaticas, &t)
+        };
+        // Cualquier otra tecla cancela la confirmación.
+        let confirmado = std::mem::take(&mut g.quitar);
+        match (accion, elegido) {
+            (Some(Accion::Cerrar), _) => {
+                if !confirmado {
+                    return;
+                }
+            }
+            (Some(Accion::Recargar), _) => {
+                let aviso = t!("El servidor está revisando las descargas automáticas").into();
+                self.al_servidor(
+                    move |srv| async move { srv.revisar_seguimientos().await.map(|()| aviso) },
+                    Mensaje::Seguido,
+                );
+            }
+            (Some(Accion::Quitar), Some(s)) => {
+                if confirmado {
+                    self.dejar_de_seguir(&s);
+                    let siguiente = pos.min(self.seguimientos.len().saturating_sub(1));
+                    g.media_id = self.seguimientos.get(siguiente).map(|s| s.media_id);
+                } else {
+                    g.quitar = true;
+                }
+            }
+            (Some(Accion::Pausar), Some(s)) => {
+                let aviso = if s.pausado {
+                    t!(
+                        "Descarga automática de «%{titulo}» reanudada",
+                        titulo = s.titulo_anime
+                    )
+                } else {
+                    t!(
+                        "Descarga automática de «%{titulo}» en pausa",
+                        titulo = s.titulo_anime
+                    )
+                }
+                .into();
+                let s = Seguimiento {
+                    pausado: !s.pausado,
+                    revisado: None,
+                    estado: None,
+                    ..s
+                };
+                self.cambiar_seguimiento(s, aviso);
+            }
+            (Some(Accion::EpisodioInicial), Some(s)) => {
+                g.episodio = Some(Campo::new(s.desde_episodio.to_string()));
+            }
+            (Some(Accion::AbrirFicha), Some(s)) => return self.abrir_ficha(s.media_id),
+            // Para cambiar de grupo o resolución: buscar y pulsar «s» en otro torrent.
+            (Some(Accion::BuscarTorrents), Some(s)) => {
+                return self.buscar_torrents_seguimiento(&s);
+            }
+            _ => {
+                if let Some(d) = self.teclado.arriba_abajo(&t) {
+                    let nuevo = pos.saturating_add_signed(d).min(n.saturating_sub(1));
+                    g.media_id = self.seguimientos.get(nuevo).map(|s| s.media_id);
+                }
+            }
+        }
+        self.modo = Modo::Automaticas(g);
+    }
+
+    /// Busca los torrents de un anime seguido (aunque no esté en la lista).
+    fn buscar_torrents_seguimiento(&mut self, s: &Seguimiento) {
+        self.torrents.objetivo = Some(Objetivo {
+            media_id: s.media_id,
+            titulo: s.titulo_anime.clone(),
+            episodio: None,
+        });
+        self.torrents.consulta_objetivo = s.consulta.trim().to_string();
+        self.torrents.consulta = Campo::new(s.consulta.clone());
+        self.torrents.editando = false;
+        self.torrents.anterior = None;
+        self.buscar_torrents();
     }
 
     pub(super) fn seguido_recibido(&mut self, r: Result<String, String>) {
@@ -870,6 +1081,7 @@ impl App {
             }
             Accion::Recargar => self.buscar_torrents(),
             Accion::Seguir => self.preparar_seguir(),
+            Accion::GestionarAutomaticas => self.gestionar_automaticas(),
             Accion::Grupos => self.abrir_grupos(),
             Accion::Orden => {
                 let pos = OrdenTorrents::TODOS
@@ -946,6 +1158,7 @@ fn nuevo_seguimiento(o: &Objetivo, r: &Resultado, consulta: &str) -> Result<Segu
         revisado: None,
         estado: None,
         subs: Default::default(),
+        pausado: false,
     })
 }
 
@@ -1146,6 +1359,7 @@ mod tests {
                 rechazados: vec![],
             }),
             subs: Default::default(),
+            pausado: false,
         }];
         pulsar(&mut app, KeyCode::Char('s'));
         let pantalla = pantalla(&mut app, 130, 40);
@@ -1158,6 +1372,111 @@ mod tests {
         assert!(pantalla.contains("Ahora:"));
         assert!(pantalla.contains("Cambiar a:"));
         assert!(pantalla.contains("Intro cambiar · d desactivar"));
+    }
+
+    fn seguido(media_id: u64, titulo: &str) -> Seguimiento {
+        Seguimiento {
+            media_id,
+            titulo_anime: titulo.into(),
+            consulta: titulo.into(),
+            titulo_torrent: titulo.into(),
+            grupo: "Erai-raws".into(),
+            resolucion: Some("1080p".into()),
+            desde_episodio: 3,
+            descargados: vec![3, 4],
+            revisado: Some(aw_comun::ahora() - 120),
+            estado: Some(aw_comun::api::EstadoRevision::Error("algo falló".into())),
+            subs: Default::default(),
+            pausado: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn gestionar_las_automaticas() {
+        use aw_comun::api::MotivoFin;
+        let mut app = app_con(config_con_servidor());
+        app.seccion = Seccion::Torrents;
+        app.torrents.cargado = true;
+        app.seguimientos = vec![seguido(1, "Alfa"), seguido(2, "Beta"), seguido(3, "Gamma")];
+        app.terminados = vec![Terminado {
+            media_id: 9,
+            titulo_anime: "Omega".into(),
+            motivo: MotivoFin::Descargado,
+            fecha: aw_comun::ahora() - 7200,
+        }];
+        // Sin anime buscado, «s» también la abre.
+        pulsar(&mut app, KeyCode::Char('s'));
+        assert!(matches!(app.modo, Modo::Automaticas(_)));
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(matches!(app.modo, Modo::Normal));
+
+        pulsar(&mut app, KeyCode::Char('S'));
+        pulsar(&mut app, KeyCode::Down);
+        for (ancho, alto) in [(130, 40), (100, 30), (40, 10)] {
+            let p = pantalla(&mut app, ancho, alto);
+            if std::env::var("AW_VER").is_ok() {
+                println!("{p}");
+            }
+            if ancho >= 100 {
+                assert!(p.contains("› Beta"), "{p}");
+                assert!(p.contains("Bajados: 3-4"));
+                assert!(p.contains("Omega: ya están todos los episodios (hace 2 h)"));
+                assert!(p.contains("revisar ya · d quitar"), "{p}");
+            }
+        }
+        // Pausar y reanudar la elegida.
+        pulsar(&mut app, KeyCode::Char('p'));
+        assert!(app.seguimiento(2).unwrap().pausado);
+        assert!(!app.seguimiento(1).unwrap().pausado);
+        pulsar(&mut app, KeyCode::Char('p'));
+        assert!(!app.seguimiento(2).unwrap().pausado);
+        // Cambiar el episodio: lo que no es un número no se guarda.
+        pulsar(&mut app, KeyCode::Char('e'));
+        pulsar(&mut app, KeyCode::Char('x'));
+        pulsar(&mut app, KeyCode::Enter);
+        assert_eq!(app.seguimiento(2).unwrap().desde_episodio, 3);
+        pulsar(&mut app, KeyCode::Backspace);
+        pulsar(&mut app, KeyCode::Char('0'));
+        pulsar(&mut app, KeyCode::Enter);
+        assert_eq!(app.seguimiento(2).unwrap().desde_episodio, 30);
+        // Quitar pide confirmación; Esc la cancela sin cerrar.
+        pulsar(&mut app, KeyCode::Char('d'));
+        pulsar(&mut app, KeyCode::Esc);
+        assert!(matches!(app.modo, Modo::Automaticas(_)));
+        pulsar(&mut app, KeyCode::Char('d'));
+        assert!(app.seguimiento(2).is_some());
+        // Si mientras tanto se quita sola, la confirmación no vale para otra.
+        app.seguimientos_recibidos(vec![seguido(1, "Alfa"), seguido(3, "Gamma")], vec![]);
+        pulsar(&mut app, KeyCode::Char('d'));
+        assert_eq!(app.seguimientos.len(), 2);
+        pulsar(&mut app, KeyCode::Char('d'));
+        assert!(app.seguimiento(1).is_none());
+        // «b» busca sus torrents aunque no esté en la lista.
+        pulsar(&mut app, KeyCode::Char('b'));
+        assert!(matches!(app.modo, Modo::Normal));
+        assert_eq!(app.torrents.objetivo.as_ref().unwrap().media_id, 3);
+        assert_eq!(app.torrents.consulta.trim(), "Gamma");
+    }
+
+    #[test]
+    fn avisa_de_las_que_se_quitan_solas() {
+        let mut app = app();
+        let fin = Terminado {
+            media_id: 1,
+            titulo_anime: "Alfa".into(),
+            motivo: aw_comun::api::MotivoFin::Completado,
+            fecha: 0,
+        };
+        // Al abrir no se avisa de las antiguas.
+        app.seguimientos_recibidos(vec![seguido(2, "Beta")], vec![fin.clone()]);
+        assert!(app.aviso.is_none());
+        app.seguimientos = vec![seguido(1, "Alfa"), seguido(2, "Beta")];
+        app.seguimientos_recibidos(vec![seguido(2, "Beta")], vec![fin]);
+        let aviso = &app.aviso.as_ref().unwrap().texto;
+        assert!(
+            aviso.contains("«Alfa» terminada: la has completado"),
+            "{aviso}"
+        );
     }
 
     #[test]

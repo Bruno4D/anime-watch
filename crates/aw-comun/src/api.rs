@@ -83,6 +83,9 @@ pub struct Biblioteca {
     /// Anime con descarga automática de los episodios nuevos.
     #[serde(default)]
     pub seguimientos: Vec<Seguimiento>,
+    /// Descargas automáticas que se han quitado solas en los últimos días, la última primero.
+    #[serde(default)]
+    pub terminados: Vec<Terminado>,
     /// ¿Ve el servidor los torrents de qBittorrent (interfaz web)? Sin ella solo se pueden
     /// añadir: no hay descargas automáticas, lista de descargas ni organizar.
     #[serde(default = "si")]
@@ -163,6 +166,41 @@ pub struct Seguimiento {
     /// Subtítulos que tiene que tener un episodio para descargarlo.
     #[serde(default)]
     pub subs: crate::subs::Exigencia,
+    /// En pausa: se conserva la configuración, pero no se busca ni se descarga nada.
+    #[serde(default)]
+    pub pausado: bool,
+}
+
+/// Una descarga automática que el servidor ha quitado porque ya no hace falta.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Terminado {
+    pub media_id: u64,
+    pub titulo_anime: String,
+    pub motivo: MotivoFin,
+    /// Cuándo se quitó (segundos Unix).
+    pub fecha: i64,
+}
+
+/// Por qué se ha quitado sola una descarga automática.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MotivoFin {
+    /// La serie ha acabado y están todos los episodios.
+    Descargado,
+    /// El usuario la ha marcado como completada en AniList.
+    Completado,
+    /// El usuario la ha abandonado en AniList.
+    Abandonado,
+}
+
+impl std::fmt::Display for MotivoFin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&match self {
+            MotivoFin::Descargado => t!("ya están todos los episodios"),
+            MotivoFin::Completado => t!("la has completado"),
+            MotivoFin::Abandonado => t!("la has abandonado"),
+        })
+    }
 }
 
 /// Resultado de revisar un anime seguido. Viaja como datos: el texto lo pone quien lo muestra,

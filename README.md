@@ -527,6 +527,14 @@ descarga y lo indica. Funciona aunque tu PC esté apagado.
 - Abajo, en Torrents, el panel «Descargas automáticas» muestra lo que se sigue, lo bajado y qué
   pasó en la última revisión. En la Lista y en la ficha aparece «descarga automática: grupo».
 - `s` otra vez sobre el mismo anime: `Intro` cambia de grupo/resolución, `d` la desactiva.
+- `S` abre la ventana para gestionarlas todas: `p` pausa o reanuda, `e` cambia desde qué episodio
+  se baja, `b` busca sus torrents (para cambiar de grupo con `s`), `Intro` abre la ficha, `r` las
+  revisa ya sin esperar a los 15 minutos y `d` dos veces la quita.
+- **Se quitan solas** cuando la serie ha acabado en AniList y están bajados todos los episodios
+  (los que bajó el servidor cuentan aunque ya los hayas borrado), o cuando la pasas a Completado o
+  Abandonado (esto necesita que el servidor tenga tu sesión de AniList). Si ya la tenías
+  completada al activarla, eso no la quita. Se avisa, y en `S` se ven las del último mes. No se
+  borra ningún archivo.
 - Como máximo 6 episodios por anime en cada revisión.
 
 ### Buscar

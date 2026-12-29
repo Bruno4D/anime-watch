@@ -1,13 +1,17 @@
 //! Descargas automáticas: cada cierto tiempo busca en nekoBT y nyaa los episodios nuevos de los anime
 //! seguidos y descarga los del grupo elegido que tengan castellano confirmado en la página del
 //! torrent o, si la página no lo dice, en la cabecera del vídeo (ver `cabecera`).
+//!
+//! Un anime deja de seguirse solo cuando ha acabado y están todos sus episodios, o cuando el
+//! usuario lo completa o lo abandona en AniList.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use aw_comun::api::{Archivo, EstadoRevision, PeticionDescarga, Rechazo, Seguimiento};
+use aw_comun::anilist::{self, Situacion};
+use aw_comun::api::{Archivo, EstadoRevision, MotivoFin, PeticionDescarga, Rechazo, Seguimiento};
 use aw_comun::nombre::{self, normalizar};
 use aw_comun::nyaa::{self, Fuente, Resultado};
 use aw_comun::subs::Subs;
@@ -45,7 +49,22 @@ pub async fn trabajar(estado: Arc<Estado>) {
 }
 
 async fn pasada(estado: &Estado) -> Result<()> {
-    let seguimientos = estado.bd.seguimientos()?;
+    let mut seguimientos = estado.bd.seguimientos()?;
+    if seguimientos.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<u64> = seguimientos.iter().map(|s| s.media_id).collect();
+    let situaciones = situaciones(estado, &ids).await;
+    for s in &seguimientos {
+        if let Some(motivo) = situaciones.get(&s.media_id).and_then(|m| dejado(m.lista)) {
+            if estado.bd.acabado_durante_seguimiento(s.media_id, true)? {
+                terminar(estado, s, motivo)?;
+            }
+        } else if situaciones.contains_key(&s.media_id) {
+            estado.bd.acabado_durante_seguimiento(s.media_id, false)?;
+        }
+    }
+    seguimientos = activos(estado)?;
     if seguimientos.is_empty() {
         return Ok(());
     }
@@ -64,7 +83,22 @@ async fn pasada(estado: &Estado) -> Result<()> {
         }
     };
     let biblioteca = estado.bd.biblioteca()?;
-    for s in &seguimientos {
+    for id in seguimientos.iter().map(|s| s.media_id) {
+        // Revisar los anteriores puede tardar minutos: mientras tanto el usuario puede haberlo
+        // quitado, pausado o cambiado.
+        let actuales = activos(estado)?;
+        let Some(s) = actuales.iter().find(|s| s.media_id == id) else {
+            continue;
+        };
+        let total = situaciones
+            .get(&id)
+            .filter(|m| m.finalizado)
+            .and_then(|m| m.episodios);
+        if total.is_some_and(|total| completo(s, total, &biblioteca, &torrents))
+            && terminar(estado, s, MotivoFin::Descargado)?
+        {
+            continue;
+        }
         let e = match revisar(estado, s, &biblioteca, &torrents).await {
             Ok(e) => e,
             Err(e) => EstadoRevision::Error(format!("{e:#}")),
@@ -72,6 +106,100 @@ async fn pasada(estado: &Estado) -> Result<()> {
         estado.bd.estado_seguimiento(s.media_id, &e)?;
     }
     Ok(())
+}
+
+/// Los seguimientos que no están en pausa.
+fn activos(estado: &Estado) -> Result<Vec<Seguimiento>> {
+    let mut v = estado.bd.seguimientos()?;
+    v.retain(|s| !s.pausado);
+    Ok(v)
+}
+
+/// Cómo está cada anime en AniList. Si no responde se sigue sin saberlo: solo sirve para
+/// quitar lo que ya no hace falta, y puede esperar.
+async fn situaciones(estado: &Estado, ids: &[u64]) -> HashMap<u64, Situacion> {
+    let token = match estado.bd.sesion_anilist() {
+        Ok(s) => s.map(|(token, _, _)| token),
+        Err(e) => {
+            warn!("sesión de AniList: {e:#}");
+            None
+        }
+    };
+    let con_sesion = token.is_some();
+    let mut r = estado.cliente_anilist(token).situaciones(ids).await;
+    // Con la sesión caducada aún se puede saber si han acabado de emitirse.
+    if con_sesion && matches!(r, Err(anilist::Error::NoAutorizado)) {
+        r = estado.cliente_anilist(None).situaciones(ids).await;
+    }
+    match r {
+        Ok(v) => v.into_iter().map(|m| (m.id, m)).collect(),
+        Err(e) => {
+            warn!("descargas automáticas: no se pudo consultar AniList: {e}");
+            HashMap::new()
+        }
+    }
+}
+
+/// El usuario ya no espera más episodios, según su lista.
+fn dejado(lista: Option<anilist::Estado>) -> Option<MotivoFin> {
+    match lista? {
+        anilist::Estado::Completed => Some(MotivoFin::Completado),
+        anilist::Estado::Dropped => Some(MotivoFin::Abandonado),
+        _ => None,
+    }
+}
+
+fn terminar(estado: &Estado, s: &Seguimiento, motivo: MotivoFin) -> Result<bool> {
+    let hecho = estado.bd.terminar_seguimiento(s, motivo)?;
+    if hecho {
+        info!(
+            "descarga automática de «{}» terminada: {motivo}",
+            s.titulo_anime
+        );
+    }
+    Ok(hecho)
+}
+
+/// ¿Están ya, bajados del todo, los episodios desde el que se eligió hasta el último (`total`,
+/// en la numeración de AniList)? Los descargados automáticamente cuentan aunque se hayan
+/// borrado después.
+fn completo(s: &Seguimiento, total: u32, biblioteca: &[Archivo], torrents: &[Torrent]) -> bool {
+    let carpeta = nombre_carpeta(&s.titulo_anime);
+    let titulo = normalizar(&s.titulo_torrent);
+    let bajando = torrents.iter().any(|t| {
+        t.progress < 1.0
+            && (normalizar(&nombre::analizar(&t.name).titulo) == titulo
+                || t.content_path.split(['/', '\\']).any(|c| c == carpeta))
+    });
+    if bajando {
+        return false;
+    }
+    let propios: Vec<&Archivo> = biblioteca
+        .iter()
+        .filter(|a| a.media_id == Some(s.media_id) && !a.ignorado && !a.analisis.extra)
+        .collect();
+    // Los torrents pueden seguir la cuenta de la temporada anterior (13, 14… en vez de 1, 2…):
+    // la diferencia se saca de lo que ya hay de ese grupo.
+    let desfase = propios
+        .iter()
+        .filter(|a| {
+            let grupo = a.analisis.grupo.as_deref();
+            grupo.is_some_and(|g| g.eq_ignore_ascii_case(&s.grupo))
+        })
+        .find_map(|a| a.analisis.episodio?.checked_sub(a.episodio?))
+        .unwrap_or(0);
+    let descargados = || s.descargados.iter().map(|e| e.saturating_sub(desfase));
+    // Si alguno se pasa del total, la numeración es otra y no se sabe cuál es el último.
+    if descargados().any(|e| e > total) {
+        return false;
+    }
+    let hay: HashSet<u32> = propios
+        .iter()
+        .filter_map(|a| a.episodio)
+        .chain(descargados())
+        .collect();
+    let desde = s.desde_episodio.saturating_sub(desfase).max(1);
+    desde <= total && (desde..=total).all(|e| hay.contains(&e))
 }
 
 /// Episodios (en la numeración de los torrents) que ya están o vienen de camino.
@@ -337,6 +465,7 @@ mod tests {
             revisado: None,
             estado: None,
             subs: Default::default(),
+            pausado: false,
         }
     }
 
@@ -511,6 +640,147 @@ mod tests {
         assert!(r.is_err());
         assert_eq!(en_nekobt.len(), 1);
         assert!(!en_qbit.iter().any(|p| p.starts_with("add")));
+    }
+
+    fn en_biblioteca(nombre: &str, episodio: u32) -> Archivo {
+        Archivo {
+            ruta: format!("Sayonara Lara/{nombre}"),
+            tamaño: 1,
+            modificado: 0,
+            episodio: Some(episodio),
+            analisis: nombre::analizar(nombre),
+            media_id: Some(1),
+            titulo_anime: None,
+            origen: None,
+            ignorado: false,
+            descargando: None,
+            subs: None,
+        }
+    }
+
+    #[test]
+    fn completo_cuando_estan_todos_y_bajados() {
+        let lara = |ep: u32, anilist: u32| {
+            en_biblioteca(
+                &format!("[Erai-raws] Sayonara Lara - {ep:02} [1080p].mkv"),
+                anilist,
+            )
+        };
+        let bajando = |progreso: f32| -> Torrent {
+            serde_json::from_value(serde_json::json!({
+                "hash": "x", "name": "Otro nombre", "progress": progreso, "dlspeed": 0,
+                "eta": 0, "state": "", "size": 1, "added_on": 0,
+                "content_path": "/anime/Sayonara Lara/x.mkv"
+            }))
+            .unwrap()
+        };
+        // Desde el 3: los anteriores no hacen falta; el 4 se bajó solo y ya no está.
+        let s = Seguimiento {
+            descargados: vec![4],
+            ..seguimiento()
+        };
+        let b = [lara(3, 3), lara(5, 5)];
+        assert!(completo(&s, 5, &b, &[]));
+        assert!(completo(&s, 5, &b, &[bajando(1.0)]));
+        assert!(!completo(&s, 5, &b, &[bajando(0.9)]));
+        assert!(!completo(&s, 6, &b, &[]));
+        assert!(!completo(&seguimiento(), 5, &b, &[]));
+
+        // Con la cuenta de la temporada anterior: del 13 al 15 son el 1, el 2 y el 3.
+        let s = Seguimiento {
+            desde_episodio: 13,
+            descargados: vec![15],
+            ..seguimiento()
+        };
+        let b = [lara(13, 1), lara(14, 2)];
+        assert!(completo(&s, 3, &b, &[]));
+        assert!(!completo(&s, 4, &b, &[]));
+        // Sin archivos no se sabe la diferencia.
+        assert!(!completo(&s, 3, &[], &[]));
+        assert!(!completo(&s, 14, &[], &[]));
+    }
+
+    /// Un AniList de mentira que da siempre la respuesta que haya en ese momento.
+    async fn anilist_simulado() -> (String, Arc<std::sync::Mutex<serde_json::Value>>) {
+        let respuesta: Arc<std::sync::Mutex<serde_json::Value>> = Default::default();
+        let r = respuesta.clone();
+        let rutas = axum::Router::new().route(
+            "/",
+            axum::routing::post(move || async move { axum::Json(r.lock().unwrap().clone()) }),
+        );
+        let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", escucha.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(escucha, rutas).await });
+        (url, respuesta)
+    }
+
+    #[tokio::test]
+    async fn se_quita_sola_al_acabar() {
+        let (anilist, respuesta) = anilist_simulado().await;
+        let responder = |estado: &str, lista: serde_json::Value| {
+            *respuesta.lock().unwrap() = serde_json::json!({ "data": { "Page": { "media": [
+                { "id": 1, "status": estado, "episodes": 4, "mediaListEntry": lista }
+            ] } } });
+        };
+        let lista = |e: &str| serde_json::json!({ "status": e });
+        let (qbit, _) = crate::tests::qbit_simulado(serde_json::json!([])).await;
+        let dir = tempfile::tempdir().unwrap();
+        let servicio = crate::Servicio::abrir(crate::Config {
+            biblioteca: dir.path().into(),
+            escuchar: String::new(),
+            token: "t".into(),
+            bd: dir.path().join("bd.sqlite"),
+            qbittorrent: crate::ConfigQbit {
+                url: qbit,
+                ..Default::default()
+            },
+            nekobt: Default::default(),
+            seguridad: Default::default(),
+            api_anilist: Some(anilist),
+            nyaa: Some("http://127.0.0.1:9".into()),
+        })
+        .unwrap();
+        let estado = &servicio.estado;
+        let bd = &estado.bd;
+        let motivos = || -> Vec<MotivoFin> {
+            let v = bd.terminados().unwrap();
+            v.iter().map(|t| t.motivo).collect()
+        };
+
+        // Ya completado al activarla: la quiere igualmente.
+        bd.guardar_seguimiento(&seguimiento()).unwrap();
+        responder("RELEASING", lista("COMPLETED"));
+        pasada(estado).await.unwrap();
+        assert_eq!(bd.seguimientos().unwrap().len(), 1);
+        // Lo está viendo y luego lo completa. En pausa también se quita.
+        let en_pausa = Seguimiento {
+            pausado: true,
+            ..seguimiento()
+        };
+        bd.guardar_seguimiento(&en_pausa).unwrap();
+        responder("RELEASING", lista("CURRENT"));
+        pasada(estado).await.unwrap();
+        assert_eq!(bd.seguimientos().unwrap()[0].revisado, None);
+        responder("RELEASING", lista("COMPLETED"));
+        pasada(estado).await.unwrap();
+        assert!(bd.seguimientos().unwrap().is_empty());
+        assert_eq!(motivos(), [MotivoFin::Completado]);
+
+        // Todos los episodios bajados: solo cuenta cuando la serie ha acabado.
+        bd.guardar_seguimiento(&seguimiento()).unwrap();
+        bd.anotar_auto_descarga(1, 3, 1).unwrap();
+        bd.anotar_auto_descarga(1, 4, 2).unwrap();
+        responder("RELEASING", serde_json::Value::Null);
+        pasada(estado).await.unwrap();
+        assert_eq!(bd.seguimientos().unwrap().len(), 1);
+        // Si AniList falla, tampoco.
+        *respuesta.lock().unwrap() = serde_json::json!({ "errors": [{ "message": "caído" }] });
+        pasada(estado).await.unwrap();
+        assert_eq!(bd.seguimientos().unwrap().len(), 1);
+        responder("FINISHED", serde_json::Value::Null);
+        pasada(estado).await.unwrap();
+        assert!(bd.seguimientos().unwrap().is_empty());
+        assert_eq!(motivos(), [MotivoFin::Descargado]);
     }
 
     /// Contra nyaa de verdad (solo lee): `cargo test -p aw-servidor nyaa_real -- --ignored --nocapture`

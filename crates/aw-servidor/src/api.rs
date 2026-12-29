@@ -41,6 +41,7 @@ pub fn rutas(estado: Arc<Estado>) -> Router {
         .route("/seguimientos", get(seguimientos).post(seguir))
         .route("/organizar/plan", post(organizar_plan))
         .route("/organizar", post(organizar))
+        .route("/seguimientos/revisar", post(revisar_seguimientos))
         .route("/seguimientos/{id}", delete(dejar_de_seguir))
         .route(
             "/anilist",
@@ -404,6 +405,7 @@ async fn biblioteca(State(estado): State<Arc<Estado>>) -> Result<Json<Biblioteca
         emparejando: estado.emparejando.load(Ordering::Relaxed),
         ffprobe,
         seguimientos: estado.bd.seguimientos()?,
+        terminados: estado.bd.terminados()?,
         qbit_interfaz_web: estado.qbit.interfaz_web(),
         espacio,
     }))
@@ -546,6 +548,12 @@ async fn seguir(
     // Revisar ya, sin esperar al siguiente intervalo.
     estado.aviso_auto.notify_one();
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Revisa ya las descargas automáticas, sin esperar al siguiente intervalo.
+async fn revisar_seguimientos(State(estado): State<Arc<Estado>>) -> StatusCode {
+    estado.aviso_auto.notify_one();
+    StatusCode::NO_CONTENT
 }
 
 async fn dejar_de_seguir(

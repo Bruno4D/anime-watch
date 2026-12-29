@@ -295,6 +295,12 @@ pub(super) fn de_la_seccion(app: &App) -> (Cow<'static, str>, Vec<Tecla>) {
                     t!("descarga automática del anime buscado"),
                     Some(t!("automática")),
                 ));
+                v.push(f.una(
+                    C::Torrents,
+                    A::GestionarAutomaticas,
+                    t!("gestionar las descargas automáticas"),
+                    None,
+                ));
             }
             v.extend([
                 f.una(

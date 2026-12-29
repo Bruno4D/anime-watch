@@ -50,3 +50,6 @@ _version = 1
 "sus vídeos no llegan a %{mb} MiB: parecen falsos" = "its videos are under %{mb} MiB: they look fake"
 "lleva «%{n}» y sin la interfaz web de qBittorrent no se puede dejar sin descargar" = "it contains “%{n}”, which cannot be skipped without the qBittorrent web interface"
 "no cabe en el disco" = "it does not fit on the disk"
+"ya están todos los episodios" = "all the episodes are there"
+"la has completado" = "you completed it"
+"la has abandonado" = "you dropped it"

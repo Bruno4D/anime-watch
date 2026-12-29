@@ -49,6 +49,8 @@ pub enum Contexto {
     Descargar,
     /// Confirmar la descarga automática.
     Seguir,
+    /// Gestionar las descargas automáticas.
+    Automaticas,
 }
 
 impl Contexto {
@@ -77,6 +79,7 @@ impl Contexto {
             Contexto::Confirmar => "confirmar",
             Contexto::Descargar => "descargar",
             Contexto::Seguir => "seguir",
+            Contexto::Automaticas => "automaticas",
         }
     }
 
@@ -105,6 +108,7 @@ impl Contexto {
             Contexto::Confirmar => t!("Confirmar borrar u organizar"),
             Contexto::Descargar => t!("Confirmar una descarga"),
             Contexto::Seguir => t!("Confirmar la descarga automática"),
+            Contexto::Automaticas => t!("Descargas automáticas"),
         }
     }
 
@@ -130,7 +134,16 @@ fn se_miran_juntos(a: Contexto, b: Contexto) -> bool {
         Lista, Ficha, Biblioteca, Torrents, Buscar, Calendario, Opciones,
     ];
     let dialogos = [
-        Menu, Episodios, Grupos, Filtros, Selector, Confirmar, Descargar, Seguir, Teclas,
+        Menu,
+        Episodios,
+        Grupos,
+        Filtros,
+        Selector,
+        Confirmar,
+        Descargar,
+        Seguir,
+        Teclas,
+        Automaticas,
     ];
     let par = |x: &[Contexto], y: &[Contexto]| {
         (x.contains(&a) && y.contains(&b)) || (x.contains(&b) && y.contains(&a))
@@ -211,6 +224,9 @@ impl Accion {
             AbrirNyaa => t!("abrir su página"),
             Seguir => t!("descarga automática"),
             Desactivar => t!("desactivar"),
+            GestionarAutomaticas => t!("gestionar las descargas automáticas"),
+            Pausar => t!("pausar / reanudar"),
+            EpisodioInicial => t!("cambiar el primer episodio"),
             Grupos => t!("grupos preferidos"),
             Temporada => t!("temporada actual"),
             Hoy => t!("hoy"),
@@ -299,6 +315,9 @@ pub enum Accion {
     AbrirNyaa,
     Seguir,
     Desactivar,
+    GestionarAutomaticas,
+    Pausar,
+    EpisodioInicial,
     Grupos,
     Temporada,
     Hoy,
@@ -483,6 +502,12 @@ pub const DEFS: &[Def] = &[
     d(C::Torrents, A::AbrirNyaa, "abrir_nyaa", &["a"]),
     d(C::Torrents, A::Comprobar, "comprobar", &["c"]),
     d(C::Torrents, A::Seguir, "automatica", &["s"]),
+    d(
+        C::Torrents,
+        A::GestionarAutomaticas,
+        "gestionar_automaticas",
+        &["S"],
+    ),
     d(C::Torrents, A::Orden, "orden", &["o"]),
     d(C::Torrents, A::Grupos, "grupos", &["f"]),
     d(C::Torrents, A::Recargar, "repetir_busqueda", &["r"]),
@@ -579,6 +604,14 @@ pub const DEFS: &[Def] = &[
     d(C::Descargar, A::AbrirNyaa, "abrir_nyaa", &["a"]),
     d(C::Seguir, A::Si, "si", &["enter"]),
     d(C::Seguir, A::Desactivar, "desactivar", &["d"]),
+    // Gestionar las descargas automáticas
+    d(C::Automaticas, A::Cerrar, "cerrar", &["q"]),
+    d(C::Automaticas, A::Pausar, "pausar", &["p", "space"]),
+    d(C::Automaticas, A::EpisodioInicial, "episodio", &["e"]),
+    d(C::Automaticas, A::BuscarTorrents, "buscar_torrents", &["b"]),
+    d(C::Automaticas, A::AbrirFicha, "ficha", &["enter", "i"]),
+    d(C::Automaticas, A::Recargar, "revisar", &["r"]),
+    d(C::Automaticas, A::Quitar, "quitar", &["d", "delete"]),
 ];
 
 /// Una tecla con sus modificadores (Ctrl, Alt, Mayús).

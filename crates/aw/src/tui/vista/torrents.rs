@@ -5,7 +5,10 @@ use crate::servidor::texto_tamaño;
 use aw_comun::api::{Gravedad, Seguimiento};
 use aw_comun::nyaa::Fuente;
 
-use crate::tui::app::{ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, etiqueta_subs};
+use crate::tui::campo::Campo;
+use ratatui::widgets::TableState;
+
+use crate::tui::app::{ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, Modo, etiqueta_subs};
 use std::borrow::Cow;
 
 /// Marca de los torrents de anime que estás viendo: verde si es un episodio que aún no has
@@ -101,9 +104,197 @@ pub(super) fn dibujar_torrents(f: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
+/// Qué pasó en la última revisión, y su color.
+fn estado_seguimiento(s: &Seguimiento) -> (String, Color) {
+    if s.pausado {
+        return (t!("en pausa").into(), Color::DarkGray);
+    }
+    let texto = match (&s.estado, s.revisado) {
+        (Some(e), Some(t)) => {
+            t!("%{e} (hace %{valor})", e = e.texto(s.subs), valor = hace(t)).to_string()
+        }
+        (Some(e), None) => e.texto(s.subs),
+        _ => t!("pendiente de revisar").into(),
+    };
+    let color = match s.estado.as_ref().map(|e| e.gravedad()) {
+        Some(Gravedad::Error) => Color::Red,
+        Some(Gravedad::Aviso) => Color::Yellow,
+        _ => Color::Gray,
+    };
+    (texto, color)
+}
+
+/// Orden en el panel: errores, avisos, lo que va bien y lo que está en pausa.
+fn urgencia(s: &Seguimiento) -> u8 {
+    match s.estado.as_ref().map(|e| e.gravedad()) {
+        _ if s.pausado => 3,
+        Some(Gravedad::Error) => 0,
+        Some(Gravedad::Aviso) => 1,
+        _ => 2,
+    }
+}
+
+/// Ventana de gestión: todas las descargas automáticas, el detalle de la elegida y las que se
+/// han quitado solas hace poco.
+pub(super) fn dibujar_gestor(f: &mut Frame, app: &App) {
+    let Modo::Automaticas(g) = &app.modo else {
+        return;
+    };
+    let t = &app.teclado;
+    let n = app.seguimientos.len();
+    let terminados = app.terminados.len().min(5) as u16;
+    let alto_terminados = if terminados == 0 { 0 } else { terminados + 2 };
+    let total = f.area();
+    let alto = (n.max(1) as u16 + 8 + alto_terminados).min(total.height.saturating_sub(2));
+    let area = centrado(total, total.width.saturating_sub(4).min(110), alto);
+    f.render_widget(Clear, area);
+    let pie = if g.quitar {
+        Line::from(Span::styled(
+            t!(
+                " ¿Quitarla? %{tecla} otra vez para confirmar · Esc cancelar ",
+                tecla = t.texto(C::Automaticas, A::Quitar)
+            )
+            .to_string(),
+            Style::new().fg(Color::Red).bold(),
+        ))
+    } else {
+        Line::from(
+            t!(
+                " %{p} pausar · %{e} episodio · %{b} buscar · %{i} ficha · %{r} revisar ya · %{d} quitar · Esc cerrar ",
+                p = t.texto(C::Automaticas, A::Pausar),
+                e = t.texto(C::Automaticas, A::EpisodioInicial),
+                b = t.texto(C::Automaticas, A::BuscarTorrents),
+                i = t.texto(C::Automaticas, A::AbrirFicha),
+                r = t.texto(C::Automaticas, A::Recargar),
+                d = t.texto(C::Automaticas, A::Quitar)
+            )
+            .to_string(),
+        )
+    };
+    let bloque = bloque(t!(" Descargas automáticas ")).title_bottom(pie.right_aligned());
+    let interior = bloque.inner(area).inner(ratatui::layout::Margin::new(1, 0));
+    f.render_widget(bloque, area);
+    let [lista, detalle, fin] = Layout::vertical([
+        Constraint::Min(1),
+        Constraint::Length(6),
+        Constraint::Length(alto_terminados),
+    ])
+    .areas(interior);
+
+    if n == 0 {
+        f.render_widget(
+            Paragraph::new(t!(
+                "Ninguna: busca un anime desde la Lista (%{b}) y pulsa %{s} en un torrent.",
+                b = t.texto(C::Anime, A::BuscarTorrents),
+                s = t.texto(C::Torrents, A::Seguir)
+            ))
+            .dark_gray(),
+            lista,
+        );
+    }
+    let sel = app
+        .seguimientos
+        .iter()
+        .position(|s| Some(s.media_id) == g.media_id)
+        .or((n > 0).then_some(0));
+    let filas = app.seguimientos.iter().map(|s| {
+        let (estado, color) = estado_seguimiento(s);
+        Row::new(vec![
+            Cell::from(s.titulo_anime.clone()),
+            Cell::from(Span::styled(estado, Style::new().fg(color))),
+        ])
+    });
+    let tabla = Table::new(filas, [Constraint::Fill(1), Constraint::Fill(1)])
+        .column_spacing(1)
+        .row_highlight_style(Style::new().fg(ACENTO).bold().reversed())
+        .highlight_symbol("› ");
+    f.render_stateful_widget(tabla, lista, &mut TableState::default().with_selected(sel));
+
+    if let Some(s) = sel.map(|i| &app.seguimientos[i]) {
+        dibujar_detalle_seguimiento(f, app, s, g.episodio.as_ref(), detalle);
+    }
+    if alto_terminados > 0 {
+        let mut lineas = vec![
+            Line::default(),
+            Line::from(Span::styled(t!("Terminadas"), Style::new().fg(ACENTO))),
+        ];
+        lineas.extend(app.terminados.iter().take(terminados as usize).map(|x| {
+            Line::from(Span::styled(
+                t!(
+                    "✓ %{titulo}: %{motivo} (hace %{valor})",
+                    titulo = x.titulo_anime,
+                    motivo = x.motivo,
+                    valor = hace(x.fecha)
+                )
+                .to_string(),
+                Style::new().dark_gray(),
+            ))
+        }));
+        f.render_widget(Paragraph::new(lineas), fin);
+    }
+}
+
+fn dibujar_detalle_seguimiento(
+    f: &mut Frame,
+    app: &App,
+    s: &Seguimiento,
+    editando: Option<&Campo>,
+    area: Rect,
+) {
+    let etiqueta = |x: Cow<'static, str>| Span::styled(x, Style::new().fg(ACENTO));
+    let desde = match editando {
+        Some(campo) => {
+            let mut v = vec![etiqueta(t!("Desde el episodio: "))];
+            v.extend(campo.spans(Style::new().bold(), Some(Style::new().fg(ACENTO))));
+            v.push(Span::styled(
+                t!(
+                    "  %{valor} guardar · Esc cancelar",
+                    valor = app.teclado.texto(C::Escribiendo, A::Confirmar)
+                )
+                .to_string(),
+                Style::new().dark_gray(),
+            ));
+            v
+        }
+        None => vec![etiqueta(t!("Baja: ")), Span::raw(texto_seguimiento(s))],
+    };
+    let subs = if s.subs == aw_comun::subs::Exigencia::Ninguna {
+        t!("cualquiera").to_string()
+    } else {
+        crate::textos::subs_exigidos(s.subs).to_string()
+    };
+    let bajados = if s.descargados.is_empty() {
+        t!("ninguno todavía").to_string()
+    } else {
+        crate::servidor::rangos(s.descargados.iter().copied())
+    };
+    let (estado, color) = estado_seguimiento(s);
+    f.render_widget(
+        Paragraph::new(vec![
+            Line::default(),
+            Line::from(desde),
+            Line::from(vec![
+                etiqueta(t!("Subtítulos: ")),
+                Span::raw(subs),
+                etiqueta(t!(" · Bajados: ")),
+                Span::raw(bajados),
+            ]),
+            Line::from(Span::styled(estado, Style::new().fg(color))),
+        ])
+        .wrap(Wrap { trim: true }),
+        area,
+    );
+}
+
 /// Anime con descarga automática y qué pasó en la última revisión.
 fn dibujar_automaticas(f: &mut Frame, app: &App, area: Rect) {
-    let exigencia = app.config_descargas().subs;
+    // Cada una guarda los suyos: se dicen aquí si todas coinciden.
+    let exigencia = app
+        .seguimientos
+        .first()
+        .map(|s| s.subs)
+        .filter(|&e| app.seguimientos.iter().all(|s| s.subs == e))
+        .unwrap_or(aw_comun::subs::Exigencia::Ninguna);
     let titulo = if exigencia == aw_comun::subs::Exigencia::Ninguna {
         t!(" Descargas automáticas ")
     } else {
@@ -114,16 +305,20 @@ fn dibujar_automaticas(f: &mut Frame, app: &App, area: Rect) {
     };
     let bloque = bloque(titulo).title_bottom(
         Line::from(t!(
-            " %{tecla}: activar/cambiar/quitar para el anime buscado ",
-            tecla = app.teclado.texto(C::Torrents, A::Seguir)
+            " %{tecla}: anime buscado · %{tecla2}: gestionar todas (%{n}) ",
+            tecla = app.teclado.texto(C::Torrents, A::Seguir),
+            tecla2 = app.teclado.texto(C::Torrents, A::GestionarAutomaticas),
+            n = app.seguimientos.len()
         ))
         .right_aligned(),
     );
     let interior = bloque.inner(area);
     f.render_widget(bloque, area);
-    let filas: Vec<Row> = app
-        .seguimientos
-        .iter()
+    // Si no caben todas, primero las que tienen algún problema.
+    let mut seguimientos: Vec<&Seguimiento> = app.seguimientos.iter().collect();
+    seguimientos.sort_by_key(|s| urgencia(s));
+    let filas: Vec<Row> = seguimientos
+        .into_iter()
         .take(interior.height as usize)
         .map(|s| {
             let descargados = if s.descargados.is_empty() {
@@ -136,18 +331,7 @@ fn dibujar_automaticas(f: &mut Frame, app: &App, area: Rect) {
                 )
                 .to_string()
             };
-            let estado = match (&s.estado, s.revisado) {
-                (Some(e), Some(t)) => {
-                    t!("%{e} (hace %{valor})", e = e.texto(s.subs), valor = hace(t)).to_string()
-                }
-                (Some(e), None) => e.texto(s.subs),
-                _ => t!("pendiente de revisar").into(),
-            };
-            let color = match s.estado.as_ref().map(|e| e.gravedad()) {
-                Some(Gravedad::Error) => Color::Red,
-                Some(Gravedad::Aviso) => Color::Yellow,
-                _ => Color::Gray,
-            };
+            let (estado, color) = estado_seguimiento(s);
             Row::new(vec![
                 Cell::from(format!(" {}", s.titulo_anime)),
                 Cell::from(Span::styled(texto_seguimiento(s), Style::new().fg(ACENTO))),

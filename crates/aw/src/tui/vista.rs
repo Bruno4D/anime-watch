@@ -161,6 +161,7 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
             torrents::dibujar_confirmar_descarga(f, t, c, comprobando)
         }
         Modo::Filtros(_) => buscar::dibujar_filtros(f, app),
+        Modo::Automaticas(_) => torrents::dibujar_gestor(f, app),
         Modo::Episodios(m) => dibujar_episodios(f, t, m),
         Modo::Ayuda => teclas::dibujar_ayuda(f, app),
         Modo::Normal | Modo::Filtro => {}

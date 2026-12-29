@@ -429,6 +429,17 @@ pub struct InfoMedio {
     pub secuela: Option<u64>,
 }
 
+/// Cómo va un anime y qué ha hecho el usuario con él (ver [`Cliente::situaciones`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Situacion {
+    pub id: u64,
+    /// Ya se ha emitido el último episodio.
+    pub finalizado: bool,
+    pub episodios: Option<u32>,
+    /// Estado en la lista del usuario (None si no está o si no hay sesión).
+    pub lista: Option<Estado>,
+}
+
 /// Resultado de una búsqueda de anime.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResultadoBusqueda {
@@ -968,6 +979,46 @@ impl Cliente {
             generos: r.generos,
             etiquetas: r.etiquetas,
         })
+    }
+
+    /// Si han acabado de emitirse varios anime y en qué estado los tiene el usuario.
+    pub async fn situaciones(&self, ids: &[u64]) -> Resultado<Vec<Situacion>> {
+        #[derive(Deserialize)]
+        struct R {
+            #[serde(rename = "Page")]
+            pagina: P,
+        }
+        #[derive(Deserialize)]
+        struct P {
+            media: Vec<M>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct M {
+            id: u64,
+            status: Option<String>,
+            episodes: Option<u32>,
+            media_list_entry: Option<E>,
+        }
+        #[derive(Deserialize)]
+        struct E {
+            status: Option<Estado>,
+        }
+        const QUERY: &str = "query($ids: [Int]) { Page(perPage: 50) {
+            media(id_in: $ids, type: ANIME) { id status episodes mediaListEntry { status } }
+        } }";
+        let mut v = Vec::new();
+        // AniList da como mucho 50 por página.
+        for ids in ids.chunks(50) {
+            let r: R = self.consulta(QUERY, json!({ "ids": ids })).await?;
+            v.extend(r.pagina.media.into_iter().map(|m| Situacion {
+                id: m.id,
+                finalizado: m.status.as_deref() == Some("FINISHED"),
+                episodios: m.episodes,
+                lista: m.media_list_entry.and_then(|e| e.status),
+            }));
+        }
+        Ok(v)
     }
 
     /// Datos mínimos de un anime para repartir episodios con numeración continua entre

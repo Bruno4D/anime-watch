@@ -182,7 +182,7 @@ impl App {
                 self.archivos = b.archivos;
                 self.emparejando = b.emparejando;
                 self.ffprobe = b.ffprobe;
-                self.seguimientos = b.seguimientos;
+                self.seguimientos_recibidos(b.seguimientos, b.terminados);
                 self.qbit_interfaz_web = b.qbit_interfaz_web;
                 self.espacio = b.espacio;
                 self.estado_servidor = EstadoServidor::Conectado;
@@ -795,6 +795,7 @@ mod tests {
             emparejando: 0,
             ffprobe: Some(true),
             seguimientos: vec![],
+            terminados: vec![],
             qbit_interfaz_web: true,
             espacio: Some(Espacio {
                 libre,
@@ -843,6 +844,7 @@ mod tests {
             emparejando: 0,
             ffprobe: Some(true),
             seguimientos: vec![],
+            terminados: vec![],
             qbit_interfaz_web: true,
             espacio: None,
         };

@@ -7,7 +7,9 @@ use std::sync::Mutex;
 use anyhow::{Context, Result};
 use aw_comun::ahora;
 use aw_comun::anilist::InfoMedio;
-use aw_comun::api::{Alcance, Archivo, Dispositivo, EstadoRevision, Origen, Seguimiento};
+use aw_comun::api::{
+    Alcance, Archivo, Dispositivo, EstadoRevision, MotivoFin, Origen, Seguimiento, Terminado,
+};
 use aw_comun::nombre::{self, Analisis};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -151,7 +153,14 @@ impl Bd {
                  media_id INTEGER PRIMARY KEY,
                  json TEXT NOT NULL,
                  revisado INTEGER,
-                 estado TEXT
+                 estado TEXT,
+                 en_curso INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE IF NOT EXISTS seguimientos_terminados (
+                 media_id INTEGER PRIMARY KEY,
+                 titulo TEXT NOT NULL,
+                 motivo TEXT NOT NULL,
+                 fecha INTEGER NOT NULL
              );
              CREATE TABLE IF NOT EXISTS auto_descargas (
                  media_id INTEGER NOT NULL,
@@ -188,6 +197,15 @@ impl Bd {
         if !tiene_carpeta {
             con.execute_batch(
                 "ALTER TABLE archivos ADD COLUMN clave_carpeta TEXT NOT NULL DEFAULT ''",
+            )?;
+        }
+        // Migración: saber si el usuario ha tenido el anime sin terminar mientras se seguía.
+        let tiene_en_curso = con
+            .prepare("SELECT 1 FROM pragma_table_info('seguimientos') WHERE name = 'en_curso'")?
+            .exists([])?;
+        if !tiene_en_curso {
+            con.execute_batch(
+                "ALTER TABLE seguimientos ADD COLUMN en_curso INTEGER NOT NULL DEFAULT 0",
             )?;
         }
         // Si ha cambiado la detección de subtítulos, olvidar las comprobaciones guardadas
@@ -673,14 +691,13 @@ impl Bd {
 
     /// Crea o cambia un seguimiento (solo la configuración: el estado lo pone el servidor).
     pub fn guardar_seguimiento(&self, s: &Seguimiento) -> Result<()> {
-        let config = Seguimiento {
-            descargados: vec![],
-            revisado: None,
-            estado: None,
-            subs: Default::default(),
-            ..s.clone()
-        };
-        self.con().execute(
+        let config = solo_configuracion(s);
+        let con = self.con();
+        con.execute(
+            "DELETE FROM seguimientos_terminados WHERE media_id = ?1",
+            [s.media_id],
+        )?;
+        con.execute(
             "INSERT INTO seguimientos (media_id, json) VALUES (?1, ?2)
              ON CONFLICT(media_id) DO UPDATE SET json = excluded.json,
                  revisado = NULL, estado = NULL",
@@ -694,6 +711,84 @@ impl Bd {
             .con()
             .execute("DELETE FROM seguimientos WHERE media_id = ?1", [media_id])?
             > 0)
+    }
+
+    /// ¿Ha terminado o abandonado el usuario el anime mientras se seguía? `acabado` es si lo
+    /// tiene ahora en AniList como completado o abandonado. Si ya lo estaba al activar la
+    /// descarga automática no cuenta: la quiere igualmente.
+    pub fn acabado_durante_seguimiento(&self, media_id: u64, acabado: bool) -> Result<bool> {
+        let con = self.con();
+        if !acabado {
+            con.execute(
+                "UPDATE seguimientos SET en_curso = 1 WHERE media_id = ?1",
+                [media_id],
+            )?;
+            return Ok(false);
+        }
+        Ok(con
+            .query_row(
+                "SELECT en_curso FROM seguimientos WHERE media_id = ?1",
+                [media_id],
+                |f| f.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+    }
+
+    /// Quita un seguimiento que ya no hace falta y anota por qué. Si el usuario lo ha quitado o
+    /// cambiado desde que se leyó `s`, no hace nada y devuelve false.
+    pub fn terminar_seguimiento(&self, s: &Seguimiento, motivo: MotivoFin) -> Result<bool> {
+        let con = self.con();
+        let actual: Option<String> = con
+            .query_row(
+                "SELECT json FROM seguimientos WHERE media_id = ?1",
+                [s.media_id],
+                |f| f.get(0),
+            )
+            .optional()?;
+        let Some(actual) = actual else {
+            return Ok(false);
+        };
+        if serde_json::from_str::<Seguimiento>(&actual)? != solo_configuracion(s) {
+            return Ok(false);
+        }
+        let t = con.unchecked_transaction()?;
+        t.execute("DELETE FROM seguimientos WHERE media_id = ?1", [s.media_id])?;
+        t.execute(
+            "INSERT OR REPLACE INTO seguimientos_terminados (media_id, titulo, motivo, fecha)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                s.media_id,
+                s.titulo_anime,
+                serde_json::to_string(&motivo)?,
+                ahora()
+            ],
+        )?;
+        t.commit()?;
+        Ok(true)
+    }
+
+    /// Descargas automáticas que se han quitado solas en el último mes, la última primero.
+    pub fn terminados(&self) -> Result<Vec<Terminado>> {
+        let con = self.con();
+        let mut st = con.prepare(
+            "SELECT media_id, titulo, motivo, fecha FROM seguimientos_terminados
+             WHERE fecha > ?1 ORDER BY fecha DESC, titulo",
+        )?;
+        let filas = st.query_map([ahora() - 30 * 24 * 3600], |f| {
+            Ok((f.get(0)?, f.get(1)?, f.get::<_, String>(2)?, f.get(3)?))
+        })?;
+        let mut v = Vec::new();
+        for fila in filas {
+            let (media_id, titulo_anime, motivo, fecha) = fila?;
+            v.push(Terminado {
+                media_id,
+                titulo_anime,
+                motivo: serde_json::from_str(&motivo)?,
+                fecha,
+            });
+        }
+        Ok(v)
     }
 
     /// Anota el resultado de una revisión (si el seguimiento sigue existiendo).
@@ -900,6 +995,16 @@ fn insertar_regla(con: &Connection, r: &Regla) -> Result<()> {
     Ok(())
 }
 
+/// Lo que elige el usuario de un seguimiento, sin lo que rellena el servidor.
+fn solo_configuracion(s: &Seguimiento) -> Seguimiento {
+    Seguimiento {
+        descargados: vec![],
+        revisado: None,
+        estado: None,
+        ..s.clone()
+    }
+}
+
 /// Numeración continua entre temporadas (p. ej. Erai-raws «01 ~ 24» con el título de la 1.ª):
 /// si el episodio pasa del total del anime, corresponde a su secuela. Se repite para series
 /// con más de dos temporadas.
@@ -1004,6 +1109,7 @@ fn regla_para<'a>(reglas: &'a [Regla], ruta: &str, clave: &str) -> Option<&'a Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aw_comun::subs::Exigencia;
 
     fn disco(ruta: &str) -> EnDisco {
         EnDisco {
@@ -1211,7 +1317,8 @@ mod tests {
             descargados: vec![99],
             revisado: Some(1),
             estado: Some(EstadoRevision::Error("lo pone el servidor".into())),
-            subs: Default::default(),
+            subs: Exigencia::Ingles,
+            pausado: true,
         };
         bd.guardar_seguimiento(&s).unwrap();
         bd.anotar_auto_descarga(9, 4, 123).unwrap();
@@ -1227,6 +1334,7 @@ mod tests {
         assert_eq!(v[0].descargados, [3, 4]);
         assert_eq!(v[0].estado.as_ref(), Some(&al_dia));
         assert_eq!(v[0].grupo, "Erai-raws");
+        assert_eq!((v[0].subs, v[0].pausado), (Exigencia::Ingles, true));
         // Cambiar la configuración reinicia el estado pero no lo descargado.
         bd.guardar_seguimiento(&Seguimiento {
             grupo: "SubsPlease".into(),
@@ -1244,5 +1352,46 @@ mod tests {
         bd.estado_seguimiento(9, &al_dia).unwrap();
         assert!(bd.seguimientos().unwrap().is_empty());
         assert!(!bd.borrar_seguimiento(9).unwrap());
+
+        // Terminarlo lo quita y lo deja apuntado, salvo que haya cambiado mientras tanto.
+        bd.guardar_seguimiento(&v[0]).unwrap();
+        let viejo = Seguimiento {
+            desde_episodio: 1,
+            ..v[0].clone()
+        };
+        assert!(
+            !bd.terminar_seguimiento(&viejo, MotivoFin::Descargado)
+                .unwrap()
+        );
+        assert!(
+            bd.terminar_seguimiento(&v[0], MotivoFin::Descargado)
+                .unwrap()
+        );
+        assert!(bd.seguimientos().unwrap().is_empty());
+        let t = bd.terminados().unwrap();
+        assert_eq!((t.len(), t[0].motivo), (1, MotivoFin::Descargado));
+        // Volver a activarlo lo quita de los terminados.
+        bd.guardar_seguimiento(&v[0]).unwrap();
+        assert!(bd.terminados().unwrap().is_empty());
+    }
+
+    #[test]
+    fn anade_en_curso_a_una_base_de_datos_antigua() {
+        let dir = tempfile::tempdir().unwrap();
+        let ruta = dir.path().join("bd.sqlite");
+        Connection::open(&ruta)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE seguimientos (
+                     media_id INTEGER PRIMARY KEY, json TEXT NOT NULL, revisado INTEGER, estado TEXT
+                 );
+                 INSERT INTO seguimientos (media_id, json) VALUES (9, '{}');",
+            )
+            .unwrap();
+        let bd = Bd::abrir(&ruta).unwrap();
+        // Completado desde el principio no cuenta; tras verlo sin completar, sí.
+        assert!(!bd.acabado_durante_seguimiento(9, true).unwrap());
+        assert!(!bd.acabado_durante_seguimiento(9, false).unwrap());
+        assert!(bd.acabado_durante_seguimiento(9, true).unwrap());
     }
 }

@@ -52,7 +52,8 @@ pub use lista::{Grupo, Orden, VistaLista};
 pub use opciones::{Conexion, EditorTeclas, Opcion, VistaOpciones};
 pub use reproduccion::ElegirEpisodio;
 pub use torrents::{
-    ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, OrdenTorrents, VistaTorrents, etiqueta_subs,
+    ConfirmarDescarga, ConfirmarSeguir, EditorGrupos, GestorAutomaticas, OrdenTorrents,
+    VistaTorrents, etiqueta_subs,
 };
 
 /// Tiempo máximo esperando a que terminen los envíos al salir.
@@ -160,6 +161,8 @@ pub enum Modo {
     Confirmar(Box<Confirmacion>),
     Descargar(Box<ConfirmarDescarga>),
     Seguir(Box<ConfirmarSeguir>),
+    /// Gestionar las descargas automáticas.
+    Automaticas(Box<GestorAutomaticas>),
     Filtros(Box<EditorFiltros>),
     /// Elegir qué episodio descargado ver.
     Episodios(Box<ElegirEpisodio>),
@@ -224,6 +227,8 @@ pub struct App {
     pub ffprobe: Option<bool>,
     /// Anime con descarga automática (según el servidor).
     pub seguimientos: Vec<Seguimiento>,
+    /// Las que se han quitado solas hace poco.
+    pub terminados: Vec<aw_comun::api::Terminado>,
     /// ¿Ve el servidor los torrents de qBittorrent? Sin interfaz web no hay descargas
     /// automáticas, lista de descargas ni organizar.
     pub qbit_interfaz_web: bool,
@@ -297,6 +302,7 @@ impl App {
             emparejando: 0,
             ffprobe: None,
             seguimientos: Vec::new(),
+            terminados: Vec::new(),
             qbit_interfaz_web: true,
             espacio: None,
             espacio_avisado: false,
@@ -829,6 +835,7 @@ impl App {
             Modo::Confirmar(c) => self.tecla_confirmar(tecla, *c),
             Modo::Descargar(c) => self.tecla_descargar(tecla, *c),
             Modo::Seguir(c) => self.tecla_seguir(tecla, *c),
+            Modo::Automaticas(g) => self.tecla_automaticas(tecla, g),
             Modo::Filtros(ed) => self.tecla_filtros(tecla, ed),
             Modo::Episodios(m) => self.tecla_episodios(tecla, m),
         }

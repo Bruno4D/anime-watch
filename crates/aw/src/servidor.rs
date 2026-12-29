@@ -225,6 +225,11 @@ impl Servidor {
         self.post_vacio("/seguimientos", s).await
     }
 
+    /// Pide revisar ya las descargas automáticas.
+    pub async fn revisar_seguimientos(&self) -> Result<()> {
+        self.post_vacio("/seguimientos/revisar", &()).await
+    }
+
     pub async fn dejar_de_seguir(&self, media_id: u64) -> Result<()> {
         self.enviar(
             reqwest::Method::DELETE,
