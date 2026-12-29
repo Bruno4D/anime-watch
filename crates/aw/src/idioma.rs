@@ -77,6 +77,7 @@ fn espanol_en_las_pruebas() {
 mod traducciones {
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::Path;
+    use std::sync::LazyLock;
 
     /// Textos de `t!("…")` en el código de un crate (sin contar comentarios).
     fn claves(dir: &Path, v: &mut BTreeSet<String>) {
@@ -123,9 +124,10 @@ mod traducciones {
     }
 
     fn huecos(s: &str) -> BTreeSet<&str> {
-        regex::Regex::new(r"%\{(\w+)\}")
-            .unwrap()
-            .captures_iter(s)
+        // Una sola vez: compilarla para cada texto tardaba más que todas las demás pruebas.
+        static RE: LazyLock<regex::Regex> =
+            LazyLock::new(|| regex::Regex::new(r"%\{(\w+)\}").unwrap());
+        RE.captures_iter(s)
             .map(|c| c.get(1).unwrap().as_str())
             .collect()
     }
