@@ -552,6 +552,7 @@ _version = 1
 "Semana %{semana}" = "Week of %{semana}"
 "Nada de lo que estás viendo se emite esa semana." = "Nothing you are watching airs that week."
 "Día" = "Day"
+"Nada de lo que estás viendo se emite esta semana." = "Nothing you are watching airs this week."
 
 # tui/vista/ficha.rs
 "No se pudo cargar la ficha: %{e}" = "Could not load the details: %{e}"

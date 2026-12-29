@@ -404,12 +404,14 @@ mod tests_dibujo {
             episodio: ep,
             emision,
         };
+        // Dentro de esta semana aunque acabe de empezar o esté terminando.
+        let semana = Reloj::default().semana(ahora, 0);
         app.calendario_recibido(
             n,
             Ok(vec![
-                p(1, 8, ahora - 3600),
-                p(2, 3, ahora - 60),
-                p(1, 9, ahora + 60),
+                p(1, 8, (ahora - 3600).max(semana.desde)),
+                p(2, 3, (ahora - 60).max(semana.desde)),
+                p(1, 9, (ahora + 60).min(semana.hasta - 1)),
             ]),
         );
         // Seleccionado: lo siguiente por emitir.
@@ -436,5 +438,18 @@ mod tests_dibujo {
         pulsar(&mut app, KeyCode::Enter);
         assert_eq!(app.ficha().map(|f| f.media_id), Some(1));
         pantalla(&mut app, 40, 10);
+    }
+
+    #[tokio::test]
+    async fn semana_sin_nada() {
+        let mut app = app_con(Default::default());
+        app.mi_lista.entradas = vec![entrada(1, "Frieren")];
+        pulsar(&mut app, KeyCode::F(5));
+        app.calendario_recibido(app.calendario.peticion, Ok(vec![]));
+        let s = pantalla(&mut app, 110, 24);
+        assert!(s.contains("se emite esta semana"), "{s}");
+        pulsar(&mut app, KeyCode::Right);
+        let s = pantalla(&mut app, 110, 24);
+        assert!(s.contains("se emite esa semana"), "{s}");
     }
 }
