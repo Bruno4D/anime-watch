@@ -105,7 +105,7 @@ pub async fn servir(c: &ConfigLocal) -> Result<()> {
 }
 
 /// El servidor local de otro proceso, si responde.
-async fn en_marcha() -> Option<ConfigServidor> {
+pub async fn en_marcha() -> Option<ConfigServidor> {
     let texto = std::fs::read_to_string(ruta_info().ok()?).ok()?;
     let c: ConfigServidor = serde_json::from_str(&texto).ok()?;
     Servidor::new(&c.url, &c.token)

@@ -1,28 +1,40 @@
 # aw
 
-Sincroniza tu anime con AniList desde la terminal, reproduce los episodios de tu servidor
-en mpv marcándolos como vistos y descarga de nyaa.si al servidor (también automáticamente,
-solo con subtítulos en castellano).
+Sincroniza tu anime con AniList, reproduce los episodios de tu servidor en mpv marcándolos como
+vistos y descarga de nyaa.si (también automáticamente, solo con subtítulos en castellano).
+Se usa desde la terminal o desde el navegador.
 
-## Estructura
+## Instalar
 
-- `crates/aw`: el programa, un solo binario: interfaz de terminal (Ratatui), órdenes de línea de
-  comandos y el servidor (`aw servidor`).
-- `crates/aw-servidor`: el servidor como biblioteca: biblioteca de vídeos, emparejamiento con
-  AniList y streaming. `aw` lo lleva dentro, tanto en el modo local como en el servidor aparte.
-- `crates/aw-comun`: código compartido (cliente de AniList, análisis de nombres, tipos de la API).
-- `despliegue/`: unidad de systemd, configuración de ejemplo y script de instalación.
-
-## Primeros pasos
+Descarga el binario de tu sistema de la [última versión](https://github.com/Bruno4D/anime-watch/releases/latest)
+(`aw-linux-x86_64`, `aw-windows-x86_64.exe` o `aw-macos-arm64`), o compílalo con Rust:
 
 ```sh
-cargo install --path crates/aw   # o: cargo run -p aw -- <orden>
-aw
+cargo install --git https://github.com/Bruno4D/anime-watch aw
 ```
 
-La primera vez, `aw` te guía: abre AniList en el navegador para que autorices la aplicación y
-pegues el token, pregunta dónde está tu anime (`aw configurar`) y abre la interfaz. Cada paso se
-puede repetir por separado con `aw login` y `aw configurar`.
+Para ver los episodios necesitas además [mpv](https://mpv.io) (ver
+[Linux, macOS y Windows](#linux-macos-y-windows)).
+
+## Empezar
+
+Elige tu caso:
+
+- **En la terminal, con todo en este PC.** Ejecuta `aw`: la primera vez te guía para iniciar
+  sesión en AniList y elegir dónde está tu anime. Luego, `aw` abre la interfaz.
+- **En la terminal, con la biblioteca en un servidor** (ver [Servidor](#servidor)). Ejecuta
+  `aw vincular` y escribe la dirección del servidor y un código de vinculación. El primer
+  equipo usa en su lugar el token de `/etc/aw-servidor/config.toml`; los siguientes, un código
+  de `aw dispositivos codigo` o de la pestaña Dispositivos de la web.
+- **En Windows, sin terminal.** Abre `aw.exe` con doble clic y escribe la dirección del
+  servidor y un código. Desde entonces, el doble clic abre [la web](#la-web): ahí ves tu lista
+  y, con ▶, el episodio se abre en mpv.
+
+Para abrir la web desde cualquier equipo ya conectado: `aw web` (entra sola, sin código).
+
+**Si algo no va**, ejecuta `aw diagnostico`: comprueba la sesión de AniList, el servidor, mpv y
+los enlaces de la web, y dice cómo arreglar lo que falle. Cada paso se puede repetir por
+separado con `aw login`, `aw configurar` y `aw vincular`.
 
 aw trae su propio cliente de API de AniList. Si prefieres usar uno tuyo, créalo en
 <https://anilist.co/settings/developer> con **Redirect URL** `https://anilist.co/api/v2/oauth/pin`
@@ -198,7 +210,8 @@ para los equipos donde no usas la terminal. Tiene tres pestañas:
 - **Dispositivos**: lista, revoca y crea códigos de vinculación.
 - **AniList**: da tu sesión al servidor o se la quita.
 
-Para entrar se usa un código de vinculación, igual que con un equipo nuevo. El navegador queda
+`aw web` la abre ya dentro. Si no, para entrar se usa un código de vinculación, igual que con un
+equipo nuevo. El navegador queda
 como un dispositivo más, con su token en una cookie `HttpOnly` y `SameSite=Strict` (la página no
 la puede leer). Lo que cambia algo solo se acepta si viene de la propia página. «Salir» lo
 revoca. La página, el JS y el CSS van dentro del binario, sin nada de fuera, y con una
@@ -232,6 +245,8 @@ web ajena, como mucho, te podría abrir un episodio de tu propio servidor.
 | `aw servidor` | Modo local: el servidor sin interfaz (lo usa `aw-local.service`) |
 | `aw servidor -c <config>` | Servidor aparte (lo usa `aw-servidor.service` en el servidor) |
 | `aw servidor token` | Genera un token para la configuración del servidor |
+| `aw web` | Abre la web del servidor en el navegador, ya dentro |
+| `aw diagnostico` | Comprueba que todo está listo y dice cómo arreglar lo que falle |
 | `aw vincular` | Conecta este equipo con el servidor con un código de vinculación |
 | `aw enlaces [quitar]` | Abre con este aw los enlaces `aw://` de la web (ver [Enlaces](#enlaces-aw)) |
 | `aw abrir aw://ver/<anime>/<ep>` | Reproduce un episodio desde un enlace (lo usa el navegador) |
@@ -517,3 +532,16 @@ Para el móvil, la app oficial de WireGuard puede leer la configuración de un Q
 - `~/.cache/aw/`: caché de la lista, portadas y cambios pendientes.
 - Servidor: `/etc/aw-servidor/config.toml` y `/var/lib/aw-servidor/aw.db`.
 - Modo local: `~/.local/share/aw/biblioteca.db` y `~/.local/share/aw/servidor.log`.
+
+## Desarrollo
+
+- `crates/aw`: el programa, un solo binario: interfaz de terminal (Ratatui), órdenes de línea de
+  comandos y el servidor (`aw servidor`).
+- `crates/aw-servidor`: el servidor como biblioteca: biblioteca de vídeos, emparejamiento con
+  AniList y streaming. `aw` lo lleva dentro, tanto en el modo local como en el servidor aparte.
+- `crates/aw-comun`: código compartido (cliente de AniList, análisis de nombres, tipos de la API).
+- `despliegue/`: unidad de systemd, configuración de ejemplo y script de instalación.
+
+`cargo test --workspace` y `cargo clippy --workspace --all-targets` deben quedar limpios (lo
+comprueba la CI en Linux, macOS y Windows). Para publicar binarios, sube una etiqueta:
+`git tag v0.2.0 && git push origin v0.2.0`.

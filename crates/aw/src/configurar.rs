@@ -577,7 +577,7 @@ async fn qbit_responde(url: &str, credenciales: Option<(&str, &str)>) -> Result<
     }
 }
 
-fn existe_programa(programa: &str) -> bool {
+pub fn existe_programa(programa: &str) -> bool {
     Command::new(programa)
         .arg("--version")
         .stdout(Stdio::null())

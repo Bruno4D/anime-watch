@@ -69,6 +69,24 @@ pub fn quitar() -> Result<()> {
     Ok(())
 }
 
+/// ¿Abren los enlaces `aw://` este mismo aw? None si en este sistema no se sabe.
+#[cfg(target_os = "linux")]
+pub fn registrado() -> Result<Option<bool>> {
+    let (aplicaciones, mimeapps) = rutas_linux()?;
+    let desktop = leer_si_existe(&aplicaciones.join(DESKTOP))?;
+    let exec = format!(
+        "Exec={} abrir %u",
+        exec_desktop(&ejecutable()?.to_string_lossy())
+    );
+    let predeterminada = format!("x-scheme-handler/{ESQUEMA}={DESKTOP}");
+    Ok(Some(
+        desktop.lines().any(|l| l == exec)
+            && leer_si_existe(&mimeapps)?
+                .lines()
+                .any(|l| l.trim() == predeterminada),
+    ))
+}
+
 #[cfg(target_os = "linux")]
 fn rutas_linux() -> Result<(PathBuf, PathBuf)> {
     let d =
@@ -182,6 +200,31 @@ mod windows {
         )
     }
 
+    /// La orden registrada para abrir los enlaces, si la hay.
+    pub fn orden() -> Option<String> {
+        use windows_sys::Win32::System::Registry::{RRF_RT_REG_SZ, RegGetValueW};
+        let subclave = ancho(&format!(r"{CLAVE}\shell\open\command"));
+        let mut buf = vec![0u16; 2048];
+        let mut bytes = u32::try_from(buf.len() * 2).ok()?;
+        // SAFETY: la subclave acaba en 0; el búfer mide `bytes` bytes y vive hasta que vuelve.
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                subclave.as_ptr(),
+                std::ptr::null(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut bytes,
+            )
+        };
+        if r != 0 {
+            return None;
+        }
+        let largo = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..largo]))
+    }
+
     pub fn quitar() -> Result<()> {
         let clave = ancho(CLAVE);
         // SAFETY: la cadena acaba en 0 y vive hasta que vuelve la llamada.
@@ -206,6 +249,16 @@ pub fn quitar() -> Result<()> {
     windows::quitar()
 }
 
+#[cfg(windows)]
+pub fn registrado() -> Result<Option<bool>> {
+    let exe = ejecutable()?;
+    let exe = exe.to_string_lossy();
+    let exe = exe.strip_prefix(r"\\?\").unwrap_or(&exe);
+    Ok(Some(
+        windows::orden().is_some_and(|o| o == format!("\"{exe}\" abrir \"%1\"")),
+    ))
+}
+
 #[cfg(not(any(target_os = "linux", windows)))]
 fn registrar_en(_: &Path) -> Result<()> {
     anyhow::bail!(
@@ -217,6 +270,11 @@ fn registrar_en(_: &Path) -> Result<()> {
 #[cfg(not(any(target_os = "linux", windows)))]
 pub fn quitar() -> Result<()> {
     Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn registrado() -> Result<Option<bool>> {
+    Ok(None)
 }
 
 #[cfg(test)]

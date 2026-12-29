@@ -9,6 +9,7 @@ mod calendario;
 mod config;
 mod configurar;
 mod consola;
+mod diagnostico;
 mod enlaces;
 mod entradas;
 mod idioma;
@@ -21,6 +22,7 @@ mod servidor;
 mod sincro;
 mod textos;
 mod tui;
+mod web;
 
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
@@ -64,6 +66,11 @@ enum Orden {
     /// Conecta este equipo con tu servidor con un código de vinculación y prepara los
     /// enlaces `aw://` de la web.
     Vincular,
+    /// Abre la web del servidor en el navegador, ya dentro.
+    Web,
+    /// Comprueba que todo está listo (AniList, servidor, mpv, enlaces) y dice cómo arreglar
+    /// lo que falle.
+    Diagnostico,
     /// Reproduce un episodio desde un enlace `aw://ver/<anime>/<episodio>` (lo usa el
     /// navegador).
     Abrir { enlace: String },
@@ -147,7 +154,18 @@ async fn main() -> Result<()> {
             consola::esperar_intro();
             r
         }
+        // Doble clic en aw.exe ya configurado: la web, que es lo cómodo sin terminal.
+        None if consola_propia => {
+            let r = web::abrir().await;
+            if let Err(e) = &r {
+                println!("\n✘ {e:#}");
+                consola::esperar_intro();
+            }
+            r
+        }
         Some(Orden::Vincular) => configurar::vincular().await,
+        Some(Orden::Web) => web::abrir().await,
+        Some(Orden::Diagnostico) => diagnostico::ejecutar().await,
         Some(Orden::Enlaces { orden: None }) => {
             enlaces::registrar()?;
             println!(

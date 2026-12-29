@@ -1,0 +1,68 @@
+name: Release
+
+# Al subir una etiqueta vX.Y.Z se compila aw para cada sistema y se publica una release con
+# los binarios, para instalarlo sin Rust:  git tag v0.2.0 && git push origin v0.2.0
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  compilar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu 22.04: glibc 2.35, así el binario vale para Ubuntu 22.04+ y Arch.
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            nombre: aw-linux-x86_64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            nombre: aw-windows-x86_64.exe
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            nombre: aw-macos-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilar
+        run: cargo build --release --locked -p aw --target ${{ matrix.target }}
+      - name: Preparar
+        shell: bash
+        run: |
+          origen=target/${{ matrix.target }}/release/aw
+          [[ "${{ matrix.target }}" == *windows* ]] && origen="$origen.exe"
+          mkdir -p dist
+          cp "$origen" "dist/${{ matrix.nombre }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nombre }}
+          path: dist/${{ matrix.nombre }}
+
+  publicar:
+    needs: compilar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Sumas SHA-256
+        run: cd dist && sha256sum * > SHA256SUMS
+      - name: Crear la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" --title "aw $GITHUB_REF_NAME" --generate-notes

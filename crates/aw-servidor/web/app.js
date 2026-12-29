@@ -303,5 +303,27 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  ir("viendo");
+  arrancar();
+});
+
+// `aw web` abre la página con `#codigo=…`: se quita de la barra de direcciones (y del
+// historial) y, si este navegador aún no ha entrado, se usa para entrar.
+const codigoUrl = new URLSearchParams(location.hash.slice(1)).get("codigo");
+if (codigoUrl) history.replaceState(null, "", location.pathname + location.search);
+
+const arrancar = accion(async () => {
+  if (codigoUrl) {
+    try {
+      await api("GET", "/api/web/inicio");
+    } catch (e) {
+      if (!(e instanceof NoAutorizado)) throw e;
+      try {
+        await api("POST", "/web/entrar", { codigo: codigoUrl });
+      } catch (e) {
+        mostrarEntrar();
+        throw e;
+      }
+    }
+  }
+  await ir("viendo");
 });
