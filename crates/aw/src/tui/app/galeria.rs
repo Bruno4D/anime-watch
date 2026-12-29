@@ -704,6 +704,13 @@ async fn todo_se_dibuja_a_cualquier_tamaño() {
 #[tokio::test]
 async fn en_estrecho_queda_lo_importante() {
     let mut escenas: HashMap<_, _> = escenas().into_iter().collect();
+    // En el calendario se empieza por hoy: al miércoles, sea el día que sea.
+    let a = escenas.get_mut("calendario").unwrap();
+    for t in [KeyCode::Home, KeyCode::Down, KeyCode::Down] {
+        pulsar(a, t);
+    }
+    let emision = a.programado_seleccionado().unwrap().emision;
+    let dia: &str = &a.calendario.reloj.dia_corto(emision, aw_comun::ahora());
     let mut se_ve = |escena: &str, ancho, alto, textos: &[&str]| {
         let app = escenas.get_mut(escena).unwrap();
         let p = super::pruebas::pantalla(app, ancho, alto);
@@ -722,9 +729,9 @@ async fn en_estrecho_queda_lo_importante() {
         "calendario",
         60,
         20,
-        &["mañana", "18:30", "Kusuriya no Hitorigoto"],
+        &[dia, "18:30", "Kusuriya no Hitorigoto"],
     );
-    se_ve("calendario", 40, 12, &["mañana", "Kusuriya no"]);
+    se_ve("calendario", 40, 12, &[dia, "Kusuriya no"]);
     se_ve("buscar", 40, 12, &["Yano-kun no Futsuu"]);
     se_ve("lista", 40, 12, &["Cowboy Bebop", "3/26"]);
     se_ve("opciones", 40, 12, &["Sección al abrir aw", "Lista ›"]);
