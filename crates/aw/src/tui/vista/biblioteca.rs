@@ -15,13 +15,12 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
             )),
             Line::default(),
             Line::from(Span::styled(
-                t!("Añade esto a ~/.config/aw/config.toml y vuelve a abrir aw:"),
+                t!("Cierra aw y ejecuta una de estas, luego vuelve a abrirlo:"),
                 Style::new().dark_gray(),
             )),
             Line::default(),
-            Line::from("[servidor]"),
-            Line::from("url = \"http://IP-DEL-SERVIDOR:8081\""),
-            Line::from(t!("token = \"el mismo token que en aw-servidor\"")),
+            Line::from(t!("  aw configurar   el anime está en este PC")),
+            Line::from(t!("  aw vincular     el anime está en tu servidor")),
         ];
         let area = centrado(area, 60, lineas.len() as u16);
         f.render_widget(Paragraph::new(lineas), area);

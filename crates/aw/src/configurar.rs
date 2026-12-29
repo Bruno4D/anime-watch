@@ -44,7 +44,7 @@ pub async fn ejecutar() -> Result<()> {
         )
     );
     println!("{}", t!("¿Dónde está tu anime?"));
-    println!("{}", t!("  1) En otro equipo con aw-servidor"));
+    println!("{}", t!("  1) En otro equipo, con `aw servidor`"));
     println!(
         "{}",
         t!("  2) En este PC (modo local: no hace falta servidor)")
@@ -247,7 +247,7 @@ async fn configurar_servidor(actual: &Config) -> Result<Modo> {
         Ok(e) => println!(
             "{}",
             t!(
-                "✔ aw-servidor %{version}: %{archivos} archivos (%{sin_identificar} sin identificar)",
+                "✔ Servidor %{version}: %{archivos} archivos (%{sin_identificar} sin identificar)",
                 version = e.version,
                 archivos = e.archivos,
                 sin_identificar = e.sin_identificar

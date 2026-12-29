@@ -29,7 +29,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use aw_comun::anilist::{self, Cliente, Estado};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use config::{Config, Sesion};
 
@@ -51,8 +51,8 @@ enum Orden {
     Logout,
     /// Muestra tu lista por la terminal.
     Lista {
-        /// viendo, pendiente, completado, en pausa, abandonado, reviendo
-        #[arg(short, long, default_value = "viendo")]
+        /// viendo (por defecto), pendiente, completado, en pausa, abandonado o reviendo
+        #[arg(short, long, default_value = "viendo", hide_default_value = true)]
         estado: String,
     },
     /// Cambia el progreso de un anime: `aw progreso frieren +1` o `aw progreso frieren 12`.
@@ -70,9 +70,11 @@ enum Orden {
     Web,
     /// Comprueba que todo está listo (AniList, servidor, mpv, enlaces) y dice cómo arreglar
     /// lo que falle.
+    #[command(display_order = 100)]
     Diagnostico,
     /// Reproduce un episodio desde un enlace `aw://ver/<anime>/<episodio>` (lo usa el
-    /// navegador).
+    /// navegador, no hace falta escribirla).
+    #[command(hide = true)]
     Abrir { enlace: String },
     /// Hace que los enlaces `aw://` de la web abran los episodios en mpv con este aw.
     Enlaces {
@@ -87,6 +89,7 @@ enum Orden {
     },
     /// Sirve la biblioteca sin interfaz: como servidor aparte con `--config`, o el del modo
     /// local (`[local]`) para dejarlo en segundo plano.
+    #[command(display_order = 101)]
     Servidor {
         /// Configuración del servidor aparte (p. ej. `/etc/aw-servidor/config.toml`).
         #[arg(short, long)]
@@ -122,6 +125,50 @@ enum OrdenServidor {
     Escanear,
 }
 
+/// La ayuda de clap viene en inglés («Usage», «Commands», «Print help»): se traduce en todas
+/// las órdenes.
+fn en_castellano(orden: clap::Command) -> clap::Command {
+    let tiene_ordenes = orden.has_subcommands();
+    let mut orden = orden
+        .help_template(format!(
+            "{{about-with-newline}}\n{} {{usage}}\n\n{{all-args}}{{after-help}}",
+            t!("Uso:")
+        ))
+        .subcommand_help_heading(t!("Órdenes").to_string())
+        .disable_help_subcommand(true)
+        .mut_args(
+            |a| match (a.get_help_heading().is_some(), a.is_positional()) {
+                (true, _) => a,
+                (false, true) => a.help_heading(t!("Argumentos").to_string()),
+                (false, false) => a.help_heading(t!("Opciones").to_string()),
+            },
+        )
+        .mut_subcommands(en_castellano);
+    if tiene_ordenes {
+        orden = orden.subcommand_value_name(t!("ORDEN").to_string());
+    }
+    // Las opciones de ayuda y versión las pone clap al construir: se cambian a mano.
+    orden = orden.disable_help_flag(true).arg(
+        clap::Arg::new("ayuda")
+            .short('h')
+            .long("help")
+            .action(clap::ArgAction::Help)
+            .help(t!("Muestra esta ayuda").to_string())
+            .help_heading(t!("Opciones").to_string()),
+    );
+    if orden.get_version().is_some() {
+        orden = orden.disable_version_flag(true).arg(
+            clap::Arg::new("version")
+                .short('V')
+                .long("version")
+                .action(clap::ArgAction::Version)
+                .help(t!("Muestra la versión").to_string())
+                .help_heading(t!("Opciones").to_string()),
+        );
+    }
+    orden
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     // Primero el del sistema, para que hasta un error al leer la configuración salga en él.
@@ -130,7 +177,8 @@ async fn main() -> Result<()> {
         idioma::aplicar(c.interfaz.idioma);
         aw_comun::anilist::fijar_estilo_titulo(c.interfaz.titulos);
     }
-    let cli = Cli::parse();
+    let cli = Cli::from_arg_matches(&en_castellano(Cli::command()).get_matches())
+        .unwrap_or_else(|e| e.exit());
     // Windows abre una consola nueva para aw si se lanza con doble clic o desde el navegador.
     let consola_propia = consola::propia();
     match cli.orden {

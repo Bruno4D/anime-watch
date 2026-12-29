@@ -458,7 +458,7 @@ impl App {
             Opcion::Grupos => return self.guardar_grupos(Vec::new()),
             Opcion::Teclas => {
                 self.teclado = std::sync::Arc::new(Teclado::default());
-                if !cfg!(test)
+                if self.guardar_config
                     && let Err(e) = config::guardar_teclas("", "", None)
                 {
                     self.avisar_error(
@@ -494,7 +494,7 @@ impl App {
             }
             _ => {}
         }
-        if cfg!(test) {
+        if !self.guardar_config {
             return;
         }
         let defecto = self.opcion_por_defecto(o);
@@ -643,7 +643,7 @@ impl App {
         let texto: Vec<String> = nuevas.iter().map(Combo::escribir).collect();
         self.teclado =
             std::sync::Arc::new(self.teclado.con_teclas(def.contexto, def.accion, nuevas));
-        if cfg!(test) {
+        if !self.guardar_config {
             return;
         }
         let valor = (!de_fabrica).then_some(texto.as_slice());

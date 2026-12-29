@@ -243,6 +243,8 @@ pub struct App {
     pub reproduciendo: Option<(u64, u32)>,
     /// Por dónde ibas en los episodios a medias.
     posiciones: Posiciones,
+    /// Guardar en config.toml lo que se cambia en Opciones (no en las pruebas).
+    pub(super) guardar_config: bool,
 
     pub aviso: Option<Aviso>,
 
@@ -313,6 +315,7 @@ impl App {
             config_reproductor: config.reproductor.clone(),
             reproduciendo: None,
             posiciones: Posiciones::default(),
+            guardar_config: false,
             aviso: None,
             saliendo: None,
             forzar_salida: false,
@@ -333,6 +336,7 @@ impl App {
     /// los cambios que quedaron sin enviar, que se envían enseguida.
     pub fn con_datos_guardados(mut self) -> Self {
         self.mi_lista = MiLista::guardada();
+        self.guardar_config = true;
         self.posiciones = Posiciones::cargar(
             self.config_reproductor.retroceso,
             self.config_reproductor.olvidar_dias,

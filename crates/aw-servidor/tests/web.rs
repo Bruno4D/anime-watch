@@ -110,7 +110,7 @@ async fn entrar_y_usar_la_web() {
         .unwrap();
     assert!(csp.contains("script-src 'self'"), "{csp}");
     assert_eq!(r.headers()[header::X_FRAME_OPTIONS], "DENY");
-    for ruta in ["/web/app.js", "/web/app.css"] {
+    for ruta in ["/web/app.js", "/web/app.css", "/web/icono.svg"] {
         let r = http.get(format!("{}{ruta}", p.base)).send().await.unwrap();
         assert_eq!(r.status(), StatusCode::OK, "{ruta}");
     }

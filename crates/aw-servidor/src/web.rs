@@ -46,6 +46,12 @@ pub fn paginas() -> Router<Arc<Estado>> {
             "/web/app.css",
             get(|| estatico(include_str!("../web/app.css"), "text/css")),
         )
+        .route(
+            "/web/icono.svg",
+            get(|| estatico(include_str!("../web/icono.svg"), "image/svg+xml")),
+        )
+        // Los navegadores lo piden aunque la página diga otro.
+        .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
         .route("/web/entrar", post(entrar))
 }
 

@@ -729,7 +729,7 @@ impl App {
         self.config_descargas.grupos_preferidos = grupos.clone();
         let prefs = self.config_descargas.clone();
         self.torrents.ordenar(&prefs, true);
-        if cfg!(test) {
+        if !self.guardar_config {
             return;
         }
         match crate::config::guardar_grupos_preferidos(&grupos) {

@@ -234,10 +234,9 @@ pub fn subs_por_titulo(titulo: &str, categoria: &str) -> Comprobacion {
     } else if categoria == "1_3" && T_OTRO_IDIOMA.is_match(titulo) {
         // Traducido a otro idioma que se nombra en el título.
         Subs::No
-    } else if categoria == "1_2" {
-        // Traducido al inglés y sin «multi-sub»: normalmente solo inglés.
-        Subs::Desconocido
     } else {
+        // Sin pistas en el título (en «1_2», traducido al inglés, suele ser solo inglés, pero
+        // no se puede asegurar).
         Subs::Desconocido
     };
     let detalle = if subs == Subs::No && solo_ingles(titulo) {
