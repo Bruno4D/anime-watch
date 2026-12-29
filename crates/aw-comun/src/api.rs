@@ -470,6 +470,17 @@ pub struct Descarga {
     pub añadido: i64,
 }
 
+impl Descarga {
+    /// ¿Le falta algo y va a seguir bajando, sin que nadie haga nada?
+    pub fn en_curso(&self) -> bool {
+        let parada = matches!(
+            self.estado.as_str(),
+            "pausedDL" | "stoppedDL" | "error" | "missingFiles"
+        );
+        self.progreso < 1.0 && !parada
+    }
+}
+
 /// Petición de borrar archivos de la biblioteca (rutas relativas).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Borrar {

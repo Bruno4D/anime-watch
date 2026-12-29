@@ -16,6 +16,9 @@ const ESPERA_COMPROBAR: Duration = Duration::from_millis(300);
 /// Lo que tarda el servidor en ver un archivo que acaba de bajarse.
 const ESPERA_RECIEN_BAJADO: Duration = Duration::from_secs(5);
 
+/// Con algo bajando pero sin Torrents a la vista, cada cuánto se mira si ha acabado.
+const DESCARGAS_DE_FONDO: Duration = Duration::from_secs(10);
+
 /// Lo que no se puede hacer sin la interfaz web de qBittorrent.
 pub fn sin_interfaz_web() -> String {
     t!("Necesita la interfaz web de qBittorrent: actívala con `aw configurar`").into()
@@ -123,7 +126,8 @@ pub struct VistaTorrents {
     /// Se ha repetido con «r»: al llegar no se pierde la fila elegida.
     repetida: bool,
     comprobar_en: Option<(u64, Instant)>,
-    proximas_descargas: Option<Instant>,
+    /// Cuándo se han pedido las descargas.
+    descargas_pedidas: Option<Instant>,
 }
 
 impl VistaTorrents {
@@ -433,10 +437,7 @@ impl App {
             return;
         }
         if self.al_servidor(|s| async move { s.descargas().await }, Mensaje::Descargas) {
-            self.torrents.proximas_descargas = Some(
-                Instant::now()
-                    + Duration::from_secs(self.config_interfaz.intervalo_descargas.max(1)),
-            );
+            self.torrents.descargas_pedidas = Some(Instant::now());
         }
     }
 
@@ -654,9 +655,15 @@ impl App {
             self.torrents.comprobar_en = None;
             self.comprobar_torrent(id);
         }
-        // Las descargas solo se refrescan mientras se ve la sección.
-        if self.seccion == Seccion::Torrents
-            && self.torrents.proximas_descargas.is_none_or(|t| t <= ahora)
+        // Fuera de la sección, solo para saber cuándo acaba lo que se está bajando.
+        let mut cada = Duration::from_secs(self.config_interfaz.intervalo_descargas.max(1));
+        let a_la_vista = self.seccion == Seccion::Torrents;
+        if !a_la_vista {
+            cada = cada.max(DESCARGAS_DE_FONDO);
+        }
+        let pedidas = self.torrents.descargas_pedidas;
+        if (a_la_vista || self.torrents.descargas.iter().any(Descarga::en_curso))
+            && pedidas.is_none_or(|t| ahora.saturating_duration_since(t) >= cada)
         {
             self.refrescar_descargas();
         }
@@ -1299,6 +1306,19 @@ mod tests {
         assert_eq!(app.torrents.consulta.trim(), "Nombre Torrent");
     }
 
+    fn descarga(hash: &str, progreso: f32, estado: &str) -> Descarga {
+        Descarga {
+            hash: hash.into(),
+            nombre: "Serie - 01.mkv".into(),
+            progreso,
+            velocidad: 0,
+            eta: None,
+            estado: estado.into(),
+            tamaño: 1,
+            añadido: 0,
+        }
+    }
+
     #[tokio::test]
     async fn las_comprobaciones_no_mueven_los_resultados() {
         let mut app = app();
@@ -1385,16 +1405,7 @@ mod tests {
     fn al_acabar_una_descarga_se_mira_el_servidor() {
         let mut app = app();
         let minuto = Duration::from_secs(60);
-        let bajando = |hash: &str, progreso| Descarga {
-            hash: hash.into(),
-            nombre: "Serie - 01.mkv".into(),
-            progreso,
-            velocidad: 0,
-            eta: None,
-            estado: "downloading".into(),
-            tamaño: 1,
-            añadido: 0,
-        };
+        let bajando = |hash, progreso| descarga(hash, progreso, "downloading");
         // ¿Se adelanta la recarga de la biblioteca?
         let mut se_mira = |d: Vec<Descarga>| {
             app.proxima_biblioteca = Instant::now() + minuto;
@@ -1408,6 +1419,32 @@ mod tests {
         // Una pequeña puede empezar y acabar entre dos vistazos.
         assert!(se_mira(vec![bajando("a", 1.0), bajando("c", 1.0)]));
         assert!(!se_mira(vec![]));
+    }
+
+    #[tokio::test]
+    async fn lo_que_se_baja_se_mira_tambien_desde_otras_secciones() {
+        let mut app = app();
+        let hace = |s| Instant::now().checked_sub(Duration::from_secs(s));
+        // ¿Se piden, si la última vez fue hace tantos segundos?
+        let se_piden = |app: &mut App, segundos| {
+            app.torrents.descargas_pedidas = hace(segundos);
+            app.tick_torrents(Instant::now());
+            app.torrents.descargas_pedidas > hace(segundos / 2)
+        };
+        app.seccion = Seccion::Lista;
+        assert!(!se_piden(&mut app, 60), "no hay nada bajando");
+        for (progreso, estado, queda) in [
+            (0.4, "downloading", true),
+            (0.4, "stoppedDL", false),
+            (1.0, "stalledUP", false),
+        ] {
+            app.torrents.descargas = vec![descarga("a", progreso, estado)];
+            assert_eq!(se_piden(&mut app, 60), queda);
+            assert!(!se_piden(&mut app, 5));
+        }
+        // Al entrar en Torrents no hay que esperar a que toque de fondo.
+        app.seccion = Seccion::Torrents;
+        assert!(se_piden(&mut app, 5));
     }
 
     #[tokio::test]
@@ -1722,16 +1759,7 @@ mod tests {
                 de(7, "[A] Sayonara Lara S2 - 03 [1080p]", "a7"),
             ]),
         );
-        let baja = |hash: &str, progreso: f32| Descarga {
-            hash: hash.into(),
-            nombre: "x".into(),
-            progreso,
-            velocidad: 0,
-            eta: None,
-            estado: "downloading".into(),
-            tamaño: 1,
-            añadido: 0,
-        };
+        let baja = |hash, progreso| descarga(hash, progreso, "downloading");
         app.torrents.descargas = vec![baja("a3", 0.45), baja("a4", 1.0)];
         let ya = |app: &App, id: u64| {
             let mut rs = app.torrents.resultados.iter();

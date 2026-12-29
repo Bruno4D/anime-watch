@@ -4,7 +4,7 @@ use super::*;
 use crate::servidor::texto_tamaño;
 use aw_comun::api::{Gravedad, Seguimiento};
 use aw_comun::nyaa::{Fuente, Resultado};
-use aw_comun::subs::Exigencia;
+use aw_comun::subs::{Comprobacion, Exigencia};
 
 use crate::tui::app::{
     ConfirmarDescarga, ConfirmarSeguir, Duda, EditorGrupos, GestorAutomaticas, YaEsta,
@@ -219,13 +219,16 @@ pub(super) fn dibujar_gestor(f: &mut Frame, app: &App, g: &GestorAutomaticas) {
     // Delante de cada una, el sitio de la marca de la elegida.
     let marca = "› ";
     let ancho = lista.width.saturating_sub(ancho_de(marca) as u16);
-    let tabla = tabla_a_medida(filas, &[Constraint::Fill(1), Constraint::Fill(1)], ancho)
+    let medidas = [Constraint::Fill(1), Constraint::Fill(1)];
+    let tabla = tabla_a_medida(filas, &medidas, ancho)
         .row_highlight_style(estilo_seleccion())
         .highlight_symbol(Span::raw(marca).fg(ACENTO));
     f.render_stateful_widget(tabla, lista, &mut TableState::default().with_selected(sel));
 
     if let Some(s) = sel.map(|i| &app.seguimientos[i]) {
-        dibujar_detalle_seguimiento(f, s, g.episodio.as_ref(), detalle);
+        // Lo que no cabe en la mitad de la fila se lee entero debajo.
+        let cabe = |estado: &str| ancho_de(estado) < usize::from(ancho / 2);
+        dibujar_detalle_seguimiento(f, s, g.episodio.as_ref(), cabe, detalle);
     }
     if alto_terminados > 0 {
         let mut lineas = vec![Line::default(), Line::from(t!("Terminadas")).fg(ACENTO)];
@@ -246,6 +249,7 @@ fn dibujar_detalle_seguimiento(
     f: &mut Frame,
     s: &Seguimiento,
     episodio: Option<&Campo>,
+    ya_se_lee: impl Fn(&str) -> bool,
     area: Rect,
 ) {
     let desde = match episodio {
@@ -265,17 +269,12 @@ fn dibujar_detalle_seguimiento(
     let mut subs_y_bajados = dato(t!("Subtítulos"), subs);
     subs_y_bajados.push_span(" · ");
     subs_y_bajados.extend(dato(t!("Bajados"), bajados));
+    let mut lineas = vec![Line::default(), desde, subs_y_bajados];
     let (estado, color) = estado_seguimiento(s);
-    f.render_widget(
-        Paragraph::new(vec![
-            Line::default(),
-            desde,
-            subs_y_bajados,
-            Line::from(estado).fg(color),
-        ])
-        .wrap(Wrap { trim: true }),
-        area,
-    );
+    if !ya_se_lee(&estado) {
+        lineas.push(Line::from(estado).fg(color));
+    }
+    f.render_widget(Paragraph::new(lineas).wrap(Wrap { trim: true }), area);
 }
 
 /// Anime con descarga automática y qué pasó en la última revisión.
@@ -616,6 +615,19 @@ fn resumen_idiomas(
     }
 }
 
+/// De dónde sale lo que se sabe de los subtítulos de un torrent.
+fn origen_subs(c: &Comprobacion, r: &Resultado) -> Cow<'static, str> {
+    if c.cabecera {
+        t!("según las pistas del vídeo")
+    } else if r.fuente == Fuente::Nekobt {
+        t!("según nekoBT")
+    } else if c.confirmado {
+        t!("según la página del torrent")
+    } else {
+        t!("estimado por el título")
+    }
+}
+
 /// Lo que se sabe de un torrent, para el panel de debajo de la tabla: lo que no se ve en ella.
 fn detalle_de(app: &App, r: Option<&Resultado>) -> Vec<Line<'static>> {
     let Some(r) = r else { return vec![] };
@@ -626,15 +638,6 @@ fn detalle_de(app: &App, r: Option<&Resultado>) -> Vec<Line<'static>> {
     } else {
         let exigencia = app.config_descargas().subs;
         let (texto, color) = etiqueta_subs(&c, exigencia);
-        let origen = if c.cabecera {
-            t!("según las pistas del vídeo")
-        } else if r.fuente == Fuente::Nekobt {
-            t!("según nekoBT")
-        } else if c.confirmado {
-            t!("según la página del torrent")
-        } else {
-            t!("estimado por el título")
-        };
         let idiomas = c.detalle.first().and_then(|d| d.strip_prefix("nekoBT: "));
         let detalle = match idiomas {
             Some(i) => resumen_idiomas(i, exigencia, &rust_i18n::locale()).into_owned(),
@@ -642,7 +645,7 @@ fn detalle_de(app: &App, r: Option<&Resultado>) -> Vec<Line<'static>> {
         };
         let mut linea = Line::from(vec![
             Span::raw(format!("{texto}  ")).bold(),
-            Span::raw(origen),
+            Span::raw(origen_subs(&c, r)),
         ])
         .fg(color);
         if !detalle.is_empty() {
@@ -769,16 +772,12 @@ pub(super) fn dibujar_confirmar_descarga(f: &mut Frame, app: &App, c: &Confirmar
     let r = &c.resultado;
     let (texto_subs, color_subs) = etiqueta_subs(&c.comprobacion, c.subs);
     let mut subs = dato(t!("Subtítulos"), texto_subs.fg(color_subs).bold());
-    subs.push_span(
-        Span::raw(if c.comprobacion.confirmado {
-            t!("  (según la página del torrent)")
-        } else if app.torrents.comprobando(r.id) {
-            t!("  (comprobando la página del torrent…)")
-        } else {
-            t!("  (sin confirmar, solo por el título)")
-        })
-        .gray(),
-    );
+    let origen = if !c.comprobacion.confirmado && app.torrents.comprobando(r.id) {
+        t!("comprobando la página del torrent…")
+    } else {
+        origen_subs(&c.comprobacion, r)
+    };
+    subs.push_span(Span::raw(format!("  ({origen})")).gray());
     let mut lineas = vec![Line::from(r.titulo.as_str()).bold(), Line::default(), subs];
     if c.subs.descarta(&c.comprobacion) {
         lineas.push(

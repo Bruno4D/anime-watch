@@ -474,7 +474,8 @@ de cuál sale cada torrent. Sin clave de nekoBT se busca solo en nyaa (ver [neko
   buscado, después castellano, después tus grupos y resolución preferidos de `[descargas]` en la
   config y por último semillas), **semillas** o **tamaño** (más pequeño primero).
 - `Intro` descarga: se guarda en `biblioteca/<título del anime>` y esa carpeta queda vinculada al
-  anime, así que los episodios se reconocen al llegar. Abajo se ven las descargas en curso.
+  anime, así que los episodios se reconocen al llegar. Abajo se ven las descargas en curso; al
+  acabar una, su episodio aparece en la Lista en unos segundos, estés en la sección que estés.
   Lo que qBittorrent aún está descargando no cuenta como disponible (no hace falta `.!qB`).
 - `i` abre la **ficha del anime** del torrent seleccionado (portada, sinopsis, títulos,
   relacionados…), igual que en la Lista: si está en tu lista la reconoce por el título y, si no,
