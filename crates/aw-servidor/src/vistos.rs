@@ -116,18 +116,13 @@ async fn anotar(
     media_id: u64,
     episodio: u32,
 ) -> Result<(), Error> {
-    let Some(mut entrada) = cliente.entrada(usuario_id, media_id).await? else {
-        info!("ep {episodio} de {media_id} visto, pero no está en tu lista: no se anota");
-        return Ok(());
-    };
-    let Some(cambios) = entrada.ver_episodio(episodio) else {
-        return Ok(());
-    };
-    cliente.guardar(media_id, &cambios).await?;
-    info!(
-        "«{}»: ep {episodio} anotado en AniList",
-        entrada.media.titulo.preferido
-    );
+    match cliente.ver_episodio(usuario_id, media_id, episodio).await? {
+        Some(e) => info!(
+            "«{}»: visto el ep {episodio}, va por el {}",
+            e.media.titulo.preferido, e.progreso
+        ),
+        None => info!("ep {episodio} de {media_id} visto, pero no está en tu lista: no se anota"),
+    }
     Ok(())
 }
 

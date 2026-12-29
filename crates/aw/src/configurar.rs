@@ -88,6 +88,15 @@ pub async fn ejecutar() -> Result<()> {
     {
         ofrecer_sesion(&Servidor::new(url, token), &sesion.token).await?;
     }
+    if !matches!(modo, Modo::Ninguno)
+        && cfg!(any(target_os = "linux", windows))
+        && si_no(
+            &t!("¿Abrir con este aw los episodios que pulses en la web (enlaces aw://)?"),
+            true,
+        )?
+    {
+        registrar_enlaces();
+    }
 
     // Sin interfaz web no hay descargas automáticas: el servicio no aporta nada (y desde él
     // no se podría abrir qBittorrent en tu sesión gráfica).
@@ -108,6 +117,43 @@ pub async fn ejecutar() -> Result<()> {
         servicio::quitar()?;
     }
     Ok(())
+}
+
+/// `aw vincular` (y el doble clic en aw.exe sin configurar): conecta este equipo con el
+/// servidor con un código, y deja listos los enlaces `aw://` de la web.
+pub async fn vincular() -> Result<()> {
+    println!("{}", t!("Conectar este equipo con tu servidor de aw"));
+    let actual = Config::cargar()?;
+    let modo = configurar_servidor(&actual).await?;
+    config::editar(|texto| aplicar(texto, &modo))?;
+    println!(
+        "{}",
+        t!(
+            "\n✔ Guardado en %{ruta_config}",
+            ruta_config = config::ruta_config()?.display()
+        )
+    );
+    registrar_enlaces();
+    if !existe_programa(&actual.reproductor.mpv) {
+        println!(
+            "{}",
+            t!(
+                "✘ No encuentro mpv (%{mpv}): instálalo para ver los episodios (en Windows, `scoop install mpv`).",
+                mpv = actual.reproductor.mpv
+            )
+        );
+    }
+    Ok(())
+}
+
+fn registrar_enlaces() {
+    match crate::enlaces::registrar() {
+        Ok(()) => println!(
+            "{}",
+            t!("✔ Los enlaces aw:// de la web abrirán los episodios en mpv con este aw.")
+        ),
+        Err(e) => println!("✘ {e:#}"),
+    }
 }
 
 /// Si el servidor aún no tiene tu sesión de AniList, ofrece dársela: con ella anota lo que

@@ -73,7 +73,11 @@ impl Mpv {
         // El token va en un archivo de opciones privado y no en la línea de órdenes, que
         // cualquier usuario del equipo puede ver con `ps`.
         let opciones = ArchivoOpciones::crear(&ruta_opciones, &peticion.token)?;
-        let mut hijo = Command::new(&self.programa)
+        let mut orden = Command::new(&self.programa);
+        // Sin ventana de consola negra al lado del vídeo (p. ej. al abrir desde el navegador).
+        #[cfg(windows)]
+        orden.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        let mut hijo = orden
             .arg(format!("--input-ipc-server={}", socket.display()))
             .arg(format!("--include={}", opciones.0.display()))
             .arg(format!("--force-media-title={}", peticion.titulo))

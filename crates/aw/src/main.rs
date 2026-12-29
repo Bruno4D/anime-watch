@@ -4,9 +4,12 @@
 extern crate rust_i18n;
 i18n!("locales", fallback = "es");
 
+mod abrir;
 mod calendario;
 mod config;
 mod configurar;
+mod consola;
+mod enlaces;
 mod entradas;
 mod idioma;
 mod local;
@@ -58,6 +61,17 @@ enum Orden {
         #[arg(allow_hyphen_values = true)]
         episodio: String,
     },
+    /// Conecta este equipo con tu servidor con un código de vinculación y prepara los
+    /// enlaces `aw://` de la web.
+    Vincular,
+    /// Reproduce un episodio desde un enlace `aw://ver/<anime>/<episodio>` (lo usa el
+    /// navegador).
+    Abrir { enlace: String },
+    /// Hace que los enlaces `aw://` de la web abran los episodios en mpv con este aw.
+    Enlaces {
+        #[command(subcommand)]
+        orden: Option<OrdenEnlaces>,
+    },
     /// Dispositivos vinculados al servidor: los lista, crea un código para vincular otro o
     /// quita uno.
     Dispositivos {
@@ -73,6 +87,12 @@ enum Orden {
         #[command(subcommand)]
         orden: Option<OrdenServidor>,
     },
+}
+
+#[derive(Subcommand)]
+enum OrdenEnlaces {
+    /// Deja de abrir los enlaces `aw://` con este aw.
+    Quitar,
 }
 
 #[derive(Subcommand)]
@@ -104,7 +124,45 @@ async fn main() -> Result<()> {
         aw_comun::anilist::fijar_estilo_titulo(c.interfaz.titulos);
     }
     let cli = Cli::parse();
+    // Windows abre una consola nueva para aw si se lanza con doble clic o desde el navegador.
+    let consola_propia = consola::propia();
     match cli.orden {
+        Some(Orden::Abrir { enlace }) => {
+            // Desde el navegador: sin ventana de consola; los errores, en un aviso.
+            if consola_propia {
+                consola::soltar();
+            }
+            let r = abrir::ejecutar(&enlace).await;
+            if let Err(e) = &r {
+                abrir::avisar_error(&format!("{e:#}"));
+            }
+            r
+        }
+        // Doble clic en aw.exe sin configurar: conectar este PC con el servidor.
+        None if consola_propia && !config::ruta_config()?.exists() => {
+            let r = configurar::vincular().await;
+            if let Err(e) = &r {
+                println!("\n✘ {e:#}");
+            }
+            consola::esperar_intro();
+            r
+        }
+        Some(Orden::Vincular) => configurar::vincular().await,
+        Some(Orden::Enlaces { orden: None }) => {
+            enlaces::registrar()?;
+            println!(
+                "{}",
+                t!("✔ Los enlaces aw:// de la web abrirán los episodios en mpv con este aw.")
+            );
+            Ok(())
+        }
+        Some(Orden::Enlaces {
+            orden: Some(OrdenEnlaces::Quitar),
+        }) => {
+            enlaces::quitar()?;
+            println!("{}", t!("✔ Los enlaces aw:// ya no se abren con este aw."));
+            Ok(())
+        }
         None => {
             let sesion = match Sesion::cargar()? {
                 Some(sesion) => sesion,

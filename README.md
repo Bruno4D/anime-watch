@@ -180,12 +180,27 @@ tocar los demás. Para conectar uno nuevo:
 
 1. En un equipo ya conectado: `aw dispositivos codigo`. Da un código como `K7QP-3MXD`, que
    vale 10 minutos y una sola vez.
-2. En el nuevo: `aw configurar`, la URL del servidor y ese código (en lugar del token).
+2. En el nuevo: `aw vincular` (o `aw configurar`), la URL del servidor y ese código, en lugar
+   del token. En Windows basta con abrir `aw.exe` con doble clic la primera vez.
 
 `aw dispositivos` los lista y `aw dispositivos quitar <número>` revoca uno al momento. El
 servidor solo guarda la huella (SHA-256) de cada token, y diez códigos erróneos seguidos anulan
 los que haya activos. El token de `/etc/aw-servidor/config.toml` sigue valiendo para todo: es el
 maestro y no se puede revocar salvo cambiándolo ahí.
+
+### Enlaces `aw://`
+
+`aw enlaces` (también lo ofrecen `aw vincular` y `aw configurar`) hace que los enlaces
+`aw://ver/<anime>/<episodio>` se abran con este aw: reproduce el episodio en mpv desde tu
+servidor, sigue por donde ibas y, al pasar del umbral, lo anota como visto (con la sesión del
+servidor si la tiene, y si no con la de este equipo). Así la web puede abrir mpv en el equipo
+desde el que la usas. Se registra solo para tu usuario: en Linux con un `.desktop` y
+`mimeapps.list`, y en Windows en `HKEY_CURRENT_USER`. `aw enlaces quitar` lo deshace. En macOS
+aún no funciona.
+
+El enlace solo lleva dos números. Cualquier otra cosa (URLs, opciones para mpv, texto de más)
+se rechaza, y el servidor y el token salen siempre de tu configuración, nunca del enlace: una
+web ajena, como mucho, te podría abrir un episodio de tu propio servidor.
 
 ## Órdenes
 
@@ -197,6 +212,9 @@ maestro y no se puede revocar salvo cambiándolo ahí.
 | `aw servidor` | Modo local: el servidor sin interfaz (lo usa `aw-local.service`) |
 | `aw servidor -c <config>` | Servidor aparte (lo usa `aw-servidor.service` en el servidor) |
 | `aw servidor token` | Genera un token para la configuración del servidor |
+| `aw vincular` | Conecta este equipo con el servidor con un código de vinculación |
+| `aw enlaces [quitar]` | Abre con este aw los enlaces `aw://` de la web (ver [Enlaces](#enlaces-aw)) |
+| `aw abrir aw://ver/<anime>/<ep>` | Reproduce un episodio desde un enlace (lo usa el navegador) |
 | `aw dispositivos [codigo \| quitar <n>]` | Dispositivos vinculados al servidor (ver [Dispositivos](#dispositivos)) |
 | `aw lista [-e pendiente]` | Lista por terminal (por defecto «viendo») |
 | `aw progreso frieren +1` | Cambia el progreso (`+N`, `-N` o número exacto) |

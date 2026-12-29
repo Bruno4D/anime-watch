@@ -8,7 +8,7 @@ use aw_comun::api::{
     Archivo, Biblioteca, Borrar, CodigoVinculacion, Descarga, Dispositivo, PREFIJO_API,
     PREFIJO_VER, PeticionDescarga, PeticionOrganizar, PeticionSesionAnilist, PeticionVinculacion,
     PlanOrganizar, ResultadoBorrar, ResultadoOrganizar, Seguimiento, SesionAnilist, Vinculado,
-    Vincular, codificar_ruta,
+    Vincular, Visto, codificar_ruta,
 };
 use aw_comun::nyaa::Resultado;
 use aw_comun::subs::Comprobacion;
@@ -239,6 +239,12 @@ impl Servidor {
             .enviar(reqwest::Method::PUT, "/anilist", Some(&peticion), None)
             .await?;
         Ok(resp.json().await?)
+    }
+
+    /// Avisa de que se ha visto un episodio: el servidor lo anota en AniList.
+    pub async fn visto(&self, media_id: u64, episodio: u32) -> Result<()> {
+        self.post_vacio("/visto", &Visto { media_id, episodio })
+            .await
     }
 
     pub async fn dispositivos(&self) -> Result<Vec<Dispositivo>> {

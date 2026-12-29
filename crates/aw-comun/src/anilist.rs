@@ -717,6 +717,23 @@ impl Cliente {
         }
     }
 
+    /// Anota que el usuario ha visto `episodio` (ver [`Entrada::ver_episodio`]). Devuelve la
+    /// entrada como queda, o None si el anime no está en su lista (entonces no se toca nada).
+    pub async fn ver_episodio(
+        &self,
+        usuario_id: u64,
+        media_id: u64,
+        episodio: u32,
+    ) -> Resultado<Option<Entrada>> {
+        let Some(mut entrada) = self.entrada(usuario_id, media_id).await? else {
+            return Ok(None);
+        };
+        match entrada.ver_episodio(episodio) {
+            Some(cambios) => self.guardar(media_id, &cambios).await.map(Some),
+            None => Ok(Some(entrada)),
+        }
+    }
+
     /// Todas las entradas de anime del usuario.
     pub async fn lista(&self, usuario_id: u64) -> Resultado<Vec<Entrada>> {
         #[derive(Deserialize)]
