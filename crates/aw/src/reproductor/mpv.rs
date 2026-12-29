@@ -89,6 +89,9 @@ impl Mpv {
             // Solo si el mpv.conf del usuario no elige ya (lo de la línea de órdenes manda), y antes
             // de `argumentos` para que se pueda cambiar desde [reproductor].
             .args((!hwdec_en_mpv_conf()).then_some("--hwdec=auto-safe"))
+            // Abrir el siguiente antes de que acabe este: algunos archivos llevan más de 100 MiB
+            // de fuentes, que mpv lee enteras antes de empezar.
+            .arg("--prefetch-playlist=yes")
             .args(&self.argumentos)
             .args(lista(&peticion.videos))
             .stdin(Stdio::null())
