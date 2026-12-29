@@ -2,15 +2,16 @@
 # Compila aw para Ubuntu (glibc 2.35+) y lo instala en el servidor por SSH como servicio
 # (`aw servidor --config /etc/aw-servidor/config.toml`).
 #
-#   despliegue/instalar.sh usuario@servidor [usuario-del-servicio]
+#   despliegue/instalar.sh [usuario@]servidor [usuario-del-servicio]
 #
 # Requisitos en este PC: zig y cargo-zigbuild (`cargo install cargo-zigbuild`).
 # En el servidor: sudo. La primera vez crea /etc/aw-servidor/config.toml con un token nuevo
 # y lo muestra; las siguientes solo actualiza el binario y reinicia el servicio.
 set -euo pipefail
 
-destino="${1:?uso: $0 usuario@servidor [usuario-del-servicio]}"
-usuario_servicio="${2:-${destino%@*}}"
+destino="${1:?uso: $0 [usuario@]servidor [usuario-del-servicio]}"
+# Por defecto, el usuario con el que se conecta ssh (el de «usuario@» o el de ~/.ssh/config).
+usuario_servicio="${2:-$(ssh -G "$destino" | sed -n 's/^user //p')}"
 raiz="$(cd "$(dirname "$0")/.." && pwd)"
 objetivo="x86_64-unknown-linux-gnu.2.35"
 
