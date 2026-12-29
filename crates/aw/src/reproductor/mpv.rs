@@ -227,8 +227,8 @@ fn elige_hwdec(conf: &str) -> bool {
         })
 }
 
-/// Archivo temporal (permisos 600) con la cabecera de autenticación para mpv. Se borra al
-/// soltarlo.
+/// Archivo temporal (permisos 600) con las opciones de red de mpv, entre ellas la cabecera de
+/// autenticación. Se borra al soltarlo.
 struct ArchivoOpciones(PathBuf);
 
 impl ArchivoOpciones {
@@ -251,6 +251,11 @@ impl ArchivoOpciones {
             .with_context(|| format!("no se pudo crear {}", ruta.display()))?;
         let archivo = Self(ruta.to_path_buf());
         writeln!(f, "http-header-fields=\"Authorization: Bearer {token}\"")?;
+        // Si el servidor se reinicia a mitad de un episodio, esperarlo hasta un minuto. Si no, mpv
+        // lo da por terminado y pasa al siguiente, que acabaría como visto. Con curl (desde la 0.42)
+        // no espera nada entre intentos; las versiones sin él se saltan esa línea.
+        writeln!(f, "curl-enabled=no")?;
+        writeln!(f, "stream-lavf-o-append=reconnect_delay_max=60")?;
         Ok(archivo)
     }
 }
@@ -292,10 +297,9 @@ mod tests {
             let meta = std::fs::metadata(&ruta).unwrap();
             assert_eq!(meta.permissions().mode() & 0o777, 0o600);
         }
-        assert_eq!(
-            std::fs::read_to_string(&ruta).unwrap(),
-            "http-header-fields=\"Authorization: Bearer abc123\"\n"
-        );
+        let texto = std::fs::read_to_string(&ruta).unwrap();
+        let cabecera = "http-header-fields=\"Authorization: Bearer abc123\"";
+        assert!(texto.lines().any(|l| l == cabecera), "{texto}");
         drop(a);
         assert!(!ruta.exists());
         assert!(ArchivoOpciones::crear(&ruta, "a\"\nb").is_err());
@@ -389,7 +393,19 @@ mod tests {
         assert!(mal.contains("¿está instalado?"), "{mal}");
     }
 
-    /// Con mpv de verdad y dos vídeos de 3 s hechos con ffmpeg.
+    /// Un vídeo de 3 s hecho con ffmpeg.
+    fn hacer_video(ruta: &std::path::Path, fuente: &str) {
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+            .args([fuente, "-t", "3", "-c:v", "mjpeg", "-q:v", "2"])
+            .arg(ruta)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+    }
+
+    /// Con mpv de verdad y dos vídeos de 3 s.
     #[tokio::test]
     async fn sigue_una_lista_con_mpv() {
         if !hay("mpv") || !hay("ffmpeg") {
@@ -400,14 +416,7 @@ mod tests {
         let videos: Vec<Video> = (0..2)
             .map(|i| {
                 let ruta = dir.join(format!("{i}.mkv"));
-                let ok = std::process::Command::new("ffmpeg")
-                    .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i"])
-                    .arg("testsrc=duration=3:size=64x64:rate=10")
-                    .arg(&ruta)
-                    .status()
-                    .unwrap()
-                    .success();
-                assert!(ok);
+                hacer_video(&ruta, "testsrc=size=64x64:rate=10");
                 Video {
                     url: ruta.to_string_lossy().into(),
                     titulo: format!("Serie, «rara» — {i}"),
@@ -440,5 +449,92 @@ mod tests {
         assert!((0.8..2.0).contains(&primera.segundos), "{vistas:?}");
         assert!(primera.porcentaje < 85.0, "{vistas:?}");
         assert!(de(1).next_back().unwrap().porcentaje > 85.0, "{vistas:?}");
+    }
+
+    /// Manda el vídeo poco a poco (en unos dos segundos), desde donde se pida.
+    async fn servir_video(mut c: tokio::net::TcpStream, video: std::sync::Arc<Vec<u8>>) {
+        use tokio::io::AsyncReadExt;
+        let mut pide = [0; 4096];
+        let n = c.read(&mut pide).await.unwrap_or(0);
+        let pide = String::from_utf8_lossy(&pide[..n]).to_lowercase();
+        let desde = pide
+            .split_once("range: bytes=")
+            .and_then(|(_, r)| r.split('-').next()?.parse().ok())
+            .unwrap_or(0);
+        let (total, resto) = (video.len(), &video[desde..]);
+        let cabecera = format!(
+            "HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\n\
+             Content-Range: bytes {desde}-{}/{total}\r\n\r\n",
+            resto.len(),
+            total - 1,
+        );
+        let _ = c.write_all(cabecera.as_bytes()).await;
+        for trozo in resto.chunks(total / 20) {
+            if c.write_all(trozo).await.is_err() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// Si el servidor se reinicia a mitad de un episodio, mpv lo espera y sigue por donde iba.
+    #[tokio::test]
+    async fn aguanta_un_reinicio_del_servidor() {
+        use tokio::net::TcpListener;
+        if !hay("mpv") || !hay("ffmpeg") {
+            return;
+        }
+        let ruta = std::env::temp_dir().join(format!("aw-prueba-corte-{}.mkv", std::process::id()));
+        // Con ruido, para que no quepa entero en lo que se manda antes del corte.
+        let fuente = "testsrc=size=640x360:rate=25,noise=alls=60:allf=t";
+        hacer_video(&ruta, fuente);
+        let video = std::sync::Arc::new(std::fs::read(&ruta).unwrap());
+        std::fs::remove_file(&ruta).unwrap();
+
+        let servidor = |escucha: TcpListener| {
+            let video = video.clone();
+            tokio::spawn(async move {
+                // Al parar el servidor se cortan también sus conexiones.
+                let mut conexiones = tokio::task::JoinSet::new();
+                loop {
+                    let (c, _) = escucha.accept().await.unwrap();
+                    conexiones.spawn(servir_video(c, video.clone()));
+                }
+            })
+        };
+        let escucha = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let donde = escucha.local_addr().unwrap();
+        let antes = servidor(escucha);
+        let reinicio = async {
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            antes.abort();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let _despues = servidor(TcpListener::bind(donde).await.unwrap());
+            std::future::pending::<()>().await;
+        };
+        let vistas = std::sync::Mutex::new(Vec::new());
+        let peticion = Peticion {
+            token: "t".into(),
+            videos: (1..=2)
+                .map(|i| Video {
+                    url: format!("http://{donde}/{i}.mkv"),
+                    titulo: format!("Serie — {i}"),
+                    inicio: None,
+                })
+                .collect(),
+        };
+        let anotar = |p: Posicion| vistas.lock().unwrap().push(p);
+        let mpv = mpv(Some("--speed=2"));
+        tokio::select! {
+            r = mpv.reproducir(peticion, &anotar) => r.unwrap(),
+            () = reinicio => {}
+            () = tokio::time::sleep(Duration::from_secs(30)) => panic!("no termina"),
+        }
+        let vistas = vistas.into_inner().unwrap();
+        assert!(vistas.is_sorted_by_key(|p| p.video), "{vistas:?}");
+        for i in 0..2 {
+            let ultima = vistas.iter().rfind(|p| p.video == i).unwrap();
+            assert!(ultima.porcentaje > 85.0, "{vistas:?}");
+        }
     }
 }

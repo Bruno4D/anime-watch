@@ -369,6 +369,9 @@ hasta el primero que falte (como mucho 24 en total): se ven seguidos y cada uno 
 pasar su 85 %. Lo mismo al reproducir cualquier episodio sin ver desde otra sección; uno ya visto
 se abre solo. Con reproductores que no dicen por dónde van (ni mpv ni VLC) se abre solo uno.
 
+Si el servidor se reinicia a mitad de un episodio, mpv lo espera hasta un minuto y sigue por el mismo
+punto.
+
 Si sales con un episodio abierto, aw espera a que cierres el reproductor para apuntar hasta dónde lo
 has visto; `s` sale ya, sin apuntarlo.
 
