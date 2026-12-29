@@ -1,8 +1,37 @@
 //! El qBittorrent de escritorio de este equipo (Linux, macOS o Windows): dónde está su
-//! ejecutable y su configuración, y si está abierto.
+//! ejecutable y su configuración, y si está abierto. Y cómo se entra en su interfaz web, que no es
+//! igual en todas las versiones.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+/// Lo que contesta su interfaz web al iniciar sesión (`auth/login`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Acceso {
+    Dentro,
+    /// Ese no es el usuario o la contraseña.
+    Rechazado,
+    /// Ha habido demasiados intentos fallidos: durante un rato no deja probar más.
+    Bloqueado,
+}
+
+impl Acceso {
+    /// Según el estado y el cuerpo de la respuesta. None: no es lo que contesta qBittorrent.
+    pub fn de(estado: u16, cuerpo: &str) -> Option<Self> {
+        match (estado, cuerpo.trim()) {
+            // Hasta la 5.1, siempre 200, con «Ok.» o «Fails.»; desde la 5.2, 204 o 401.
+            (200, "Ok.") | (204, _) => Some(Self::Dentro),
+            (200, "Fails.") | (401, _) => Some(Self::Rechazado),
+            (403, _) => Some(Self::Bloqueado),
+            _ => None,
+        }
+    }
+}
+
+/// ¿Es la cookie de su sesión? `SID=…` y, desde la 5.2, `QBT_SID_<puerto>=…`.
+pub fn es_cookie_de_sesion(cookie: &str) -> bool {
+    cookie.starts_with("SID=") || cookie.starts_with("QBT_SID_")
+}
 
 /// Una instalación de qBittorrent.
 #[derive(Debug, Clone)]

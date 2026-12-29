@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use aw_comun::qbittorrent::Acceso;
 use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::config::{self, Config, expandir};
@@ -299,7 +300,7 @@ async fn configurar_local(actual: &Config) -> Result<Modo> {
     // (qBittorrent en otro equipo) se pone a mano en [local.qbittorrent] url.
     let mut qbit_url = qprevio
         .url
-        .or_else(|| qbit_local::buscar()?.url_interfaz_web())
+        .or_else(|| Some(qbit_local::buscar()?.interfaz_web()?.url))
         .map(|u| normalizar_url(&u))
         .unwrap_or_else(|| QBIT_POR_DEFECTO.into());
     let (mut usuario, mut contraseña) = (qprevio.usuario, qprevio.contraseña);
@@ -339,7 +340,10 @@ async fn configurar_local(actual: &Config) -> Result<Modo> {
         // La interfaz web está activada, pero qBittorrent está cerrado.
         Err(_)
             if let Some(qbit) = qbit_local::buscar().filter(|q| {
-                url_local && q.url_interfaz_web().as_deref() == Some(qbit_url.as_str())
+                url_local
+                    && !qbit_local::en_marcha()
+                    && q.interfaz_web()
+                        .is_some_and(|i| i.con_contraseña && i.url == qbit_url)
             }) =>
         {
             println!("{}", t!("✘ no responde: qBittorrent está cerrado"));
@@ -567,16 +571,22 @@ async fn qbit_responde(url: &str, credenciales: Option<(&str, &str)>) -> Result<
     })?;
     let estado = resp.status();
     let cuerpo = resp.text().await.unwrap_or_default();
-    match (credenciales, estado.as_u16()) {
-        (None, 200) => Ok(QbitAcceso::Libre),
-        (None, 401 | 403) => Ok(QbitAcceso::PideContraseña),
-        (Some(_), 200) if cuerpo.trim() == "Ok." => Ok(QbitAcceso::Libre),
-        (Some(_), 200 | 401) => Ok(QbitAcceso::PideContraseña),
-        (Some(_), 403) => bail!(
+    let acceso = match credenciales {
+        Some(_) => Acceso::de(estado.as_u16(), &cuerpo),
+        None => match estado.as_u16() {
+            200 => Some(Acceso::Dentro),
+            401 | 403 => Some(Acceso::Rechazado),
+            _ => None,
+        },
+    };
+    match acceso {
+        Some(Acceso::Dentro) => Ok(QbitAcceso::Libre),
+        Some(Acceso::Rechazado) => Ok(QbitAcceso::PideContraseña),
+        Some(Acceso::Bloqueado) => bail!(
             "{}",
             t!("qBittorrent ha bloqueado la IP por demasiados intentos fallidos")
         ),
-        _ => bail!("{}", t!("qBittorrent respondió %{estado}", estado = estado)),
+        None => bail!("{}", t!("qBittorrent respondió %{estado}", estado = estado)),
     }
 }
 

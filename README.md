@@ -103,10 +103,14 @@ que el servidor también esté actualizado.
   aw habla con qBittorrent por su interfaz web. Si no está activada, `aw configurar` se ofrece a
   activarla: escribe en la configuración de qBittorrent (`~/.config/qBittorrent/qBittorrent.conf`
   en Linux, o la de Flatpak; ver la tabla de arriba para macOS y Windows) que escuche solo en
-  `127.0.0.1:8080` sin pedir contraseña desde este PC, guarda antes una copia con
-  `.antes-de-aw` al final del nombre y abre qBittorrent. Si ya la tenías activada, respeta su
-  dirección y su puerto y solo quita la contraseña para este PC. Ten en cuenta que, así, cualquier
-  programa de tu usuario puede manejar qBittorrent.
+  `127.0.0.1:8080` (o el siguiente puerto libre) sin pedir contraseña desde este PC, guarda antes
+  una copia con `.antes-de-aw` al final del nombre y abre qBittorrent. Si ya la tenías activada,
+  respeta su dirección y su puerto y solo quita la contraseña para este PC. Ten en cuenta que, así,
+  cualquier programa de tu usuario puede manejar qBittorrent.
+
+  qBittorrent no abre su interfaz web sin tener una contraseña puesta, aunque desde este PC no se
+  pida: si no la tienes, aw pone una al azar. Para entrar desde otro equipo, escribe la tuya en las
+  opciones de qBittorrent (Interfaz web).
 
   **Sin interfaz web** (si dices que no): al descargar, aw le pasa el torrent a qBittorrent
   (`qbittorrent --save-path=… --category=anime`, abriéndolo si está cerrado) y ya está. Como no

@@ -9,6 +9,7 @@ repository.workspace = true
 anyhow = "1.0.105"
 aw-comun = { version = "0.1.0", path = "../aw-comun" }
 aw-servidor = { version = "0.1.0", path = "../aw-servidor" }
+base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive", "string"] }
 crossterm = "0.29.0"
 directories = "6.0.0"

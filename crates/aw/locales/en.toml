@@ -178,6 +178,7 @@ _version = 1
 "no se pudo crear %{dir}" = "could not create %{dir}"
 "no se pudo escribir %{conf}" = "could not write %{conf}"
 "no se pudo abrir qBittorrent" = "could not open qBittorrent"
+"sin números aleatorios: %{e}" = "no random numbers: %{e}"
 
 # reproductor/mpv.rs
 "no se pudo ejecutar «%{programa}»; ¿está instalado?" = "could not run “%{programa}”; is it installed?"

@@ -178,7 +178,8 @@ fn leer_estado(v: &Value, ids: &[u64]) -> Option<Posicion> {
 
 fn clave_aleatoria() -> Result<String> {
     let mut b = [0u8; 16];
-    getrandom::fill(&mut b).map_err(|e| anyhow::anyhow!("sin números aleatorios: {e}"))?;
+    getrandom::fill(&mut b)
+        .map_err(|e| anyhow::anyhow!("{}", t!("sin números aleatorios: %{e}", e = e)))?;
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 

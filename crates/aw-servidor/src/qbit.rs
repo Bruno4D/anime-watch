@@ -3,10 +3,11 @@
 
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use aw_comun::api::Descarga;
+use aw_comun::qbittorrent::{Acceso, es_cookie_de_sesion};
 use reqwest::StatusCode;
 use reqwest::multipart::{Form, Part};
 use serde::Deserialize;
@@ -24,13 +25,19 @@ pub const SIN_INTERFAZ_WEB: &str = "esto necesita la interfaz web de qBittorrent
 /// Cuánto se espera a que qBittorrent tenga un torrent recién añadido.
 const ESPERA_ARCHIVOS: Duration = Duration::from_secs(15);
 
+/// Si no acepta la contraseña, cuánto se tarda en volver a probarla: al quinto fallo qBittorrent
+/// no deja probar más en una hora, tampoco con la buena.
+const ENTRE_RECHAZOS: Duration = Duration::from_secs(60);
+
 pub struct Qbit {
     http: reqwest::Client,
     url: String,
     usuario: Option<String>,
     contraseña: Option<String>,
-    /// Cookie de sesión (`SID=…`) tras iniciar sesión.
+    /// Cookie de sesión tras iniciar sesión.
     sesion: Mutex<Option<String>>,
+    /// Cuándo y por qué no dejó entrar la última vez. Quien lo tiene cogido está iniciando sesión.
+    rechazo: tokio::sync::Mutex<Option<(Instant, &'static str)>>,
     interfaz_web: bool,
 }
 
@@ -99,6 +106,7 @@ impl Qbit {
             usuario: config.usuario.clone(),
             contraseña: config.contraseña.clone(),
             sesion: Mutex::new(None),
+            rechazo: Default::default(),
             interfaz_web: config.interfaz_web,
         }
     }
@@ -115,13 +123,24 @@ impl Qbit {
             .clone()
     }
 
-    async fn iniciar_sesion(&self) -> Result<()> {
+    /// Inicia sesión, porque con la que había (`anterior`) qBittorrent no contesta.
+    async fn iniciar_sesion(&self, anterior: Option<String>) -> Result<()> {
         let (Some(u), Some(c)) = (&self.usuario, &self.contraseña) else {
             bail!(
                 "qBittorrent pide contraseña: añade usuario y contraseña en [qbittorrent] o \
                  permite el acceso sin contraseña desde el servidor"
             );
         };
+        // De una en una: si otra petición acaba de entrar, vale su sesión.
+        let mut rechazo = self.rechazo.lock().await;
+        if self.sesion() != anterior {
+            return Ok(());
+        }
+        if let Some((cuando, motivo)) = *rechazo
+            && cuando.elapsed() < ENTRE_RECHAZOS
+        {
+            bail!(motivo);
+        }
         let resp = self
             .http
             .post(format!("{}/api/v2/auth/login", self.url))
@@ -131,21 +150,30 @@ impl Qbit {
             .send()
             .await
             .map_err(no_responde)?;
+        let estado = resp.status();
         let cookie = resp
             .headers()
             .get_all("set-cookie")
             .iter()
             .filter_map(|v| v.to_str().ok())
-            .find_map(|v| v.split(';').next().filter(|c| c.starts_with("SID=")))
+            .find_map(|v| v.split(';').next().filter(|c| es_cookie_de_sesion(c)))
             .map(str::to_string);
         let texto = resp.text().await.unwrap_or_default();
-        match cookie {
-            Some(c) if texto.trim() == "Ok." => {
-                *self.sesion.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
-                Ok(())
+        let motivo = match (Acceso::de(estado.as_u16(), &texto), cookie) {
+            (Some(Acceso::Dentro), Some(cookie)) => {
+                *self.sesion.lock().unwrap_or_else(|e| e.into_inner()) = Some(cookie);
+                *rechazo = None;
+                return Ok(());
             }
-            _ => bail!("qBittorrent rechazó el usuario o la contraseña"),
-        }
+            (Some(Acceso::Rechazado), _) => "qBittorrent rechazó el usuario o la contraseña",
+            (Some(Acceso::Bloqueado), _) => {
+                "qBittorrent no deja entrar por haber fallado la contraseña demasiadas veces: se \
+                 le pasa en una hora, o al reiniciarlo"
+            }
+            _ => bail!("qBittorrent respondió {estado} al iniciar sesión"),
+        };
+        *rechazo = Some((Instant::now(), motivo));
+        bail!(motivo)
     }
 
     /// Hace una petición; si qBittorrent responde 403 (sin sesión), inicia sesión y repite.
@@ -155,12 +183,13 @@ impl Qbit {
     ) -> Result<reqwest::Response> {
         for intento in 0..2 {
             let mut req = construir(&self.http).header("Referer", &self.url);
-            if let Some(s) = self.sesion() {
+            let sesion = self.sesion();
+            if let Some(s) = &sesion {
                 req = req.header("Cookie", s);
             }
             let resp = req.send().await.map_err(no_responde)?;
             if resp.status() == StatusCode::FORBIDDEN && intento == 0 {
-                self.iniciar_sesion().await?;
+                self.iniciar_sesion(sesion).await?;
                 continue;
             }
             if !resp.status().is_success() {
@@ -474,6 +503,8 @@ pub fn nombre_carpeta(titulo: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn urls_de_torrent() {
@@ -507,6 +538,94 @@ mod tests {
             aw_comun::nyaa::parsear_rss(include_str!("../../aw-comun/tests/datos/nyaa_rss.xml"));
         assert!(!rs.is_empty());
         assert!(rs.iter().all(|r| url_torrent_valida(&r.url_torrent)));
+    }
+
+    /// Una interfaz web de qBittorrent que solo sabe iniciar sesión, con sus dos formas de
+    /// contestar, y cuántas veces se ha intentado.
+    async fn con_sesion(nueva: bool) -> (Qbit, Arc<AtomicUsize>) {
+        use axum::extract::Request;
+        use axum::http::HeaderMap;
+        use axum::routing::{get, post};
+
+        let intentos = Arc::new(AtomicUsize::new(0));
+        let cookie = if nueva { "QBT_SID_8080=abc" } else { "SID=abc" };
+        let entrar = {
+            let intentos = intentos.clone();
+            move |r: Request| async move {
+                let cuerpo = axum::body::to_bytes(r.into_body(), 1000).await.unwrap();
+                let n = intentos.fetch_add(1, Ordering::SeqCst) + 1;
+                let mut cabeceras = HeaderMap::new();
+                let bien = &cuerpo[..] == b"username=admin&password=buena";
+                if bien {
+                    let valor = format!("{cookie}; HttpOnly; SameSite=Lax; path=/");
+                    cabeceras.insert("set-cookie", valor.parse().unwrap());
+                }
+                let (estado, texto) = match (n > 5, nueva, bien) {
+                    (true, ..) => (StatusCode::FORBIDDEN, "Your IP address has been banned"),
+                    (_, false, true) => (StatusCode::OK, "Ok."),
+                    (_, false, false) => (StatusCode::OK, "Fails."),
+                    (_, true, true) => (StatusCode::NO_CONTENT, ""),
+                    (_, true, false) => (StatusCode::UNAUTHORIZED, "Unauthorized"),
+                };
+                (estado, cabeceras, texto)
+            }
+        };
+        let info = move |h: HeaderMap| async move {
+            match h.get("cookie").is_some_and(|c| c == cookie) {
+                true => (StatusCode::OK, "[]"),
+                false => (StatusCode::FORBIDDEN, "Forbidden"),
+            }
+        };
+        let rutas = axum::Router::new()
+            .route("/api/v2/auth/login", post(entrar))
+            .route("/api/v2/torrents/info", get(info));
+        let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", escucha.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(escucha, rutas).await.unwrap() });
+        let qbit = Qbit::new(&ConfigQbit {
+            url,
+            usuario: Some("admin".into()),
+            contraseña: Some("buena".into()),
+            ..Default::default()
+        });
+        (qbit, intentos)
+    }
+
+    #[tokio::test]
+    async fn inicia_sesion_en_todas_las_versiones() {
+        for nueva in [false, true] {
+            let (qbit, intentos) = con_sesion(nueva).await;
+            // A la vez: entra una y a las demás les vale.
+            let (a, b, c) = tokio::join!(qbit.torrents(), qbit.torrents(), qbit.torrents());
+            for r in [a, b, c] {
+                assert!(r.unwrap().is_empty(), "nueva: {nueva}");
+            }
+            assert_eq!(intentos.load(Ordering::SeqCst), 1);
+            // Si la sesión caduca, entra otra vez.
+            *qbit.sesion.lock().unwrap() = Some("SID=caducada".into());
+            qbit.torrents().await.unwrap();
+            assert_eq!(intentos.load(Ordering::SeqCst), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn no_insiste_con_una_contraseña_mala() {
+        for nueva in [false, true] {
+            let (mut qbit, intentos) = con_sesion(nueva).await;
+            qbit.contraseña = Some("mala".into());
+            for _ in 0..8 {
+                let e = qbit.torrents().await.unwrap_err().to_string();
+                assert_eq!(e, "qBittorrent rechazó el usuario o la contraseña");
+            }
+            assert_eq!(intentos.load(Ordering::SeqCst), 1, "nueva: {nueva}");
+            // Pasado un rato vuelve a probar, y si ya está bloqueado, lo dice.
+            intentos.store(5, Ordering::SeqCst);
+            let hace_rato = Instant::now().checked_sub(ENTRE_RECHAZOS).unwrap();
+            qbit.rechazo.lock().await.as_mut().unwrap().0 = hace_rato;
+            let e = qbit.torrents().await.unwrap_err().to_string();
+            assert!(e.contains("demasiadas veces"), "{e}");
+            assert_eq!(intentos.load(Ordering::SeqCst), 6);
+        }
     }
 
     #[test]

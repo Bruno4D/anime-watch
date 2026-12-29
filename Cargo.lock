@@ -155,6 +155,7 @@ dependencies = [
  "aw-comun",
  "aw-servidor",
  "axum",
+ "base64 0.23.1",
  "clap",
  "crossterm",
  "ctor",
