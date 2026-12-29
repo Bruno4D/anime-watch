@@ -11,7 +11,14 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
 fn dirs() -> Result<ProjectDirs> {
-    ProjectDirs::from("", "", "aw").context(t!("no se pudo determinar el directorio personal"))
+    // Las pruebas, aparte: que no toquen la sesión, la lista ni los cambios sin enviar de quien
+    // las ejecuta.
+    let dirs = if cfg!(test) {
+        ProjectDirs::from_path(std::env::temp_dir().join("aw-pruebas"))
+    } else {
+        ProjectDirs::from("", "", "aw")
+    };
+    dirs.context(t!("no se pudo determinar el directorio personal"))
 }
 
 pub fn ruta_config() -> Result<PathBuf> {
@@ -569,6 +576,23 @@ mod tests {
         let c: Config = toml::from_str(&nuevo).unwrap();
         assert_eq!(c.descargas.grupos_preferidos, ["SubsPlease"]);
         assert_eq!(c.descargas.resolucion.as_deref(), Some("1080p"));
+    }
+
+    #[test]
+    fn las_pruebas_no_tocan_lo_de_verdad() {
+        let personal = directories::BaseDirs::new().unwrap();
+        for ruta in [
+            ruta_config(),
+            ruta_sesion(),
+            ruta_cache_lista(),
+            ruta_pendientes(),
+            ruta_posiciones(),
+            dir_datos(),
+        ] {
+            let ruta = ruta.unwrap();
+            assert!(ruta.starts_with(std::env::temp_dir()), "{ruta:?}");
+            assert!(!ruta.starts_with(personal.config_dir()), "{ruta:?}");
+        }
     }
 
     #[test]
