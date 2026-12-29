@@ -49,19 +49,32 @@ impl Tipo {
     }
 }
 
-/// Qué reproducir.
+/// Qué reproducir: uno o varios vídeos seguidos.
 pub struct Peticion {
-    pub url: String,
-    /// Token del servidor, para la cabecera `Authorization` (vacío con un enlace firmado).
+    /// Token del servidor, para la cabecera `Authorization` (vacío con enlaces firmados).
     pub token: String,
+    /// Nunca vacío.
+    pub videos: Vec<Video>,
+}
+
+/// Un vídeo de la lista. `url` es la ruta en el servidor hasta que se prepara la petición.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Video {
+    pub url: String,
     pub titulo: String,
     /// Segundo por el que empezar (para seguir por donde se dejó).
     pub inicio: Option<f64>,
 }
 
+/// Máximo de vídeos en una lista: los enlaces firmados caducan a las 12 horas y en Windows la
+/// línea de órdenes tiene un límite.
+pub const MAXIMO_LISTA: usize = 24;
+
 /// Por dónde va la reproducción.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Posicion {
+    /// Qué vídeo de la lista (desde 0).
+    pub video: usize,
     /// Porcentaje reproducido (0-100).
     pub porcentaje: f64,
     pub segundos: f64,
@@ -73,6 +86,8 @@ const CADA: f64 = 10.0;
 /// Eventos que se envían a la interfaz.
 #[derive(Debug)]
 pub enum Evento {
+    /// Ha pasado a otro vídeo de la lista.
+    Empieza,
     /// Se ha superado el umbral: el episodio cuenta como visto.
     Visto,
     /// Por dónde va, en segundos, para seguir ahí otra vez. Se avisa cada poco y al cerrar,
@@ -100,7 +115,7 @@ pub trait Reproductor: Send + Sync {
         true
     }
 
-    /// Reproduce y llama a `posicion` cada vez que cambia por dónde va. Termina cuando se
+    /// Reproduce la lista y llama a `posicion` cada vez que cambia por dónde va. Termina cuando se
     /// cierra.
     fn reproducir<'a>(
         &'a self,
@@ -128,30 +143,30 @@ pub fn desde_config(c: &ConfigReproductor) -> Arc<dyn Reproductor> {
     }
 }
 
-/// La petición para reproducir `ruta` del servidor: con el token en la cabecera si el
-/// reproductor puede mandarla, y si no con un enlace firmado que pide al servidor.
+/// La petición para reproducir `videos` (con su ruta en el servidor): con el token en la
+/// cabecera si el reproductor puede mandarla, y si no con enlaces firmados que pide al servidor.
 pub async fn peticion(
     reproductor: &dyn Reproductor,
     servidor: &Servidor,
-    ruta: &str,
-    titulo: String,
-    inicio: Option<f64>,
+    mut videos: Vec<Video>,
 ) -> anyhow::Result<Peticion> {
-    let (url, token) = if reproductor.manda_cabeceras() {
-        (servidor.url_ver(ruta), servidor.token().to_string())
-    } else {
-        (servidor.enlace_firmado(ruta).await?, String::new())
-    };
+    let con_token = reproductor.manda_cabeceras();
+    for v in &mut videos {
+        v.url = if con_token {
+            servidor.url_ver(&v.url)
+        } else {
+            servidor.enlace_firmado(&v.url).await?
+        };
+    }
+    let token = if con_token { servidor.token() } else { "" };
     Ok(Peticion {
-        url,
-        token,
-        titulo,
-        inicio,
+        token: token.to_string(),
+        videos,
     })
 }
 
-/// Estado de una reproducción para decidir qué avisar.
-#[derive(Default)]
+/// Estado de un vídeo de la lista para decidir qué avisar.
+#[derive(Default, Clone)]
 struct Seguimiento {
     visto: bool,
     /// Última posición conocida y última avisada (segundos).
@@ -159,46 +174,69 @@ struct Seguimiento {
     avisada: Option<f64>,
 }
 
-/// Reproduce y llama a `avisar` con cada evento: `Posicion` cada poco mientras no esté visto
+impl Seguimiento {
+    /// La última posición, si falta por avisar.
+    fn por_avisar(&mut self) -> Option<Evento> {
+        if self.visto || self.ultima == self.avisada {
+            return None;
+        }
+        self.avisada = self.ultima;
+        self.ultima.map(Evento::Posicion)
+    }
+}
+
+/// Reproduce y llama a `avisar` con cada evento y el vídeo de la lista del que es: `Empieza` al
+/// pasar a otro (del primero no se avisa), `Posicion` cada poco mientras no esté visto
 /// (y al cerrar), `Visto` una sola vez al pasar `umbral` (fracción, 0.85 = 85 %) y `Cerrado`
 /// siempre al terminar.
 pub async fn reproducir(
     reproductor: &dyn Reproductor,
     umbral: f64,
     peticion: Peticion,
-    avisar: impl Fn(Evento) + Send + Sync,
+    avisar: impl Fn(usize, Evento) + Send + Sync,
 ) {
     let umbral = umbral.clamp(0.0, 1.0) * 100.0;
-    let estado = Mutex::new(Seguimiento::default());
+    // El vídeo por el que va y cómo va cada uno.
+    let estado = Mutex::new((0, vec![Seguimiento::default(); peticion.videos.len()]));
     let posicion = |p: Posicion| {
-        let mut e = estado.lock().unwrap();
+        let mut estado = estado.lock().unwrap();
+        let (actual, videos) = &mut *estado;
+        if p.video >= videos.len() {
+            return;
+        }
+        if p.video != *actual {
+            let anterior = std::mem::replace(actual, p.video);
+            if let Some(e) = videos[anterior].por_avisar() {
+                avisar(anterior, e);
+            }
+            avisar(p.video, Evento::Empieza);
+        }
+        let e = &mut videos[p.video];
         if e.visto {
             return;
         }
         if p.porcentaje >= umbral {
             e.visto = true;
-            drop(e);
-            return avisar(Evento::Visto);
+            return avisar(p.video, Evento::Visto);
         }
         e.ultima = Some(p.segundos);
         if e.avisada.is_none_or(|a| (p.segundos - a).abs() >= CADA) {
-            e.avisada = Some(p.segundos);
-            drop(e);
-            avisar(Evento::Posicion(p.segundos));
+            e.avisada = e.ultima;
+            avisar(p.video, Evento::Posicion(p.segundos));
         }
     };
     let resultado = reproductor.reproducir(peticion, &posicion).await;
-    let e = estado.into_inner().unwrap();
-    if !e.visto
-        && let Some(s) = e.ultima
-        && e.avisada != Some(s)
-    {
-        avisar(Evento::Posicion(s));
+    let (actual, mut videos) = estado.into_inner().unwrap();
+    if let Some(e) = videos.get_mut(actual).and_then(Seguimiento::por_avisar) {
+        avisar(actual, e);
     }
     if let Err(e) = resultado {
-        avisar(Evento::Error(format!("{}: {e:#}", reproductor.nombre())));
+        avisar(
+            actual,
+            Evento::Error(format!("{}: {e:#}", reproductor.nombre())),
+        );
     }
-    avisar(Evento::Cerrado);
+    avisar(actual, Evento::Cerrado);
 }
 
 #[cfg(test)]
@@ -213,6 +251,14 @@ mod tests {
         error: bool,
     }
 
+    fn video() -> Video {
+        Video {
+            url: String::new(),
+            titulo: String::new(),
+            inicio: None,
+        }
+    }
+
     impl Reproductor for Falso {
         fn nombre(&self) -> &str {
             "falso"
@@ -225,7 +271,10 @@ mod tests {
         ) -> FuturoReproduccion<'a> {
             Box::pin(async move {
                 for &p in &self.posiciones {
+                    // Las centenas son el vídeo de la lista.
+                    let (video, p) = ((p / 100.0) as usize, p % 100.0);
                     posicion(Posicion {
+                        video,
                         porcentaje: p,
                         segundos: p * 10.0,
                     });
@@ -241,13 +290,12 @@ mod tests {
     async fn eventos(falso: Falso) -> Vec<String> {
         let vistos = Mutex::new(Vec::new());
         let peticion = Peticion {
-            url: String::new(),
             token: String::new(),
-            titulo: String::new(),
-            inicio: None,
+            videos: vec![video(); 3],
         };
-        reproducir(&falso, 0.85, peticion, |e| {
-            vistos.lock().unwrap().push(format!("{e:?}"))
+        reproducir(&falso, 0.85, peticion, |i, e| {
+            let i = if i == 0 { "".into() } else { format!("{i} ") };
+            vistos.lock().unwrap().push(format!("{i}{e:?}"))
         })
         .await;
         vistos.into_inner().unwrap()
@@ -289,6 +337,30 @@ mod tests {
         assert_eq!(
             e,
             ["Posicion(100.0)", "Posicion(849.0)", "Visto", "Cerrado"]
+        );
+    }
+
+    #[tokio::test]
+    async fn cada_video_de_la_lista_por_su_cuenta() {
+        let e = eventos(Falso {
+            // Acaba el primero, salta el segundo a medias, vuelve al primero (ya visto) y deja
+            // el tercero empezado. El 3 no está en la lista.
+            posiciones: vec![90.0, 99.0, 110.0, 110.5, 5.0, 203.0, 350.0],
+            error: false,
+        })
+        .await;
+        assert_eq!(
+            e,
+            [
+                "Visto",
+                "1 Empieza",
+                "1 Posicion(100.0)",
+                "1 Posicion(105.0)",
+                "Empieza",
+                "2 Empieza",
+                "2 Posicion(30.0)",
+                "2 Cerrado"
+            ]
         );
     }
 

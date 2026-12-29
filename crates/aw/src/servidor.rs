@@ -1,13 +1,14 @@
 //! Cliente de la API de `aw-servidor`.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use aw_comun::api::{
-    Biblioteca, Borrar, CodigoVinculacion, Descarga, Dispositivo, PREFIJO_API, PREFIJO_VER,
-    PeticionDescarga, PeticionOrganizar, PeticionSesionAnilist, PeticionVinculacion, PlanOrganizar,
-    ResultadoBorrar, ResultadoOrganizar, Seguimiento, SesionAnilist, Vinculado, Vincular, Visto,
-    codificar_ruta,
+    Archivo, Biblioteca, Borrar, CodigoVinculacion, Descarga, Dispositivo, PREFIJO_API,
+    PREFIJO_VER, PeticionDescarga, PeticionOrganizar, PeticionSesionAnilist, PeticionVinculacion,
+    PlanOrganizar, ResultadoBorrar, ResultadoOrganizar, Seguimiento, SesionAnilist, Vinculado,
+    Vincular, Visto, codificar_ruta,
 };
 use aw_comun::nyaa::{Fuente, Resultado};
 use aw_comun::subs::Comprobacion;
@@ -365,6 +366,15 @@ pub fn nombre_equipo() -> String {
 }
 
 pub use aw_comun::api::{Descargados, agrupar};
+
+/// Los episodios de `hay` que van justo detrás de `ep`, para verlos seguidos. Para en el primero
+/// que falte: ver uno posterior daría por visto el que falta.
+pub fn siguientes(hay: &BTreeMap<u32, Archivo>, ep: u32) -> Vec<(u32, &Archivo)> {
+    (ep.saturating_add(1)..)
+        .map_while(|ep| Some((ep, hay.get(&ep)?)))
+        .take(crate::reproductor::MAXIMO_LISTA - 1)
+        .collect()
+}
 
 /// Tamaño legible: «850 MB», «4.2 GB».
 pub fn texto_tamaño(bytes: u64) -> String {

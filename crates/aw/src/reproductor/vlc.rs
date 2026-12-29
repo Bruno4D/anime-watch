@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 use tokio::process::Command;
 
-use super::{FuturoReproduccion, Peticion, Posicion, Reproductor};
+use super::{FuturoReproduccion, Peticion, Posicion, Reproductor, Video};
 
 /// Si VLC se cierra antes de esto sin haber contestado, no se avisa (se abrió y se cerró).
 const SIN_RESPUESTA: Duration = Duration::from_secs(30);
@@ -44,9 +44,9 @@ impl Vlc {
         let clave = clave_aleatoria()?;
         let mut orden = Command::new(&self.programa);
         orden
-            .args(argumentos(&peticion, puerto, &clave))
+            .args(argumentos(puerto, &clave))
             .args(&self.argumentos)
-            .arg(&peticion.url)
+            .args(lista(&peticion.videos))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
@@ -60,7 +60,9 @@ impl Vlc {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(2))
             .build()?;
-        let url = format!("http://127.0.0.1:{puerto}/requests/status.json");
+        let base = format!("http://127.0.0.1:{puerto}/requests");
+        // Los ids de VLC de los vídeos de la lista, cuando los diga.
+        let mut ids = Vec::new();
         let (empezo, mut respondio) = (std::time::Instant::now(), false);
         loop {
             tokio::select! {
@@ -77,7 +79,15 @@ impl Vlc {
                     return Ok(());
                 }
                 () = tokio::time::sleep(Duration::from_secs(1)) => {
-                    if let Some(p) = consultar(&http, &url, &clave).await {
+                    let total = peticion.videos.len();
+                    if ids.len() < total
+                        && let Some(v) = consultar(&http, &format!("{base}/playlist.json"), &clave).await
+                    {
+                        ids = leer_lista(&v, total);
+                    }
+                    if let Some(v) = consultar(&http, &format!("{base}/status.json"), &clave).await
+                        && let Some(p) = leer_estado(&v, &ids)
+                    {
                         respondio = true;
                         posicion(p);
                     }
@@ -87,9 +97,9 @@ impl Vlc {
     }
 }
 
-/// Opciones de VLC para esta reproducción (sin el enlace ni los argumentos del usuario).
-fn argumentos(p: &Peticion, puerto: u16, clave: &str) -> Vec<String> {
-    let mut a = vec![
+/// Opciones de VLC para esta reproducción (sin los enlaces ni los argumentos del usuario).
+fn argumentos(puerto: u16, clave: &str) -> Vec<String> {
+    vec![
         // Una instancia nueva: con «solo una», el enlace iría a otra ya abierta y esta
         // terminaría al momento.
         "--no-one-instance".into(),
@@ -98,16 +108,22 @@ fn argumentos(p: &Peticion, puerto: u16, clave: &str) -> Vec<String> {
         "--http-host=127.0.0.1".into(),
         format!("--http-port={puerto}"),
         format!("--http-password={clave}"),
-        format!("--meta-title={}", p.titulo),
-    ];
-    if let Some(s) = p.inicio {
-        a.push(format!("--start-time={s:.1}"));
+    ]
+}
+
+/// Los vídeos para la línea de órdenes: las opciones con «:» son del enlace que va delante.
+fn lista(videos: &[Video]) -> Vec<String> {
+    let mut a = Vec::new();
+    for v in videos {
+        a.push(v.url.clone());
+        a.push(format!(":meta-title={}", v.titulo));
+        a.extend(v.inicio.map(|s| format!(":start-time={s:.1}")));
     }
     a
 }
 
-/// Por dónde va, según la interfaz HTTP de VLC (None si aún no responde o no hay vídeo).
-async fn consultar(http: &reqwest::Client, url: &str, clave: &str) -> Option<Posicion> {
+/// Lo que dice la interfaz HTTP de VLC (None si aún no responde).
+async fn consultar(http: &reqwest::Client, url: &str, clave: &str) -> Option<Value> {
     let r = http
         .get(url)
         .basic_auth("", Some(clave))
@@ -116,11 +132,36 @@ async fn consultar(http: &reqwest::Client, url: &str, clave: &str) -> Option<Pos
         .ok()?
         .error_for_status()
         .ok()?;
-    leer_estado(&r.json::<Value>().await.ok()?)
+    r.json().await.ok()
 }
 
-/// `{"time": 120, "length": 1440, "position": 0.083, …}` → posición.
-fn leer_estado(v: &Value) -> Option<Posicion> {
+/// Los ids de los primeros `total` vídeos de `playlist.json`, en orden. Es un árbol: carpetas
+/// («Playlist», y detrás la biblioteca de medios) con `children` y vídeos de tipo «leaf».
+fn leer_lista(v: &Value, total: usize) -> Vec<u64> {
+    fn recorrer(v: &Value, ids: &mut Vec<u64>) {
+        if v["type"] == "leaf" {
+            ids.extend(id(&v["id"]));
+        }
+        for hijo in v["children"].as_array().into_iter().flatten() {
+            recorrer(hijo, ids);
+        }
+    }
+    let mut ids = Vec::new();
+    recorrer(v, &mut ids);
+    ids.truncate(total);
+    ids
+}
+
+/// Un id de VLC: un número o, según dónde, un número en texto.
+fn id(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_str()?.parse().ok())
+}
+
+/// `{"currentplid": 4, "time": 120, "length": 1440, "position": 0.083, …}` → posición en el
+/// vídeo con ese id (None si no hay vídeo o no es de la lista).
+fn leer_estado(v: &Value, ids: &[u64]) -> Option<Posicion> {
+    let actual = id(&v["currentplid"])?;
+    let video = ids.iter().position(|&i| i == actual)?;
     let duracion = v["length"].as_f64().filter(|&d| d > 0.0)?;
     let segundos = v["time"].as_f64()?;
     let porcentaje = v["position"]
@@ -129,6 +170,7 @@ fn leer_estado(v: &Value) -> Option<Posicion> {
         .clamp(0.0, 1.0)
         * 100.0;
     Some(Posicion {
+        video,
         porcentaje,
         segundos,
     })
@@ -147,32 +189,58 @@ mod tests {
 
     #[test]
     fn lee_el_estado() {
-        let p = leer_estado(&json!({ "time": 720, "length": 1440, "position": 0.5 })).unwrap();
-        assert_eq!((p.segundos, p.porcentaje), (720.0, 50.0));
+        let ids = leer_lista(
+            &json!({ "type": "node", "id": "1", "children": [
+                { "type": "node", "id": "2", "name": "Playlist", "children": [
+                    { "type": "leaf", "id": "4", "current": "current" },
+                    { "type": "leaf", "id": "5" }
+                ] },
+                { "type": "node", "id": "3", "name": "Media Library", "children": [
+                    { "type": "leaf", "id": "9" }
+                ] }
+            ] }),
+            2,
+        );
+        assert_eq!(ids, [4, 5]);
+        let leer = |mut v: Value| {
+            v["currentplid"] = 5.into();
+            leer_estado(&v, &ids)
+        };
+        let p = leer(json!({ "time": 720, "length": 1440, "position": 0.5 })).unwrap();
+        assert_eq!((p.video, p.segundos, p.porcentaje), (1, 720.0, 50.0));
+        // Algo que ha añadido el usuario no es ningún episodio.
+        let otro = json!({ "currentplid": 9, "time": 720, "length": 1440 });
+        assert!(leer_estado(&otro, &ids).is_none());
         // Sin «position», de la duración.
-        let p = leer_estado(&json!({ "time": 360, "length": 1440 })).unwrap();
+        let p = leer(json!({ "time": 360, "length": 1440 })).unwrap();
         assert_eq!(p.porcentaje, 25.0);
         // Aún sin vídeo cargado.
-        assert!(leer_estado(&json!({ "time": 0, "length": 0, "position": 0.0 })).is_none());
-        assert!(leer_estado(&json!({ "state": "stopped" })).is_none());
+        assert!(leer(json!({ "time": 0, "length": 0, "position": 0.0 })).is_none());
+        assert!(leer(json!({ "state": "stopped" })).is_none());
     }
 
     #[test]
     fn opciones_de_vlc() {
-        let p = Peticion {
-            url: "http://x/ver/a.mkv?firma=1".into(),
-            token: String::new(),
-            titulo: "Serie — 3".into(),
-            inicio: Some(95.0),
+        let v = |n: u32, inicio| Video {
+            url: format!("http://x/ver/{n}.mkv?firma=1"),
+            titulo: format!("Serie — {n}"),
+            inicio,
         };
-        let a = argumentos(&p, 4321, "abc");
+        let a = argumentos(4321, "abc");
         assert!(a.contains(&"--http-host=127.0.0.1".to_string()));
         assert!(a.contains(&"--http-port=4321".to_string()));
         assert!(a.contains(&"--http-password=abc".to_string()));
-        assert!(a.contains(&"--start-time=95.0".to_string()));
-        assert!(a.contains(&"--meta-title=Serie — 3".to_string()));
-        // El enlace no va aquí (va el último, tras los argumentos del usuario).
-        assert!(!a.iter().any(|x| x.contains("firma")));
+        // Las opciones de cada vídeo van detrás de su enlace.
+        assert_eq!(
+            lista(&[v(3, Some(95.0)), v(4, None)]),
+            [
+                "http://x/ver/3.mkv?firma=1",
+                ":meta-title=Serie — 3",
+                ":start-time=95.0",
+                "http://x/ver/4.mkv?firma=1",
+                ":meta-title=Serie — 4",
+            ]
+        );
     }
 
     /// Contra una interfaz HTTP de VLC simulada: con la contraseña responde, sin ella no.
@@ -199,8 +267,8 @@ mod tests {
         );
         tokio::spawn(async move { axum::serve(escucha, app).await });
         let http = reqwest::Client::new();
-        let p = consultar(&http, &url, "abc").await.unwrap();
-        assert_eq!((p.segundos, p.porcentaje), (100.0, 10.0));
+        let v = consultar(&http, &url, "abc").await.unwrap();
+        assert_eq!(v["time"], 100);
         assert!(consultar(&http, &url, "mala").await.is_none());
     }
 }

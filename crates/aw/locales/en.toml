@@ -1112,3 +1112,4 @@ _version = 1
 "Baja: " = "Fetches: "
 "ninguno todavía" = "none yet"
 " · Bajados: " = " · Downloaded: "
+" y detrás hasta el %{ultimo}" = ", then up to %{ultimo}"

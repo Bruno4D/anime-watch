@@ -11,7 +11,7 @@ use aw_comun::anilist::Cliente;
 
 use crate::config::{Config, Sesion};
 use crate::posiciones::Posiciones;
-use crate::reproductor::{self, Evento};
+use crate::reproductor::{self, Evento, Video};
 use crate::servidor::{self, Servidor};
 
 /// Esquema de los enlaces.
@@ -65,7 +65,8 @@ pub async fn ejecutar(enlace: &str) -> Result<()> {
     let servidor = Servidor::new(&s.url, &s.token);
     let biblioteca = servidor.biblioteca().await?;
     let descargados = servidor::agrupar(&biblioteca.archivos);
-    let Some(archivo) = descargados.get(&media_id).and_then(|e| e.get(&episodio)) else {
+    let hay = descargados.get(&media_id);
+    let Some((hay, archivo)) = hay.and_then(|h| Some((h, h.get(&episodio)?))) else {
         bail!(
             "{}",
             t!(
@@ -86,25 +87,35 @@ pub async fn ejecutar(enlace: &str) -> Result<()> {
     let r = &config.reproductor;
     let mut posiciones = Posiciones::cargar(r.retroceso, r.olvidar_dias);
     let reproductor = reproductor::desde_config(r);
-    let peticion = reproductor::peticion(
-        &*reproductor,
-        &servidor,
-        &archivo.ruta,
-        format!("{titulo} — {episodio}"),
-        posiciones.inicio(media_id, episodio),
-    )
-    .await?;
+    // Como en el TUI, detrás van los siguientes.
+    let mut eps = vec![(episodio, archivo)];
+    if reproductor.sigue_la_posicion() {
+        eps.extend(servidor::siguientes(hay, episodio));
+    }
+    let (eps, videos): (Vec<u32>, Vec<Video>) = eps
+        .into_iter()
+        .map(|(ep, a)| {
+            let video = Video {
+                url: a.ruta.clone(),
+                titulo: format!("{titulo} — {ep}"),
+                inicio: posiciones.inicio(media_id, ep),
+            };
+            (ep, video)
+        })
+        .unzip();
+    let peticion = reproductor::peticion(&*reproductor, &servidor, videos).await?;
     let umbral = r.umbral_visto;
     let (tx, mut eventos) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(async move {
-        reproductor::reproducir(&*reproductor, umbral, peticion, move |e| {
-            let _ = tx.send(e);
+        reproductor::reproducir(&*reproductor, umbral, peticion, move |i, e| {
+            let _ = tx.send((eps[i], e));
         })
         .await;
     });
     let mut errores = Vec::new();
-    while let Some(evento) = eventos.recv().await {
+    while let Some((episodio, evento)) = eventos.recv().await {
         match evento {
+            Evento::Empieza => {}
             Evento::Posicion(segundos) => posiciones.apuntar(media_id, episodio, segundos),
             Evento::Visto => {
                 posiciones.olvidar(media_id, episodio);

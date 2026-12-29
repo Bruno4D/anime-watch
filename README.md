@@ -311,6 +311,11 @@ marca como visto en AniList, con los cambios de estado automáticos (Pendiente �
 último episodio → Completado; empezar de nuevo algo completado → Reviendo). Si cierras el reproductor a
 mitad de episodio, la próxima vez sigue por donde ibas (unos segundos antes).
 
+Detrás de ese episodio van en la lista de reproducción los siguientes que tengas en el servidor,
+hasta el primero que falte (como mucho 24 en total): se ven seguidos y cada uno se marca como visto al
+pasar su 85 %. Lo mismo al reproducir cualquier episodio sin ver desde otra sección; uno ya visto
+se abre solo. Con reproductores que no dicen por dónde van (ni mpv ni VLC) se abre solo uno.
+
 `v` abre **gestionar episodios**: los episodios de ese anime que hay en el servidor (vistos, sin
 ver y a medias). `Intro` ve el seleccionado (ver uno antiguo no baja tu progreso); `espacio` marca
 y `*` marca todos; `d` borra los marcados (o el seleccionado) y `x` los ya vistos, siempre con

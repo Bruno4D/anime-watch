@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::posiciones;
-use crate::reproductor::Evento;
+use crate::reproductor::{Evento, Video};
 
 /// Menú para gestionar los episodios descargados: verlos o borrarlos.
 pub struct ElegirEpisodio {
@@ -156,11 +156,55 @@ impl App {
                 .into(),
             );
         };
-        self.reproducir(&archivo, id, ep, &titulo);
+        self.reproducir_lista(&archivo, id, ep, &titulo, true);
     }
 
-    /// Reproduce un archivo concreto como episodio `ep` del anime `media_id`.
+    /// Reproduce un archivo concreto como episodio `ep` del anime `media_id` y, si aún no lo has
+    /// visto, detrás los siguientes.
     pub(super) fn reproducir(&mut self, archivo: &Archivo, media_id: u64, ep: u32, titulo: &str) {
+        let sin_ver = media_id != 0 && self.entrada(media_id).is_none_or(|e| ep > e.progreso);
+        self.reproducir_lista(archivo, media_id, ep, titulo, sin_ver);
+    }
+
+    /// Los episodios que se pasan al reproductor: `ep` y, si `seguidos`, los que haya detrás.
+    fn lista_de_reproduccion(
+        &self,
+        archivo: &Archivo,
+        media_id: u64,
+        ep: u32,
+        titulo: &str,
+        seguidos: bool,
+    ) -> (Vec<u32>, Vec<Video>) {
+        let mut eps = vec![(ep, archivo)];
+        // Sin saber por dónde va no se sabría cuáles has visto: solo uno.
+        if seguidos
+            && self.reproductor.sigue_la_posicion()
+            && let Some(hay) = self.descargados.get(&media_id)
+        {
+            eps.extend(servidor::siguientes(hay, ep));
+        }
+        eps.into_iter()
+            .map(|(ep, a)| {
+                let video = Video {
+                    url: a.ruta.clone(),
+                    titulo: format!("{titulo} — {ep}"),
+                    inicio: (media_id != 0)
+                        .then(|| self.posiciones.inicio(media_id, ep))
+                        .flatten(),
+                };
+                (ep, video)
+            })
+            .unzip()
+    }
+
+    fn reproducir_lista(
+        &mut self,
+        archivo: &Archivo,
+        media_id: u64,
+        ep: u32,
+        titulo: &str,
+        seguidos: bool,
+    ) {
         let Some(servidor) = self.servidor.clone() else {
             return;
         };
@@ -174,41 +218,39 @@ impl App {
             );
         }
         self.reproduciendo = Some((media_id, ep));
-        let inicio = (media_id != 0)
-            .then(|| self.posiciones.inicio(media_id, ep))
-            .flatten();
+        let (eps, videos) = self.lista_de_reproduccion(archivo, media_id, ep, titulo, seguidos);
+        let (inicio, ultimo) = (videos[0].inicio, eps[eps.len() - 1]);
         let (rep, umbral) = (
             self.reproductor.clone(),
             self.config_reproductor.umbral_visto,
         );
-        let (tx, ruta, titulo_ep) = (
-            self.tx.clone(),
-            archivo.ruta.clone(),
-            format!("{titulo} — {ep}"),
-        );
+        let tx = self.tx.clone();
         tokio::spawn(async move {
-            let avisar = |evento| {
+            let avisar = |video: usize, evento| {
                 let _ = tx.send(Mensaje::Reproductor {
                     media_id,
-                    episodio: ep,
+                    episodio: eps[video],
                     evento,
                 });
             };
-            match reproductor::peticion(&*rep, &servidor, &ruta, titulo_ep, inicio).await {
+            match reproductor::peticion(&*rep, &servidor, videos).await {
                 Ok(peticion) => reproductor::reproducir(&*rep, umbral, peticion, avisar).await,
                 Err(e) => {
-                    avisar(Evento::Error(format!("{e:#}")));
-                    avisar(Evento::Cerrado);
+                    avisar(0, Evento::Error(format!("{e:#}")));
+                    avisar(0, Evento::Cerrado);
                 }
             }
         });
-        let desde = inicio.map_or(String::new(), |s| {
+        let mut desde = inicio.map_or(String::new(), |s| {
             t!(
                 " (sigue en %{tiempo})",
                 tiempo = posiciones::texto_tiempo(s)
             )
             .into()
         });
+        if ultimo > ep {
+            desde.push_str(&t!(" y detrás hasta el %{ultimo}", ultimo = ultimo));
+        }
         if media_id == 0 {
             self.avisar(t!("Reproduciendo «%{titulo}»", titulo = titulo).into());
         } else {
@@ -226,6 +268,7 @@ impl App {
 
     pub(super) fn evento_reproductor(&mut self, media_id: u64, episodio: u32, evento: Evento) {
         match evento {
+            Evento::Empieza => self.reproduciendo = Some((media_id, episodio)),
             Evento::Visto => {
                 self.posiciones.olvidar(media_id, episodio);
                 self.marcar_visto(media_id, episodio);
@@ -386,6 +429,44 @@ mod tests {
         let mut app = casi_terminado();
         pulsar(&mut app, KeyCode::Char('+'));
         assert!(matches!(&app.modo, Modo::Puntuacion(p) if p.terminado && p.media_id == 7));
+    }
+
+    #[test]
+    fn lista_con_los_siguientes_sin_ver() {
+        let mut app = app();
+        let a = |ep: u32| pruebas::archivo_de(&format!("D/{ep}.mkv"), 7, ep);
+        app.descargados = servidor::agrupar(&[a(1), a(2), a(3), a(4), a(5), a(7)]);
+        let eps = |app: &App, ep: u32, seguidos: bool| {
+            let (eps, videos) = app.lista_de_reproduccion(&a(ep), 7, ep, "D", seguidos);
+            assert_eq!(videos.len(), eps.len());
+            assert_eq!(videos[0].url, format!("D/{ep}.mkv"));
+            assert_eq!(videos[0].titulo, format!("D — {ep}"));
+            eps
+        };
+        // Hasta el hueco: ver el 7 daría por visto el 6.
+        assert_eq!(eps(&app, 3, true), [3, 4, 5]);
+        assert_eq!(eps(&app, 7, true), [7]);
+        assert_eq!(eps(&app, 1, false), [1]);
+        // Un reproductor que no dice por dónde va: de uno en uno.
+        app.reproductor = reproductor::desde_config(&config::ConfigReproductor {
+            programa: "celluloid".into(),
+            ..Default::default()
+        });
+        assert_eq!(eps(&app, 3, true), [3]);
+    }
+
+    #[test]
+    fn al_pasar_de_episodio_marca_cada_uno() {
+        let mut app = app();
+        app.reproduciendo = Some((7, 3));
+        app.evento_reproductor(7, 3, Evento::Visto);
+        app.evento_reproductor(7, 4, Evento::Empieza);
+        assert_eq!(app.reproduciendo, Some((7, 4)));
+        assert_eq!(app.entrada(7).unwrap().progreso, 3);
+        app.evento_reproductor(7, 4, Evento::Visto);
+        assert_eq!(app.entrada(7).unwrap().progreso, 4);
+        app.evento_reproductor(7, 4, Evento::Cerrado);
+        assert_eq!(app.reproduciendo, None);
     }
 
     #[test]

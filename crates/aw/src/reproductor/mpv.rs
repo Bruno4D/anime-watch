@@ -10,7 +10,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
-use super::{FuturoReproduccion, Peticion, Posicion, Reproductor};
+use super::{FuturoReproduccion, Peticion, Posicion, Reproductor, Video};
 
 pub struct Mpv {
     /// Ejecutable.
@@ -84,16 +84,13 @@ impl Mpv {
         let mut hijo = orden
             .arg(format!("--input-ipc-server={}", socket.display()))
             .arg(format!("--include={}", opciones.0.display()))
-            .arg(format!("--force-media-title={}", peticion.titulo))
-            .args(peticion.inicio.map(|s| format!("--start={s:.1}")))
             // mpv decodifica por software si no se le dice otra cosa; por hardware gasta mucha menos
             // CPU y batería. auto-safe usa el hardware solo donde va bien.
             // Solo si el mpv.conf del usuario no elige ya (lo de la línea de órdenes manda), y antes
             // de `argumentos` para que se pueda cambiar desde [reproductor].
             .args((!hwdec_en_mpv_conf()).then_some("--hwdec=auto-safe"))
             .args(&self.argumentos)
-            .arg("--")
-            .arg(&peticion.url)
+            .args(lista(&peticion.videos))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -131,21 +128,29 @@ impl Mpv {
         let (lectura, mut escritura) = tokio::io::split(conexion);
         escritura
             .write_all(
-                b"{\"command\":[\"observe_property\",1,\"percent-pos\"]}\n\
-                  {\"command\":[\"observe_property\",2,\"time-pos\"]}\n",
+                b"{\"command\":[\"observe_property\",1,\"playlist-pos\"]}\n\
+                  {\"command\":[\"observe_property\",2,\"percent-pos\"]}\n\
+                  {\"command\":[\"observe_property\",3,\"time-pos\"]}\n",
             )
             .await?;
 
-        let (mut pct, mut seg) = (None, None);
+        let (mut video, mut pct, mut seg) = (None, None, None);
         let mut lineas = BufReader::new(lectura).lines();
         while let Ok(Some(linea)) = lineas.next_line().await {
             match propiedad(&linea) {
-                Some(("percent-pos", v)) => pct = Some(v),
-                Some(("time-pos", v)) => seg = Some(v),
+                // Lo que se sabía era del vídeo anterior.
+                Some(("playlist-pos", v)) => {
+                    // -1: ninguno.
+                    video = v.filter(|&v| v >= 0.0).map(|v| v as usize);
+                    (pct, seg) = (None, None);
+                }
+                Some(("percent-pos", v)) => pct = v,
+                Some(("time-pos", v)) => seg = v,
                 _ => continue,
             }
-            if let (Some(porcentaje), Some(segundos)) = (pct, seg) {
+            if let (Some(video), Some(porcentaje), Some(segundos)) = (video, pct, seg) {
                 posicion(Posicion {
+                    video,
                     porcentaje,
                     segundos,
                 });
@@ -157,6 +162,20 @@ impl Mpv {
         }
         Ok(())
     }
+}
+
+/// Los vídeos para la línea de órdenes, cada uno con su título y su comienzo: lo que va entre
+/// `--{` y `--}` solo vale para los de dentro.
+fn lista(videos: &[Video]) -> Vec<String> {
+    let mut a = Vec::new();
+    for v in videos {
+        a.push("--{".into());
+        a.push(format!("--force-media-title={}", v.titulo));
+        a.extend(v.inicio.map(|s| format!("--start={s:.1}")));
+        a.push(v.url.clone());
+        a.push("--}".into());
+    }
+    a
 }
 
 /// ¿Elige el `mpv.conf` del usuario cómo decodificar (`hwdec=…`)?
@@ -219,18 +238,19 @@ impl Drop for ArchivoOpciones {
     }
 }
 
-/// Nombre y valor numérico de un cambio de propiedad de mpv, si lo es.
-fn propiedad(linea: &str) -> Option<(&'static str, f64)> {
+/// Nombre y valor numérico (None si ahora no tiene) de un cambio de propiedad de mpv, si lo es.
+fn propiedad(linea: &str) -> Option<(&'static str, Option<f64>)> {
     let v: Value = serde_json::from_str(linea).ok()?;
     if v.get("event")?.as_str()? != "property-change" {
         return None;
     }
     let nombre = match v.get("name")?.as_str()? {
+        "playlist-pos" => "playlist-pos",
         "percent-pos" => "percent-pos",
         "time-pos" => "time-pos",
         _ => return None,
     };
-    Some((nombre, v.get("data")?.as_f64()?))
+    Some((nombre, v.get("data").and_then(Value::as_f64)))
 }
 
 #[cfg(test)]
@@ -272,12 +292,12 @@ mod tests {
     #[test]
     fn lee_propiedades() {
         let l = r#"{"event":"property-change","id":1,"name":"percent-pos","data":86.5}"#;
-        assert_eq!(propiedad(l), Some(("percent-pos", 86.5)));
+        assert_eq!(propiedad(l), Some(("percent-pos", Some(86.5))));
         let l = r#"{"event":"property-change","id":2,"name":"time-pos","data":12.25}"#;
-        assert_eq!(propiedad(l), Some(("time-pos", 12.25)));
+        assert_eq!(propiedad(l), Some(("time-pos", Some(12.25))));
         assert_eq!(
             propiedad(r#"{"event":"property-change","id":1,"name":"percent-pos"}"#),
-            None
+            Some(("percent-pos", None))
         );
         assert_eq!(
             propiedad(r#"{"event":"property-change","id":3,"name":"volume","data":50}"#),
@@ -287,5 +307,68 @@ mod tests {
             propiedad(r#"{"data":null,"error":"success","request_id":0}"#),
             None
         );
+    }
+
+    /// Con mpv de verdad (sin ventana ni sonido) y dos vídeos de 3 s hechos con ffmpeg.
+    #[tokio::test]
+    async fn sigue_una_lista_con_mpv() {
+        let hay = |p: &str| {
+            std::process::Command::new(p)
+                .arg(if p == "mpv" { "--version" } else { "-version" })
+                .output()
+                .is_ok()
+        };
+        if !hay("mpv") || !hay("ffmpeg") {
+            eprintln!("mpv o ffmpeg no están instalados: prueba omitida");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("aw-prueba-lista-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let videos: Vec<Video> = (0..2)
+            .map(|i| {
+                let ruta = dir.join(format!("{i}.mkv"));
+                let ok = std::process::Command::new("ffmpeg")
+                    .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+                    .arg("testsrc=duration=3:size=64x64:rate=10")
+                    .arg(&ruta)
+                    .status()
+                    .unwrap()
+                    .success();
+                assert!(ok);
+                Video {
+                    url: ruta.to_string_lossy().into(),
+                    titulo: format!("Serie, «rara» — {i}"),
+                    // Solo el segundo: no debe afectar al primero.
+                    inicio: (i == 1).then_some(1.0),
+                }
+            })
+            .collect();
+        let mpv = Mpv {
+            programa: "mpv".into(),
+            argumentos: ["--no-config", "--vo=null", "--ao=null"]
+                .map(String::from)
+                .into(),
+        };
+        let vistas = std::sync::Mutex::new(Vec::new());
+        let peticion = Peticion {
+            token: "t".into(),
+            videos,
+        };
+        let anotar = |p: Posicion| vistas.lock().unwrap().push(p);
+        tokio::time::timeout(Duration::from_secs(30), mpv.reproducir(peticion, &anotar))
+            .await
+            .unwrap()
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let vistas = vistas.into_inner().unwrap();
+        assert!(vistas.is_sorted_by_key(|p| p.video), "{vistas:?}");
+        let de = |i: usize| vistas.iter().filter(move |p| p.video == i);
+        assert!(de(0).next().unwrap().segundos < 0.9, "{vistas:?}");
+        assert!(de(0).next_back().unwrap().porcentaje > 85.0, "{vistas:?}");
+        // El segundo empieza en su segundo 1 y nunca con lo que quedaba del primero.
+        let primera = de(1).next().unwrap();
+        assert!((0.8..2.0).contains(&primera.segundos), "{vistas:?}");
+        assert!(primera.porcentaje < 85.0, "{vistas:?}");
+        assert!(de(1).next_back().unwrap().porcentaje > 85.0, "{vistas:?}");
     }
 }

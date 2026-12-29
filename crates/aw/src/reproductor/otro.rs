@@ -38,7 +38,7 @@ impl Reproductor for Otro {
         Box::pin(async move {
             Command::new(&self.programa)
                 .args(&self.argumentos)
-                .arg(&peticion.url)
+                .args(peticion.videos.iter().map(|v| &v.url))
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
