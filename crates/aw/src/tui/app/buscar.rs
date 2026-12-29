@@ -399,13 +399,10 @@ impl App {
         b.buscando = true;
         b.error = None;
         b.buscado = Some(f.clone());
-        let (cliente, tx) = (self.cliente.clone(), self.tx.clone());
-        tokio::spawn(async move {
-            let r = cliente
-                .explorar(&f, pagina, POR_PAGINA)
-                .await
-                .map_err(|e| e.to_string());
-            let _ = tx.send(Mensaje::Busqueda(n, pagina, r));
+        let cliente = self.cliente.clone();
+        self.lanzar(async move {
+            let r = cliente.explorar(&f, pagina, POR_PAGINA).await;
+            Mensaje::Busqueda(n, pagina, r.map_err(|e| e.to_string()))
         });
     }
 
@@ -459,10 +456,9 @@ impl App {
             return;
         }
         self.buscar.catalogo = Some(Carga::Cargando);
-        let (cliente, tx) = (self.cliente.clone(), self.tx.clone());
-        tokio::spawn(async move {
-            let r = cliente.catalogo().await.map_err(|e| e.to_string());
-            let _ = tx.send(Mensaje::Catalogo(r));
+        let cliente = self.cliente.clone();
+        self.lanzar(async move {
+            Mensaje::Catalogo(cliente.catalogo().await.map_err(|e| e.to_string()))
         });
     }
 

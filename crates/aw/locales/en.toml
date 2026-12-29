@@ -381,6 +381,7 @@ _version = 1
 "Aún no se sabe qué anime es; espera a que cargue" = "It isn't known yet which anime this is; wait for it to load"
 "Comprobando… si la página no confirma castellano, el servidor baja el principio del vídeo para leer sus pistas (puede tardar unos minutos)" = "Checking… if the page doesn't confirm Castilian, the server downloads the start of the video to read its tracks (it may take a few minutes)"
 "Cabecera del vídeo leída: %{valor}" = "Video header read: %{valor}"
+"pistas del vídeo (cabecera del .mkv):" = "video tracks (from the .mkv header):"
 "No se pudo leer la cabecera del vídeo: %{e}" = "Could not read the video header: %{e}"
 "No se sabe de qué anime es este torrent" = "It isn't known which anime this torrent is"
 "Buscando «%{texto}» en AniList…" = "Searching AniList for «%{texto}»…"

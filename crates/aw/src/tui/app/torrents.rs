@@ -354,11 +354,7 @@ impl App {
     pub(super) fn cabecera_recibida(&mut self, id: u64, r: Result<Option<Comprobacion>, String>) {
         match r {
             Ok(c) => {
-                if let Some(c) = &c
-                    && c.detalle
-                        .first()
-                        .is_some_and(|d| d.starts_with("pistas del vídeo"))
-                {
+                if let Some(c) = c.as_ref().filter(|c| c.cabecera) {
                     self.avisar(
                         t!(
                             "Cabecera del vídeo leída: %{valor}",
@@ -460,14 +456,12 @@ impl App {
         }
         self.avisar(t!("Buscando «%{texto}» en AniList…", texto = texto).to_string());
         let cliente = self.cliente.clone();
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let r = cliente
-                .buscar(&texto, 8)
-                .await
+        self.lanzar(async move {
+            let r = cliente.buscar(&texto, 8).await;
+            let r = r
                 .map(|rs| elegir_resultado(&texto, &rs))
                 .map_err(|e| e.to_string());
-            let _ = tx.send(Mensaje::InfoTorrent(texto, r));
+            Mensaje::InfoTorrent(texto, r)
         });
     }
 
@@ -1003,6 +997,7 @@ mod tests {
                 subs: Subs::Castellano,
                 confirmado: true,
                 detalle: vec![],
+                cabecera: false,
             })),
         );
         assert_eq!(ids(&app), antes);

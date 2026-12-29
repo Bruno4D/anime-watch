@@ -119,7 +119,7 @@ async fn analizar(ruta: &Path) -> Result<aw_comun::subs::Comprobacion> {
     if !salida.status.success() {
         bail!("{}", String::from_utf8_lossy(&salida.stderr).trim());
     }
-    let mut ps = pistas::desde_ffprobe(&String::from_utf8_lossy(&salida.stdout))?;
+    let mut ps = pistas::desde_ffprobe(&String::from_utf8_lossy(&salida.stdout))?.pistas;
     ps.extend(externos(ruta));
     Ok(pistas::clasificar(&ps))
 }

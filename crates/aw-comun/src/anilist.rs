@@ -144,6 +144,24 @@ impl Titulo {
         };
         otro.filter(|t| !t.is_empty()).unwrap_or(&self.preferido)
     }
+
+    /// Los demás títulos (preferido, romaji, inglés y nativo), sin el visible ni repetidos.
+    pub fn alternativos(&self) -> Vec<&str> {
+        let visible = self.visible();
+        let mut v: Vec<&str> = Vec::new();
+        let todos = [
+            Some(self.preferido.as_str()),
+            self.romaji.as_deref(),
+            self.english.as_deref(),
+            self.native.as_deref(),
+        ];
+        for t in todos.into_iter().flatten() {
+            if !t.is_empty() && t != visible && !v.contains(&t) {
+                v.push(t);
+            }
+        }
+        v
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

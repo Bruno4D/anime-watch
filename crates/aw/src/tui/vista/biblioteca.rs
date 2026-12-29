@@ -576,23 +576,7 @@ fn dibujar_vista_previa(
         t.visible().to_string(),
         Style::new().fg(ACENTO).bold(),
     ))];
-    let mut otros: Vec<&str> = [
-        Some(t.preferido.as_str()),
-        t.romaji.as_deref(),
-        t.english.as_deref(),
-        t.native.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|s| *s != t.visible())
-    .collect();
-    let mut vistos = Vec::new();
-    otros.retain(|s| {
-        let nuevo = !vistos.contains(s);
-        vistos.push(*s);
-        nuevo
-    });
-    for o in otros {
+    for o in t.alternativos() {
         lineas.push(Line::from(Span::styled(o.to_string(), tenue)));
     }
     lineas.push(Line::default());

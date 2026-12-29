@@ -79,9 +79,7 @@ impl Contexto {
             Contexto::Seguir => "seguir",
         }
     }
-}
 
-impl Contexto {
     /// Nombre para enseñarlo (en el editor de teclas).
     pub fn nombre(self) -> Cow<'static, str> {
         match self {

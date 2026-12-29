@@ -249,6 +249,7 @@ pub fn subs_por_titulo(titulo: &str, categoria: &str) -> Comprobacion {
         subs,
         confirmado: false,
         detalle,
+        cabecera: false,
     }
 }
 
@@ -357,6 +358,7 @@ pub fn subs_por_pagina(descripcion: &str, archivos: &[String]) -> Option<Comprob
         subs,
         confirmado: true,
         detalle,
+        cabecera: false,
     })
 }
 

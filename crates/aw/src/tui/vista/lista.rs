@@ -215,22 +215,7 @@ pub(super) fn dibujar_detalle(f: &mut Frame, app: &App, area: Rect) {
         return;
     };
     let t = &e.media.titulo;
-    let mut alternativos: Vec<&str> = [
-        Some(t.preferido.as_str()),
-        t.romaji.as_deref(),
-        t.english.as_deref(),
-        t.native.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|s| *s != t.visible())
-    .collect();
-    let mut vistos = Vec::new();
-    alternativos.retain(|s| {
-        let nuevo = !vistos.contains(s);
-        vistos.push(*s);
-        nuevo
-    });
+    let alternativos = t.alternativos();
 
     let mut info = vec![
         textos::formato(e.media.formato.as_deref().unwrap_or("")).to_string(),

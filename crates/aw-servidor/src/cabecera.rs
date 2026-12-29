@@ -12,7 +12,6 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use aw_comun::pistas::{self, Pista};
 use aw_comun::subs::Comprobacion;
-use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tracing::{info, warn};
 
@@ -152,10 +151,10 @@ async fn probar(estado: &Estado, hash: &str, carpeta: &Path) -> Result<Comprobac
         let datos = leer_principio(&ruta, leer).await?;
         if let Some(mut ps) = pistas_de(&datos).await? {
             ps.extend(externos.iter().cloned());
-            let mut c = pistas::clasificar(&ps);
-            c.detalle
-                .insert(0, "pistas del vídeo (cabecera del .mkv):".into());
-            return Ok(c);
+            return Ok(Comprobacion {
+                cabecera: true,
+                ..pistas::clasificar(&ps)
+            });
         }
         if leer >= video.size {
             break;
@@ -257,41 +256,12 @@ async fn pistas_de(datos: &[u8]) -> Result<Option<Vec<Pista>>> {
         .await
         .map_err(|_| anyhow::anyhow!("ffprobe tardó demasiado"))??;
     let _ = escribir.await;
-    Ok(interpretar(&String::from_utf8_lossy(&salida.stdout)))
-}
-
-/// Subtítulos de la salida de ffprobe; None si no hay ninguna pista (cabecera incompleta).
-fn interpretar(json: &str) -> Option<Vec<Pista>> {
-    #[derive(Deserialize)]
-    struct Salida {
-        #[serde(default)]
-        streams: Vec<Stream>,
-    }
-    #[derive(Deserialize)]
-    struct Stream {
-        #[serde(default)]
-        codec_type: String,
-        #[serde(default)]
-        tags: Tags,
-    }
-    #[derive(Deserialize, Default)]
-    struct Tags {
-        language: Option<String>,
-        title: Option<String>,
-    }
-    let s: Salida = serde_json::from_str(json).ok()?;
-    if !s.streams.iter().any(|s| s.codec_type == "video") {
-        return None;
-    }
-    Some(
-        s.streams
-            .into_iter()
-            .filter(|s| s.codec_type == "subtitle")
-            .map(|s| Pista {
-                idioma: s.tags.language.filter(|l| l != "und"),
-                titulo: s.tags.title,
-            })
-            .collect(),
+    // Sin pista de vídeo, la cabecera aún está incompleta.
+    Ok(
+        pistas::desde_ffprobe(&String::from_utf8_lossy(&salida.stdout))
+            .ok()
+            .filter(|f| f.video)
+            .map(|f| f.pistas),
     )
 }
 
@@ -326,17 +296,6 @@ mod tests {
         assert!(hash_valido("0123456789abcdef0123456789ABCDEF01234567"));
         assert!(!hash_valido("0123"));
         assert!(!hash_valido("../0123456789abcdef0123456789abcdef01234"));
-    }
-
-    #[test]
-    fn interpreta_ffprobe() {
-        assert_eq!(interpretar("{}"), None);
-        let j = r#"{"streams":[{"codec_type":"video","tags":{}},
-            {"codec_type":"subtitle","tags":{"language":"spa","title":"Español (España)"}},
-            {"codec_type":"attachment","tags":{}}]}"#;
-        let ps = interpretar(j).unwrap();
-        assert_eq!(ps.len(), 1);
-        assert_eq!(ps[0].titulo.as_deref(), Some("Español (España)"));
     }
 
     #[test]

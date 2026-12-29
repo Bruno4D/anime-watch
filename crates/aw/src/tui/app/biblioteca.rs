@@ -833,6 +833,7 @@ mod tests {
                     subs: s,
                     confirmado: true,
                     detalle: vec![],
+                    cabecera: false,
                 }),
                 ..archivo_de("Serie/04.mkv", 7, 4)
             }],

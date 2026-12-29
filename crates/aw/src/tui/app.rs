@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aw_comun::anilist::{self, Cambios, Cliente, Entrada, Estado, Ficha, ResultadoBusqueda};
@@ -185,11 +186,11 @@ pub struct App {
     pub mi_lista: MiLista,
     pub lista: VistaLista,
     pub biblioteca: VistaBiblioteca,
-
-    // Torrents
     pub torrents: VistaTorrents,
     pub buscar: VistaBuscar,
     pub calendario: VistaCalendario,
+
+    // Configuración
     config_descargas: config::ConfigDescargas,
     pub config_interfaz: config::ConfigInterfaz,
     pub config_reproductor: config::ConfigReproductor,
@@ -202,7 +203,7 @@ pub struct App {
     pub portadas: HashMap<u64, Carga<Portada>>,
     pub picker: Picker,
     /// Qué hace cada tecla.
-    pub teclado: std::sync::Arc<Teclado>,
+    pub teclado: Arc<Teclado>,
 
     // Servidor y biblioteca
     servidor: Option<Servidor>,
@@ -229,8 +230,8 @@ pub struct App {
     busquedas: u64,
 
     // Reproducción
-    reproductor: std::sync::Arc<dyn reproductor::Reproductor>,
-    /// Fracción a partir de la cual un episodio cuenta como visto.
+    reproductor: Arc<dyn reproductor::Reproductor>,
+    /// Anime y episodio que se está viendo en mpv.
     pub reproduciendo: Option<(u64, u32)>,
     /// Por dónde ibas en los episodios a medias.
     posiciones: Posiciones,
@@ -274,7 +275,7 @@ impl App {
             fichas: HashMap::new(),
             portadas: HashMap::new(),
             picker,
-            teclado: std::sync::Arc::new(teclado),
+            teclado: Arc::new(teclado),
             estado_servidor: if servidor.is_some() {
                 EstadoServidor::Conectando
             } else {
@@ -393,30 +394,29 @@ impl App {
             return;
         }
         self.mi_lista.cargando = true;
-        let cliente = self.cliente.clone();
-        let usuario = self.sesion.usuario_id;
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let _ = tx.send(Mensaje::Lista(cliente.lista(usuario).await));
-        });
+        let (cliente, usuario) = (self.cliente.clone(), self.sesion.usuario_id);
+        self.lanzar(async move { Mensaje::Lista(cliente.lista(usuario).await) });
     }
 
     fn enviar(&mut self, media_id: u64, cambios: Cambios) {
         let cliente = self.cliente.clone();
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
+        self.lanzar(async move {
             let r = cliente.guardar(media_id, &cambios).await;
-            let _ = tx.send(Mensaje::Guardado(media_id, cambios, Box::new(r)));
+            Mensaje::Guardado(media_id, cambios, Box::new(r))
         });
     }
 
     /// Quita una entrada de tu lista en AniList.
     fn quitar_entrada(&mut self, entrada_id: u64) {
         let cliente = self.cliente.clone();
+        self.lanzar(async move { Mensaje::Quitado(cliente.borrar_entrada(entrada_id).await) });
+    }
+
+    /// Ejecuta `tarea` en segundo plano y manda a la interfaz el mensaje que devuelva.
+    fn lanzar(&self, tarea: impl Future<Output = Mensaje> + Send + 'static) {
         let tx = self.tx.clone();
         tokio::spawn(async move {
-            let r = cliente.borrar_entrada(entrada_id).await;
-            let _ = tx.send(Mensaje::Quitado(r));
+            let _ = tx.send(tarea.await);
         });
     }
 
@@ -434,11 +434,7 @@ impl App {
         let Some(servidor) = self.servidor.clone() else {
             return false;
         };
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let r = peticion(servidor).await.map_err(|e| format!("{e:#}"));
-            let _ = tx.send(mensaje(r));
-        });
+        self.lanzar(async move { mensaje(peticion(servidor).await.map_err(|e| format!("{e:#}"))) });
         true
     }
 
@@ -451,11 +447,9 @@ impl App {
         }
         self.fichas.insert(media_id, Carga::Cargando);
         let cliente = self.cliente.clone();
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let r = cliente.ficha(media_id).await;
-            let _ = tx.send(Mensaje::Ficha(media_id, Box::new(r)));
-        });
+        self.lanzar(
+            async move { Mensaje::Ficha(media_id, Box::new(cliente.ficha(media_id).await)) },
+        );
     }
 
     fn pedir_portada(&mut self, media_id: u64, url: String) {
@@ -464,8 +458,7 @@ impl App {
         }
         self.portadas.insert(media_id, Carga::Cargando);
         let cliente = self.cliente.clone();
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
+        self.lanzar(async move {
             let r = async {
                 let bytes = match config::cargar_portada(media_id) {
                     Some(b) => b,
@@ -482,7 +475,7 @@ impl App {
                 .map_err(|e| e.to_string())?
             }
             .await;
-            let _ = tx.send(Mensaje::Portada(media_id, r));
+            Mensaje::Portada(media_id, r)
         });
     }
 

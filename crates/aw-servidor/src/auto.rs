@@ -254,6 +254,7 @@ mod tests {
                 subs: Subs::Desconocido,
                 confirmado: false,
                 detalle: vec![],
+                cabecera: false,
             },
         }
     }

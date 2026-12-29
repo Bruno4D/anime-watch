@@ -1,9 +1,10 @@
 //! Tipos de la API HTTP de `aw-servidor`, compartidos con el cliente.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 use crate::nombre::Analisis;
-use std::borrow::Cow;
 
 /// Rutas de la API JSON. Todas las peticiones llevan `Authorization: Bearer <token>`.
 pub const PREFIJO_API: &str = "/api";
@@ -134,7 +135,7 @@ pub struct ResultadoOrganizar {
 }
 
 /// Descarga automática de los episodios nuevos de un anime, de un grupo concreto y solo si
-/// el torrent tiene subtítulos en castellano confirmados.
+/// el torrent tiene confirmados los subtítulos exigidos (`subs`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seguimiento {
     pub media_id: u64,
@@ -175,7 +176,8 @@ pub enum EstadoRevision {
     Revisado {
         /// Episodios que se han empezado a descargar.
         descargando: Vec<u32>,
-        /// Episodios que han salido pero no se descargan, con lo que se sabe de sus subtítulos.
+        /// Episodios que han salido pero no se descargan por no tener los subtítulos exigidos,
+        /// con lo que se sabe de ellos. (El nombre es de cuando solo se exigía castellano.)
         sin_castellano: Vec<(u32, crate::subs::Subs)>,
     },
 }

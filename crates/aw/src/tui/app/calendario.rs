@@ -182,13 +182,9 @@ impl App {
             c.datos = Some(Carga::Cargando);
         }
         let cliente = self.cliente.clone();
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let r = cliente
-                .programacion(&ids, desde, hasta)
-                .await
-                .map_err(|e| e.to_string());
-            let _ = tx.send(Mensaje::Calendario(n, r));
+        self.lanzar(async move {
+            let r = cliente.programacion(&ids, desde, hasta).await;
+            Mensaje::Calendario(n, r.map_err(|e| e.to_string()))
         });
     }
 

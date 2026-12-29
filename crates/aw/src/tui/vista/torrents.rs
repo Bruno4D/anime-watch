@@ -602,8 +602,12 @@ fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
         ]));
     }
     if !c.detalle.is_empty() {
+        let mut detalle = c.detalle.join(" · ");
+        if c.cabecera {
+            detalle = format!("{} {detalle}", t!("pistas del vídeo (cabecera del .mkv):"));
+        }
         lineas.push(Line::from(Span::styled(
-            c.detalle.join(" · "),
+            detalle,
             Style::new().fg(Color::Gray),
         )));
     }

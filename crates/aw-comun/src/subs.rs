@@ -89,6 +89,9 @@ pub struct Comprobacion {
     pub confirmado: bool,
     /// Líneas de la descripción o archivos que lo justifican (para mostrar).
     pub detalle: Vec<String>,
+    /// true si sale de las pistas de la cabecera del vídeo, bajada antes de descargarlo.
+    #[serde(default)]
+    pub cabecera: bool,
 }
 
 #[cfg(test)]
@@ -101,6 +104,7 @@ mod tests {
             subs,
             confirmado,
             detalle: vec![],
+            cabecera: false,
         };
         let e = Exigencia::Castellano;
         assert!(e.acepta(&c(Subs::Castellano, true)));

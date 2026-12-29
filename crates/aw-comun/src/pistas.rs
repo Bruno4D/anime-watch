@@ -89,11 +89,22 @@ pub fn clasificar(pistas: &[Pista]) -> Comprobacion {
         subs,
         confirmado: true,
         detalle,
+        cabecera: false,
     }
 }
 
-/// Lee la salida JSON de `ffprobe -select_streams s -show_entries stream_tags=language,title`.
-pub fn desde_ffprobe(json: &str) -> Result<Vec<Pista>, serde_json::Error> {
+/// Lo que interesa de la salida JSON de ffprobe.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Ffprobe {
+    /// ¿Hay alguna pista de vídeo? (Solo se sabe si se pidió `stream=codec_type`.)
+    pub video: bool,
+    /// Pistas de subtítulos.
+    pub pistas: Vec<Pista>,
+}
+
+/// Lee la salida JSON de `ffprobe -show_entries stream=codec_type:stream_tags=language,title`.
+/// Sin `codec_type` (con `-select_streams s`), todas las pistas cuentan como subtítulos.
+pub fn desde_ffprobe(json: &str) -> Result<Ffprobe, serde_json::Error> {
     #[derive(Deserialize)]
     struct Salida {
         #[serde(default)]
@@ -101,6 +112,7 @@ pub fn desde_ffprobe(json: &str) -> Result<Vec<Pista>, serde_json::Error> {
     }
     #[derive(Deserialize)]
     struct Stream {
+        codec_type: Option<String>,
         #[serde(default)]
         tags: Tags,
     }
@@ -110,13 +122,19 @@ pub fn desde_ffprobe(json: &str) -> Result<Vec<Pista>, serde_json::Error> {
         title: Option<String>,
     }
     let s: Salida = serde_json::from_str(json)?;
-    Ok(s.streams
-        .into_iter()
-        .map(|s| Pista {
-            idioma: s.tags.language.filter(|l| l != "und"),
-            titulo: s.tags.title,
-        })
-        .collect())
+    let tipo = |s: &Stream| s.codec_type.as_deref().unwrap_or("subtitle").to_string();
+    Ok(Ffprobe {
+        video: s.streams.iter().any(|s| tipo(s) == "video"),
+        pistas: s
+            .streams
+            .into_iter()
+            .filter(|s| tipo(s) == "subtitle")
+            .map(|s| Pista {
+                idioma: s.tags.language.filter(|l| l != "und"),
+                titulo: s.tags.title,
+            })
+            .collect(),
+    })
 }
 
 /// Pista que representa un archivo de subtítulos externo junto al vídeo
@@ -182,11 +200,20 @@ mod tests {
             {"index":2,"codec_name":"ass","tags":{"language":"spa"}},
             {"index":3,"codec_name":"ass"}
         ]}"#;
-        let ps = desde_ffprobe(json).unwrap();
+        let ps = desde_ffprobe(json).unwrap().pistas;
         assert_eq!(ps.len(), 3);
         assert_eq!(ps[1], p("spa", ""));
         assert_eq!(ps[2], Pista::default());
-        assert_eq!(desde_ffprobe("{}").unwrap(), vec![]);
+        assert!(desde_ffprobe("{}").unwrap().pistas.is_empty());
+        // Con `codec_type`: solo los subtítulos, y se sabe si hay vídeo.
+        let f = desde_ffprobe(
+            r#"{"streams":[{"codec_type":"video","tags":{}},
+            {"codec_type":"subtitle","tags":{"language":"spa","title":"Español (España)"}},
+            {"codec_type":"attachment","tags":{}}]}"#,
+        )
+        .unwrap();
+        assert!(f.video);
+        assert_eq!(f.pistas, [p("spa", "Español (España)")]);
     }
 
     #[test]
