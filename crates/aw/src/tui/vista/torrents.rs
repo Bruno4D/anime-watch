@@ -137,9 +137,9 @@ fn dibujar_automaticas(f: &mut Frame, app: &App, area: Rect) {
             };
             let estado = match (&s.estado, s.revisado) {
                 (Some(e), Some(t)) => {
-                    t!("%{e} (hace %{valor})", e = e.texto(), valor = hace(t)).to_string()
+                    t!("%{e} (hace %{valor})", e = e.texto(s.subs), valor = hace(t)).to_string()
                 }
-                (Some(e), None) => e.texto(),
+                (Some(e), None) => e.texto(s.subs),
                 _ => t!("pendiente de revisar").into(),
             };
             let color = match s.estado.as_ref().map(|e| e.gravedad()) {
@@ -260,7 +260,7 @@ pub(super) fn dibujar_confirmar_seguir(
         ]));
         if let Some(e) = &a.estado {
             lineas.push(Line::from(Span::styled(
-                format!("       {}", e.texto()),
+                format!("       {}", e.texto(a.subs)),
                 Style::new().fg(Color::Gray),
             )));
         }
@@ -313,7 +313,7 @@ pub(super) fn dibujar_confirmar_seguir(
             } else if let Some(cmp) = &c.comprobacion
                 && !n.subs.acepta(cmp)
             {
-                let (texto, color) = etiqueta_subs(cmp);
+                let (texto, color) = etiqueta_subs(cmp, n.subs);
                 lineas.push(Line::from(vec![
                     Span::styled(
                         t!("⚠ El torrent seleccionado es "),
@@ -440,7 +440,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
             let (texto, color) = if t.comprobando(r.id) && !c.confirmado {
                 ("…", Color::Gray)
             } else {
-                etiqueta_subs(&c)
+                etiqueta_subs(&c, app.config_descargas().subs)
             };
             // El episodio que se busca, resaltado.
             let estilo_titulo = if t.tiene_episodio(r) {
@@ -504,19 +504,33 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
         Cell::from(""),
     ])
     .style(Style::new().fg(ACENTO).bold());
-    let leyenda = Line::from(vec![
-        Span::raw(" "),
-        Span::styled(t!("✔ CAST"), Style::new().fg(Color::Green)),
-        Span::styled(t!(" confirmado  "), Style::new().dark_gray()),
-        Span::styled(t!("CAST?"), Style::new().fg(Color::Green)),
-        Span::styled(t!(" por el título  "), Style::new().dark_gray()),
-        Span::styled(t!("MULTI?"), Style::new().fg(Color::Yellow)),
-        Span::styled(t!(" probable  "), Style::new().dark_gray()),
-        Span::styled("LAT", Style::new().fg(Color::Rgb(250, 165, 60))),
-        Span::styled(t!(" solo latino  "), Style::new().dark_gray()),
-        Span::styled("✗", Style::new().fg(Color::Red)),
-        Span::styled(t!(" sin español "), Style::new().dark_gray()),
-    ]);
+    let leyenda = if app.config_descargas().subs == aw_comun::subs::Exigencia::Ingles {
+        Line::from(vec![
+            Span::raw(" "),
+            Span::styled("✔ ENG", Style::new().fg(Color::Green)),
+            Span::styled(t!(" confirmado  "), Style::new().dark_gray()),
+            Span::styled("ENG?", Style::new().fg(Color::Green)),
+            Span::styled(t!(" por el título  "), Style::new().dark_gray()),
+            Span::styled("ENG?", Style::new().fg(Color::Yellow)),
+            Span::styled(t!(" probable  "), Style::new().dark_gray()),
+            Span::styled("✗", Style::new().fg(Color::Red)),
+            Span::styled(t!(" sin inglés "), Style::new().dark_gray()),
+        ])
+    } else {
+        Line::from(vec![
+            Span::raw(" "),
+            Span::styled(t!("✔ CAST"), Style::new().fg(Color::Green)),
+            Span::styled(t!(" confirmado  "), Style::new().dark_gray()),
+            Span::styled(t!("CAST?"), Style::new().fg(Color::Green)),
+            Span::styled(t!(" por el título  "), Style::new().dark_gray()),
+            Span::styled(t!("MULTI?"), Style::new().fg(Color::Yellow)),
+            Span::styled(t!(" probable  "), Style::new().dark_gray()),
+            Span::styled("LAT", Style::new().fg(Color::Rgb(250, 165, 60))),
+            Span::styled(t!(" solo latino  "), Style::new().dark_gray()),
+            Span::styled("✗", Style::new().fg(Color::Red)),
+            Span::styled(t!(" sin español "), Style::new().dark_gray()),
+        ])
+    };
     let vacio = filas.is_empty();
     let titulo = t!(
         " Resultados (%{n}) · por %{nombre} (%{valor}) ",
@@ -572,7 +586,7 @@ fn dibujar_detalle_torrent(f: &mut Frame, app: &App, area: Rect) {
             Style::new().fg(Color::Gray),
         )
     } else {
-        let (texto, color) = etiqueta_subs(&c);
+        let (texto, color) = etiqueta_subs(&c, app.config_descargas().subs);
         let origen = if c.confirmado {
             t!("según la página del torrent")
         } else {
@@ -716,7 +730,7 @@ pub(super) fn dibujar_confirmar_descarga(
     comprobando: bool,
 ) {
     let r = &c.resultado;
-    let (texto_subs, color_subs) = etiqueta_subs(&c.comprobacion);
+    let (texto_subs, color_subs) = etiqueta_subs(&c.comprobacion, c.subs);
     let mut lineas = vec![
         Line::from(Span::styled(r.titulo.clone(), Style::new().bold())),
         Line::default(),
@@ -735,7 +749,7 @@ pub(super) fn dibujar_confirmar_descarga(
             ),
         ]),
     ];
-    if c.subs.descarta(c.comprobacion.subs) {
+    if c.subs.descarta(&c.comprobacion) {
         lineas.push(Line::from(Span::styled(
             t!(
                 "⚠ Este torrent no tiene subtítulos en %{subs}.",

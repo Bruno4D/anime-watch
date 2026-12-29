@@ -190,8 +190,8 @@ impl Bd {
                 "ALTER TABLE archivos ADD COLUMN clave_carpeta TEXT NOT NULL DEFAULT ''",
             )?;
         }
-        // Si ha cambiado la detección de subtítulos en las páginas de nyaa, olvidar las
-        // comprobaciones guardadas para que se rehagan.
+        // Si ha cambiado la detección de subtítulos, olvidar las comprobaciones guardadas
+        // (páginas de nyaa, cabeceras y pistas de la biblioteca) para que se rehagan.
         let version: Option<String> = con
             .query_row(
                 "SELECT valor FROM meta WHERE clave = 'version_comprobaciones'",
@@ -202,6 +202,8 @@ impl Bd {
         if version.as_deref() != Some(VERSION_COMPROBACIONES) {
             con.execute_batch(&format!(
                 "DELETE FROM comprobaciones;
+                 DELETE FROM cabeceras;
+                 DELETE FROM pistas;
                  INSERT INTO meta (clave, valor) VALUES ('version_comprobaciones', '{VERSION_COMPROBACIONES}')
                  ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor;"
             ))?;
@@ -926,8 +928,9 @@ fn pasar_a_secuela(archivo: &mut Archivo, medios: &HashMap<u64, InfoMedio>) {
 /// Cambiar al modificar el análisis de nombres: fuerza a reanalizar la biblioteca al arrancar.
 const VERSION_ANALISIS: &str = "3";
 
-/// Cambiar al modificar `nyaa::subs_por_pagina`: borra las comprobaciones guardadas.
-const VERSION_COMPROBACIONES: &str = "3";
+/// Cambiar al modificar `nyaa::subs_por_pagina` o `pistas::clasificar`: borra las
+/// comprobaciones guardadas. (4: subtítulos en inglés.)
+const VERSION_COMPROBACIONES: &str = "4";
 
 /// Resultado de analizar la ruta de un archivo.
 pub struct AnalisisRuta {

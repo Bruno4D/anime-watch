@@ -176,15 +176,15 @@ async fn revisar(
                 .buscador
                 .comprobar(&estado.bd, r.id, false)
                 .await?
-                .unwrap_or_else(|| r.comprobacion.clone());
+                .map_or_else(|| r.comprobacion.clone(), |c| c.con_titulo(&r.comprobacion));
             // Solo con los subtítulos exigidos confirmados en la página del torrent…
             if s.subs.acepta(&c) {
                 elegido = Some(r);
                 break;
             }
-            mejor_rechazo.get_or_insert(c.subs);
+            mejor_rechazo.get_or_insert(rechazo(s.subs, &c));
             // …o en la cabecera del vídeo, si la página no deja claro que no los hay.
-            let descartado = c.confirmado && s.subs.descarta(c.subs);
+            let descartado = c.confirmado && s.subs.descarta(&c);
             if !descartado && cabecera::hash_valido(&r.info_hash) {
                 por_cabecera.push(r);
             }
@@ -196,11 +196,11 @@ async fn revisar(
                 }
                 cabeceras += 1;
                 match cabecera::comprobar(estado, r.id, &r.info_hash, false).await {
-                    Ok(c) if s.subs.cumple(c.subs) => {
+                    Ok(c) if s.subs.cumple(&c) => {
                         elegido = Some(r);
                         break;
                     }
-                    Ok(c) => mejor_rechazo = Some(c.subs),
+                    Ok(c) => mejor_rechazo = Some(rechazo(s.subs, &c)),
                     Err(e) => warn!("cabecera de «{}»: {e:#}", r.titulo),
                 }
             }
@@ -230,6 +230,17 @@ async fn revisar(
     })
 }
 
+/// Lo que se cuenta de un torrent rechazado (en `Subs`, que es como viaja): con inglés
+/// exigido, «No» si seguro que no tiene y «Desconocido» si no está confirmado.
+fn rechazo(exigencia: aw_comun::subs::Exigencia, c: &aw_comun::subs::Comprobacion) -> Subs {
+    use aw_comun::subs::{Exigencia, Ingles};
+    match exigencia {
+        Exigencia::Ingles if c.ingles == Ingles::No => Subs::No,
+        Exigencia::Ingles => Subs::Desconocido,
+        _ => c.subs,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,6 +266,7 @@ mod tests {
                 confirmado: false,
                 detalle: vec![],
                 cabecera: false,
+                ingles: Default::default(),
             },
         }
     }

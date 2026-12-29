@@ -144,7 +144,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
                     Span::styled(format!("⬇ {:.0}%", p * 100.0), Style::new().fg(ACENTO))
                 }
                 (None, Some(c)) => {
-                    let (texto, color) = etiqueta_subs(c);
+                    let (texto, color) = etiqueta_subs(c, app.config_descargas().subs);
                     Span::styled(texto, Style::new().fg(color))
                 }
                 (None, None) if app.ffprobe != Some(false) && !a.ignorado => {
@@ -291,7 +291,7 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
                 Line::from(datos.join(" · ")),
             ];
             if let Some(c) = &a.subs {
-                let (texto, color) = etiqueta_subs(c);
+                let (texto, color) = etiqueta_subs(c, app.config_descargas().subs);
                 let pistas = if c.detalle.is_empty() {
                     t!("sin pistas de subtítulos").to_string()
                 } else {

@@ -296,7 +296,7 @@ pub(super) fn lineas_ficha<'a>(app: &'a App, ficha: &'a Ficha) -> Vec<Line<'a>> 
         ];
         if let Some(e) = &s.estado {
             spans.push(Span::styled(
-                format!(" · {}", e.texto()),
+                format!(" · {}", e.texto(s.subs)),
                 Style::new().dark_gray(),
             ));
         }

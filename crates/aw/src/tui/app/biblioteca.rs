@@ -259,7 +259,7 @@ impl App {
             if !vistos.insert(a.ruta.clone()) {
                 continue;
             }
-            if self.config_descargas.subs.descarta(c.subs) && a.modificado > hace_dos_dias {
+            if self.config_descargas.subs.descarta(c) && a.modificado > hace_dos_dias {
                 let titulo = a
                     .media_id
                     .and_then(|id| self.entrada(id))
@@ -270,7 +270,9 @@ impl App {
                     .episodio
                     .map(|e| t!(" ep %{ep}", ep = e).into_owned())
                     .unwrap_or_default();
-                let que = if c.subs == Subs::Latino {
+                let que = if self.config_descargas.subs == aw_comun::subs::Exigencia::Ingles {
+                    t!("sin inglés")
+                } else if c.subs == Subs::Latino {
                     t!("solo latino")
                 } else {
                     t!("sin español")
@@ -834,6 +836,7 @@ mod tests {
                     confirmado: true,
                     detalle: vec![],
                     cabecera: false,
+                    ingles: Default::default(),
                 }),
                 ..archivo_de("Serie/04.mkv", 7, 4)
             }],

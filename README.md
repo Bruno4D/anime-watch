@@ -387,6 +387,9 @@ Búsqueda en nyaa.si y descarga con el qBittorrent del servidor.
   - `✔ CAST` castellano **confirmado** leyendo la página del torrent (p. ej. Erai-raws lista
     «Spanish (CR_Spanish)» y «Spanish (CR_Spanish(Latin_America))»), `CAST?` solo por el título;
   - `MULTI?` probable (multi-sub sin confirmar), `?` no se sabe, `LAT` solo latino, `✗` sin español.
+  Si en Opciones (F6) exiges **inglés**, la columna lo dice de los subtítulos en inglés: `✔ ENG`
+  confirmado, `ENG?` por el título o la categoría de nyaa, `✗` sin inglés. «Subtítulos
+  exigidos» puede ser castellano (lo de siempre), cualquier español, inglés o ninguno.
   Los 8 primeros resultados y el que selecciones se comprueban solos, y al pulsar `Intro` se
   comprueba antes de confirmar. El resultado solo cambia la etiqueta: los torrents no se mueven
   de sitio mientras se comprueban.

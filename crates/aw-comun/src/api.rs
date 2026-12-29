@@ -202,9 +202,10 @@ impl EstadoRevision {
         }
     }
 
-    /// «descargando ep 4 · ep 5 salido pero solo latino: no se descarga», «al día»…
-    pub fn texto(&self) -> String {
-        use crate::subs::Subs;
+    /// «descargando ep 4 · ep 5 salido pero solo latino: no se descarga», «al día»… según los
+    /// subtítulos que exige el seguimiento.
+    pub fn texto(&self, exigencia: crate::subs::Exigencia) -> String {
+        use crate::subs::{Exigencia, Subs};
         match self {
             EstadoRevision::QbitNoResponde(e) => t!("qBittorrent no responde: %{e}", e = e).into(),
             EstadoRevision::Error(e) => t!("error: %{e}", e = e).into(),
@@ -219,6 +220,8 @@ impl EstadoRevision {
                 }
                 for (ep, subs) in sin_castellano {
                     let motivo = match subs {
+                        Subs::No if exigencia == Exigencia::Ingles => t!("sin inglés"),
+                        _ if exigencia == Exigencia::Ingles => t!("subtítulos sin confirmar"),
                         Subs::Latino => t!("solo latino"),
                         Subs::No => t!("sin español"),
                         Subs::Espanol => t!("español sin confirmar si es castellano"),
@@ -552,12 +555,18 @@ mod tests {
             descargando,
             sin_castellano,
         };
-        assert_eq!(r(vec![], vec![]).texto(), "al día");
+        let cast = crate::subs::Exigencia::Castellano;
+        assert_eq!(r(vec![], vec![]).texto(cast), "al día");
         assert_eq!(r(vec![], vec![]).gravedad(), Gravedad::Bien);
         let v = r(vec![4, 5], vec![(6, crate::subs::Subs::Latino)]);
         assert_eq!(
-            v.texto(),
+            v.texto(cast),
             "descargando ep 4, 5 · ep 6 salido pero solo latino: no se descarga"
+        );
+        let v = r(vec![], vec![(6, crate::subs::Subs::No)]);
+        assert_eq!(
+            v.texto(crate::subs::Exigencia::Ingles),
+            "ep 6 salido pero sin inglés: no se descarga"
         );
         assert_eq!(v.gravedad(), Gravedad::Aviso);
         // Así viaja (y se guarda en la base de datos del servidor).

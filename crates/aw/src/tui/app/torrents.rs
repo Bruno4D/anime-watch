@@ -131,7 +131,7 @@ impl VistaTorrents {
     /// no, la estimación por el título.
     pub fn comprobacion(&self, r: &Resultado) -> Comprobacion {
         match self.comprobaciones.get(&r.id) {
-            Some(Carga::Lista(Some(c))) => c.clone(),
+            Some(Carga::Lista(Some(c))) => c.clone().con_titulo(&r.comprobacion),
             _ => r.comprobacion.clone(),
         }
     }
@@ -182,8 +182,8 @@ impl VistaTorrents {
                 let c = &r.comprobacion;
                 (
                     Reverse(self.tiene_episodio(r)),
-                    Reverse(prefs.subs.cumple(c.subs)),
-                    Reverse(c.subs.puntos()),
+                    Reverse(prefs.subs.cumple(c)),
+                    Reverse(prefs.subs.puntos(c)),
                     Reverse(c.confirmado),
                     grupo(r),
                     Reverse(resolucion(r)),
@@ -344,9 +344,12 @@ impl App {
         if pedida {
             self.torrents.comprobaciones.insert(id, Carga::Cargando);
             self.avisar(
-                t!("Comprobando… si la página no confirma castellano, el servidor baja el principio \
-                 del vídeo para leer sus pistas (puede tardar unos minutos)")
-                    .into(),
+                t!(
+                    "Comprobando… si la página no confirma %{subs}, el servidor baja el principio \
+                     del vídeo para leer sus pistas (puede tardar unos minutos)",
+                    subs = crate::textos::subs_exigidos(self.config_descargas.subs)
+                )
+                .into(),
             );
         }
     }
@@ -358,7 +361,7 @@ impl App {
                     self.avisar(
                         t!(
                             "Cabecera del vídeo leída: %{valor}",
-                            valor = etiqueta_subs(c).0
+                            valor = etiqueta_subs(c, self.config_descargas.subs).0
                         )
                         .to_string(),
                     );
@@ -925,9 +928,22 @@ fn nuevo_seguimiento(o: &Objetivo, r: &Resultado, consulta: &str) -> Result<Segu
     })
 }
 
-/// Etiqueta corta de subtítulos para la tabla y su color.
-pub fn etiqueta_subs(c: &Comprobacion) -> (&'static str, ratatui::style::Color) {
+/// Etiqueta corta de subtítulos para la tabla y su color (de inglés si es lo que se exige).
+pub fn etiqueta_subs(
+    c: &Comprobacion,
+    exigencia: aw_comun::subs::Exigencia,
+) -> (&'static str, ratatui::style::Color) {
+    use aw_comun::subs::{Exigencia, Ingles};
     use ratatui::style::Color;
+    if exigencia == Exigencia::Ingles {
+        return match (c.ingles, c.confirmado) {
+            (Ingles::Si, true) => ("✔ ENG", Color::Green),
+            (Ingles::Si, false) => ("ENG?", Color::Green),
+            (Ingles::Probable, _) => ("ENG?", Color::Yellow),
+            (Ingles::NoSe, _) => ("?", Color::Gray),
+            (Ingles::No, _) => ("✗", Color::Red),
+        };
+    }
     match (c.subs, c.confirmado) {
         (Subs::Castellano, true) => ("✔ CAST", Color::Green),
         (Subs::Castellano, false) => ("CAST?", Color::Green),
@@ -998,6 +1014,7 @@ mod tests {
                 confirmado: true,
                 detalle: vec![],
                 cabecera: false,
+                ingles: Default::default(),
             })),
         );
         assert_eq!(ids(&app), antes);

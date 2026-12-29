@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::subs::{Comprobacion, Subs};
+use crate::subs::{Comprobacion, Ingles, Subs};
 
 /// Pista de subtítulos tal como la describe ffprobe (o un archivo de subtítulos externo).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +22,7 @@ static LATINO: LazyLock<Regex> = LazyLock::new(|| {
 static ESPAÑA: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)espa[ñn]a|spain|castellano|castilian|europe|es[-_]es\b").unwrap()
 });
+static INGLES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\benglish\b").unwrap());
 static ESPAÑOL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)spanish|espa[ñn]ol|castellano|latino").unwrap());
 
@@ -52,6 +53,14 @@ fn variante(p: &Pista) -> Option<Variante> {
     })
 }
 
+fn es_ingles(p: &Pista) -> bool {
+    let idioma = p.idioma.as_deref().unwrap_or("").to_lowercase();
+    matches!(idioma.as_str(), "eng" | "en" | "english")
+        || idioma.starts_with("en-")
+        || idioma.starts_with("en_")
+        || p.titulo.as_deref().is_some_and(|t| INGLES.is_match(t))
+}
+
 fn describir(p: &Pista) -> String {
     match (&p.idioma, &p.titulo) {
         (Some(i), Some(t)) => format!("{i} · {t}"),
@@ -79,6 +88,11 @@ pub fn clasificar(pistas: &[Pista]) -> Comprobacion {
     } else {
         Subs::No
     };
+    let ingles = if pistas.iter().any(es_ingles) {
+        Ingles::Si
+    } else {
+        Ingles::No
+    };
     let detalle = if españolas.is_empty() {
         // Sin español: enseñar qué hay.
         pistas.iter().take(4).map(describir).collect()
@@ -90,6 +104,7 @@ pub fn clasificar(pistas: &[Pista]) -> Comprobacion {
         confirmado: true,
         detalle,
         cabecera: false,
+        ingles,
     }
 }
 
@@ -191,6 +206,19 @@ mod tests {
             Subs::No
         );
         assert_eq!(clasificar(&[]).subs, Subs::No);
+    }
+
+    #[test]
+    fn ingles() {
+        assert_eq!(clasificar(&[p("eng", "")]).ingles, Ingles::Si);
+        assert_eq!(clasificar(&[p("en-US", "")]).ingles, Ingles::Si);
+        assert_eq!(clasificar(&[p("", "English (CR)")]).ingles, Ingles::Si);
+        assert_eq!(clasificar(&[p("spa", "Español")]).ingles, Ingles::No);
+        assert_eq!(
+            clasificar(&[p("ger", "Deutsch"), p("ben", "")]).ingles,
+            Ingles::No
+        );
+        assert_eq!(clasificar(&[]).ingles, Ingles::No);
     }
 
     #[test]

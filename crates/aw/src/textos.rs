@@ -232,6 +232,7 @@ pub fn subs_exigidos(e: aw_comun::subs::Exigencia) -> Cow<'static, str> {
     match e {
         Exigencia::Castellano => t!("castellano"),
         Exigencia::Espanol => t!("español"),
+        Exigencia::Ingles => t!("inglés"),
         Exigencia::Ninguna => t!("subtítulos"),
     }
 }
@@ -242,6 +243,7 @@ pub fn exigencia(e: aw_comun::subs::Exigencia) -> Cow<'static, str> {
     match e {
         Exigencia::Castellano => t!("castellano"),
         Exigencia::Espanol => t!("español (también latino)"),
+        Exigencia::Ingles => t!("inglés"),
         Exigencia::Ninguna => t!("sin exigir"),
     }
 }

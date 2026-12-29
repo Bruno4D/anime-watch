@@ -7,7 +7,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::nombre::{self, Analisis};
-use crate::subs::{Comprobacion, Subs};
+use crate::subs::{Comprobacion, Ingles, Subs};
 
 pub const BASE: &str = "https://nyaa.si";
 
@@ -205,6 +205,7 @@ re!(
     T_MULTI,
     r"(?i)multi[-_ .]?subs?\b|multiple[-_ ]subtitles?|\bmulti[-_ .]?sub\b|\bmultisub\b|\bmulti\b"
 );
+re!(T_INGLES, r"(?i)\b(eng|english|en[-_]us)\b");
 re!(
     T_OTRO_IDIOMA,
     r"(?i)\b(vostfr|vost|ita|italian|german|deutsch|russian|arabic|pt-br|portuguese|indonesian|vietnamese|polish|turkish|french)\b|简|繁|内封|内嵌|內嵌|內封"
@@ -249,6 +250,21 @@ pub fn subs_por_titulo(titulo: &str, categoria: &str) -> Comprobacion {
         confirmado: false,
         detalle,
         cabecera: false,
+        ingles: ingles_por_titulo(titulo, categoria),
+    }
+}
+
+/// Inglés por el título y la categoría: «1_2» es «traducido al inglés», «1_3» a otro idioma y
+/// «1_4» sin traducir.
+fn ingles_por_titulo(titulo: &str, categoria: &str) -> Ingles {
+    if T_INGLES.is_match(titulo) || solo_ingles(titulo) {
+        Ingles::Si
+    } else if categoria == "1_2" || T_MULTI.is_match(titulo) {
+        Ingles::Probable
+    } else if categoria == "1_3" || categoria == "1_4" {
+        Ingles::No
+    } else {
+        Ingles::NoSe
     }
 }
 
@@ -275,15 +291,26 @@ re!(
 );
 re!(
     P_CASTELLANO,
-    r"(?i)CR_Spanish\)|Spanish\s*\((?:Spain|España|European|Castilian|Castellano)\)|\bcastellano\b|español\s*\(españa\)|\bes[-_]ES\b|European Spanish|\bspa[-_]es\b"
+    r"(?i)CR_Spanish\)|Spanish\s*\((?:Spain|España|European|Castilian|Castellano)\)|\bcastellano\b|español\s*\(españa\)|\bes[-_]ES\b|European Spanish|\bspa[-_]es\b|\b(?:es|spa)\s*\(eu\)"
 );
 re!(
     P_LATINO,
-    r"(?i)Latin[-_ ]?America|\blatin am\b|\blat[-_ ]?am\b|\blatino\b|\bes[-_]419\b|\b(?:spa|es)[-_]la\b"
+    r"(?i)Latin[-_ ]?America|\blatin am\b|\blat[-_ ]?am\b|\blatino\b|\bes[-_]419\b|\b(?:spa|es)[-_]la\b|\b(?:es|spa)\s*\(la\)"
 );
 re!(
     P_ESPANOL,
     r"(?i)\bspanish\b|\bespañol\b|\bspa\b|\.es\.(?:ass|srt|ssa)\b"
+);
+re!(
+    P_INGLES,
+    r"(?i)\benglish\b|\beng\b|\ben[-_]us\b|\.en(?:[-_]us)?\.(?:ass|srt|ssa)\b"
+);
+// Líneas que hablan del audio o el doblaje, no de los subtítulos («Audio: English, Japanese»).
+re!(P_AUDIO, r"(?i)\b(audio|dub|dubbed|dual)\b");
+// Cabecera de sección de mediainfo («Audio», «Audio #2», «Text #1»…).
+re!(
+    P_MEDIAINFO,
+    r"(?i)^\s*(general|video|audio|text|menu)(?:\s*#\d+)?\s*$"
 );
 re!(P_SECCION_SUBS, r"(?i)subtitles?|subs\b|subtítulos|softsubs");
 
@@ -314,9 +341,18 @@ pub fn subs_por_pagina(descripcion: &str, archivos: &[String]) -> Option<Comprob
     // Cada idioma por separado aunque vengan varios en la misma línea
     // («[ENG, SPA-LA, SPA, ARA]», «| Spanish (Spain) | Spanish | ASS |»).
     let (mut hay_cast, mut hay_lat, mut hay_gen) = (false, false, false);
-    let (mut castellano, mut espanol) = (Vec::new(), Vec::new());
+    let (mut castellano, mut espanol, mut en_ingles) = (Vec::new(), Vec::new(), Vec::new());
+    // En un volcado de mediainfo, el idioma de una pista de audio no dice nada de los subtítulos.
+    let mut en_audio = false;
     for l in lineas {
         let (mut cast, mut esp) = (false, false);
+        if let Some(c) = P_MEDIAINFO.captures(l) {
+            en_audio = !c[1].eq_ignore_ascii_case("text");
+        }
+        if P_INGLES.is_match(l) && !en_audio && (!P_AUDIO.is_match(l) || P_SECCION_SUBS.is_match(l))
+        {
+            en_ingles.push(limpiar_linea(l));
+        }
         for trozo in l.split([',', '|', '[', ']', ';']) {
             if P_CASTELLANO.is_match(trozo) {
                 cast = true;
@@ -348,9 +384,22 @@ pub fn subs_por_pagina(descripcion: &str, archivos: &[String]) -> Option<Comprob
     } else if P_SECCION_SUBS.is_match(descripcion) {
         // Hay una lista de subtítulos y el español no está.
         (Subs::No, Vec::new())
+    } else if !en_ingles.is_empty() {
+        // Solo dice que hay inglés: del español no se sabe nada.
+        (Subs::Desconocido, Vec::new())
     } else {
         return None;
     };
+    let ingles = if !en_ingles.is_empty() {
+        Ingles::Si
+    } else if P_SECCION_SUBS.is_match(descripcion) {
+        Ingles::No
+    } else {
+        Ingles::NoSe
+    };
+    if detalle.is_empty() {
+        detalle = en_ingles;
+    }
     detalle.dedup();
     detalle.truncate(4);
     Some(Comprobacion {
@@ -358,6 +407,7 @@ pub fn subs_por_pagina(descripcion: &str, archivos: &[String]) -> Option<Comprob
         confirmado: true,
         detalle,
         cabecera: false,
+        ingles,
     })
 }
 
@@ -384,6 +434,53 @@ mod tests {
         assert!(!c.detalle.is_empty());
         let c = subs_por_titulo("[ASWX] Otra cosa - 01", "1_2");
         assert_eq!(c.subs, Subs::Desconocido);
+        assert_eq!(c.ingles, Ingles::Probable);
+    }
+
+    #[test]
+    fn ingles_por_el_titulo() {
+        let i = |t, cat| subs_por_titulo(t, cat).ingles;
+        assert_eq!(i("[SubsPlease] Serie - 01 (1080p)", "1_2"), Ingles::Si);
+        assert_eq!(i("[Grupo] Serie - 01 [ENG][1080p]", "1_0"), Ingles::Si);
+        assert_eq!(i("[Grupo] Serie - 01 [1080p]", "1_2"), Ingles::Probable);
+        assert_eq!(
+            i("[Grupo] Serie - 01 [Multi-Subs]", "1_3"),
+            Ingles::Probable
+        );
+        assert_eq!(i("[Grupo] Serie - 01 VOSTFR", "1_3"), Ingles::No);
+        assert_eq!(i("[Ohys-Raws] Serie - 01", "1_4"), Ingles::No);
+        assert_eq!(i("[Grupo] Serie - 01", "1_0"), Ingles::NoSe);
+        // «Engage» no es «eng».
+        assert_eq!(i("[Grupo] Engage Kiss - 01", "1_0"), Ingles::NoSe);
+    }
+
+    #[test]
+    fn espanol_entre_parentesis() {
+        let d = "| Subtitles | Multi-Subs : ENG(US) ES(LA) ES(EU) FR PT(BR) ARA ITA |";
+        assert_eq!(subs_por_pagina(d, &[]).unwrap().subs, Subs::Castellano);
+        let d = "| Subtitles | Multi-Subs : ENG(US) ES(LA) FR |";
+        assert_eq!(subs_por_pagina(d, &[]).unwrap().subs, Subs::Latino);
+    }
+
+    #[test]
+    fn ingles_por_la_pagina() {
+        // Solo dice que hay inglés.
+        let c = subs_por_pagina("Subs: English (CR)", &[]).unwrap();
+        assert_eq!((c.ingles, c.subs), (Ingles::Si, Subs::No));
+        let c = subs_por_pagina("", &["Serie - 01.en.ass".into()]).unwrap();
+        assert_eq!((c.ingles, c.subs), (Ingles::Si, Subs::Desconocido));
+        // El audio en inglés no cuenta como subtítulos.
+        let c = subs_por_pagina("Audio: English, Japanese\nSubtitles: Spanish", &[]).unwrap();
+        assert_eq!(c.ingles, Ingles::No);
+        let c = subs_por_pagina("Dual audio. Subtitles: English, Spanish", &[]).unwrap();
+        assert_eq!(c.ingles, Ingles::Si);
+        // mediainfo: el inglés del audio no cuenta, el de los subtítulos sí.
+        let audio = "Audio #1\nLanguage : English\nText #1\nLanguage : Japanese\nTitle : Subtitles";
+        assert_eq!(subs_por_pagina(audio, &[]).unwrap().ingles, Ingles::No);
+        let texto = "Audio #1\nLanguage : Japanese\nText #1\nLanguage : English";
+        assert_eq!(subs_por_pagina(texto, &[]).unwrap().ingles, Ingles::Si);
+        // Sin hablar de subtítulos: no se sabe.
+        assert!(subs_por_pagina("Encoded by me", &[]).is_none());
     }
 
     #[test]
@@ -442,6 +539,7 @@ mod tests {
         let c = subs_por_pagina(&descripcion, &archivos).unwrap();
         assert_eq!(c.subs, Subs::Castellano);
         assert!(c.confirmado);
+        assert_eq!(c.ingles, Ingles::Si);
         assert!(c.detalle[0].contains("CR_Spanish)"), "{:?}", c.detalle);
 
         // Si solo tuviera el latino:
