@@ -318,8 +318,12 @@ pub(crate) fn preguntar(texto: &str) -> Result<String> {
 const CLIENTE_ANILIST: &str = "58668";
 
 async fn login() -> Result<()> {
-    iniciar_sesion().await?;
+    let sesion = iniciar_sesion().await?;
     let config = Config::cargar()?;
+    if let Some(s) = &config.servidor {
+        configurar::ofrecer_sesion(&servidor::Servidor::new(&s.url, &s.token), &sesion.token)
+            .await?;
+    }
     if config.servidor.is_none() && config.local.is_none() {
         println!(
             "{}",
@@ -444,7 +448,7 @@ async fn progreso(sesion: Sesion, anime: &str, episodio: &str) -> Result<()> {
         episodio.parse::<i64>().context(t!("número no válido"))?
     };
     let titulo = entrada.media.titulo.visible().to_string();
-    let Some(cambios) = entradas::cambiar_progreso(&mut entrada, nuevo) else {
+    let Some(cambios) = entrada.cambiar_progreso(nuevo) else {
         println!(
             "{}",
             t!(

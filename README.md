@@ -164,6 +164,15 @@ token = "el token de /etc/aw-servidor/config.toml"
 # umbral_visto = 0.85        # a partir del 85 % el episodio cuenta como visto
 ```
 
+### Tu sesión de AniList en el servidor
+
+Para que lo que veas desde la web o desde otros equipos se anote en AniList, el servidor
+necesita tu sesión. `aw login` y `aw configurar` se ofrecen a dársela. El servidor guarda cada
+episodio visto antes de contestar y lo anota en cuanto AniList responde: si no hay conexión o
+AniList pide esperar, lo reintenta sin perderlo. Usa las mismas reglas que el TUI (sube el
+progreso si iba por debajo, pasa a Completado en el último episodio, etc.). La base de datos del
+servidor queda con permisos 600, porque guarda ese token.
+
 ### Dispositivos
 
 Cada equipo o navegador conectado al servidor puede tener su propio token, que se quita sin

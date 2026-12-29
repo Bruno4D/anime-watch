@@ -999,3 +999,5 @@ _version = 1
 "No hay dispositivos vinculados. Crea un código con `aw dispositivos codigo`." = "No paired devices. Create a code with `aw dispositivos codigo`."
 " (este)" = " (this one)"
 "vinculado el %{creado} · último uso %{usado}" = "paired on %{creado} · last used %{usado}"
+"¿Usar tu sesión de AniList también en el servidor, para anotar lo que veas desde la web u otros equipos?" = "Also use your AniList session on the server, so what you watch from the web or other computers is recorded?"
+"✔ El servidor usará la sesión de %{usuario}" = "✔ The server will use %{usuario}'s session"

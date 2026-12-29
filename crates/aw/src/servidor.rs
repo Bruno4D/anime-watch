@@ -6,8 +6,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use aw_comun::api::{
     Archivo, Biblioteca, Borrar, CodigoVinculacion, Descarga, Dispositivo, PREFIJO_API,
-    PREFIJO_VER, PeticionDescarga, PeticionOrganizar, PeticionVinculacion, PlanOrganizar,
-    ResultadoBorrar, ResultadoOrganizar, Seguimiento, Vinculado, Vincular, codificar_ruta,
+    PREFIJO_VER, PeticionDescarga, PeticionOrganizar, PeticionSesionAnilist, PeticionVinculacion,
+    PlanOrganizar, ResultadoBorrar, ResultadoOrganizar, Seguimiento, SesionAnilist, Vinculado,
+    Vincular, codificar_ruta,
 };
 use aw_comun::nyaa::Resultado;
 use aw_comun::subs::Comprobacion;
@@ -222,6 +223,22 @@ impl Servidor {
 
     pub async fn vincular(&self, v: &Vincular) -> Result<()> {
         self.post_vacio("/vincular", v).await
+    }
+
+    /// Sesión de AniList con la que el servidor anota lo visto (None si no tiene).
+    pub async fn sesion_anilist(&self) -> Result<Option<SesionAnilist>> {
+        self.get("/anilist", None).await
+    }
+
+    /// Le da al servidor tu sesión de AniList (la comprueba con AniList antes de guardarla).
+    pub async fn guardar_sesion_anilist(&self, token: &str) -> Result<SesionAnilist> {
+        let peticion = PeticionSesionAnilist {
+            token: token.to_string(),
+        };
+        let resp = self
+            .enviar(reqwest::Method::PUT, "/anilist", Some(&peticion), None)
+            .await?;
+        Ok(resp.json().await?)
     }
 
     pub async fn dispositivos(&self) -> Result<Vec<Dispositivo>> {

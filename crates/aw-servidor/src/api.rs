@@ -5,7 +5,8 @@ use std::sync::atomic::Ordering;
 
 use aw_comun::api::{
     Alcance, Biblioteca, Borrar, CodigoVinculacion, Dispositivo, Estado as EstadoApi, PREFIJO_API,
-    PREFIJO_VER, PeticionVinculacion, ResultadoBorrar, Seguimiento, Vinculado, Vincular,
+    PREFIJO_VER, PeticionSesionAnilist, PeticionVinculacion, ResultadoBorrar, Seguimiento,
+    SesionAnilist, Vinculado, Vincular, Visto,
 };
 use axum::{
     Extension, Json, Router,
@@ -38,6 +39,13 @@ pub fn rutas(estado: Arc<Estado>) -> Router {
         .route("/organizar/plan", post(organizar_plan))
         .route("/organizar", post(organizar))
         .route("/seguimientos/{id}", delete(dejar_de_seguir))
+        .route(
+            "/anilist",
+            get(sesion_anilist)
+                .put(guardar_sesion_anilist)
+                .delete(borrar_sesion_anilist),
+        )
+        .route("/visto", post(visto))
         .route("/dispositivos", get(dispositivos))
         .route("/dispositivos/codigo", post(codigo_vinculacion))
         .route("/dispositivos/{id}", delete(quitar_dispositivo));
@@ -91,6 +99,79 @@ fn identificar(estado: &Estado, token: &str) -> anyhow::Result<Option<Identidad>
         estado.bd.anotar_uso_dispositivo(id)?;
     }
     Ok(Some(Identidad::Dispositivo(id)))
+}
+
+async fn sesion_anilist(
+    State(estado): State<Arc<Estado>>,
+) -> Result<Json<Option<SesionAnilist>>, ErrorApi> {
+    let Some((_, usuario_id, usuario)) = estado.bd.sesion_anilist()? else {
+        return Ok(Json(None));
+    };
+    Ok(Json(Some(SesionAnilist {
+        usuario_id,
+        usuario,
+        pendientes: estado.bd.num_vistos_pendientes()?,
+        error: estado.error_anilist(),
+    })))
+}
+
+/// Guarda la sesión de AniList con la que el servidor anota lo visto, después de comprobar
+/// con AniList que el token vale.
+async fn guardar_sesion_anilist(
+    State(estado): State<Arc<Estado>>,
+    Json(p): Json<PeticionSesionAnilist>,
+) -> Result<Response, ErrorApi> {
+    let token = p.token.trim().to_string();
+    if token.is_empty() || token.len() > 4096 {
+        return Ok((StatusCode::BAD_REQUEST, "token de AniList no válido").into_response());
+    }
+    let usuario = match estado.cliente_anilist(Some(token.clone())).yo().await {
+        Ok(u) => u,
+        Err(aw_comun::anilist::Error::NoAutorizado) => {
+            return Ok((StatusCode::BAD_REQUEST, "AniList no acepta ese token").into_response());
+        }
+        Err(e) => return Err(anyhow::anyhow!("no se pudo comprobar el token: {e}").into()),
+    };
+    estado
+        .bd
+        .guardar_sesion_anilist(&token, usuario.id, &usuario.nombre)?;
+    tracing::info!("sesión de AniList guardada: {}", usuario.nombre);
+    estado.anotar_error_anilist(None);
+    estado.aviso_vistos.notify_one();
+    Ok(Json(SesionAnilist {
+        usuario_id: usuario.id,
+        usuario: usuario.nombre,
+        pendientes: estado.bd.num_vistos_pendientes()?,
+        error: None,
+    })
+    .into_response())
+}
+
+async fn borrar_sesion_anilist(State(estado): State<Arc<Estado>>) -> Result<StatusCode, ErrorApi> {
+    estado.bd.borrar_sesion_anilist()?;
+    estado.anotar_error_anilist(None);
+    tracing::info!("sesión de AniList quitada");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Un episodio visto: se apunta y se anota en AniList en segundo plano.
+async fn visto(
+    State(estado): State<Arc<Estado>>,
+    Json(v): Json<Visto>,
+) -> Result<Response, ErrorApi> {
+    if v.media_id == 0 || !(1..=10_000).contains(&v.episodio) {
+        return Ok((StatusCode::BAD_REQUEST, "anime o episodio no válido").into_response());
+    }
+    if estado.bd.sesion_anilist()?.is_none() {
+        return Ok((
+            StatusCode::CONFLICT,
+            "el servidor no tiene sesión de AniList",
+        )
+            .into_response());
+    }
+    estado.bd.encolar_visto(v.media_id, v.episodio)?;
+    estado.aviso_vistos.notify_one();
+    Ok(StatusCode::ACCEPTED.into_response())
 }
 
 async fn vincular_dispositivo(

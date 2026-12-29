@@ -19,6 +19,9 @@ pub struct Config {
     pub bd: PathBuf,
     #[serde(default)]
     pub qbittorrent: ConfigQbit,
+    /// Otra API de AniList en lugar de la de verdad (para las pruebas; no se lee del TOML).
+    #[serde(skip)]
+    pub api_anilist: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -16,6 +16,7 @@ mod escaner;
 mod organizar;
 mod pistas;
 mod qbit;
+mod vistos;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -45,9 +46,33 @@ pub struct Estado {
     pub cabeceras: tokio::sync::Mutex<()>,
     /// Códigos para vincular dispositivos nuevos.
     pub codigos: dispositivos::Codigos,
+    /// Hay episodios vistos nuevos que anotar en AniList.
+    pub aviso_vistos: tokio::sync::Notify,
+    /// Por qué falló el último intento de anotarlos (None si está al día).
+    error_anilist: std::sync::Mutex<Option<String>>,
 }
 
 impl Estado {
+    pub fn anotar_error_anilist(&self, error: Option<String>) {
+        *self.error_anilist.lock().unwrap_or_else(|e| e.into_inner()) = error;
+    }
+
+    pub fn error_anilist(&self) -> Option<String> {
+        self.error_anilist
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Cliente de AniList con `token` (contra la API de pruebas si la hay).
+    pub fn cliente_anilist(&self, token: Option<String>) -> aw_comun::anilist::Cliente {
+        let c = aw_comun::anilist::Cliente::new(token);
+        match &self.config.api_anilist {
+            Some(api) => c.con_api(api),
+            None => c,
+        }
+    }
+
     pub fn encolar(&self, tarea: emparejar::Tarea) {
         self.emparejando.fetch_add(1, Ordering::Relaxed);
         if self.emparejar_tx.send(tarea).is_err() {
@@ -137,6 +162,8 @@ impl Servicio {
             aviso_auto: tokio::sync::Notify::new(),
             cabeceras: tokio::sync::Mutex::new(()),
             codigos: dispositivos::Codigos::default(),
+            aviso_vistos: tokio::sync::Notify::new(),
+            error_anilist: std::sync::Mutex::new(None),
         });
         Ok(Servicio {
             estado,
@@ -182,6 +209,7 @@ impl Servicio {
         estado.completar_medios();
         tokio::spawn(pistas::trabajar(estado.clone()));
         tokio::spawn(auto::trabajar(estado.clone()));
+        tokio::spawn(vistos::trabajar(estado.clone()));
         let vigilante = estado.clone();
         tokio::spawn(async move {
             if let Err(e) = escaner::vigilar(vigilante).await {

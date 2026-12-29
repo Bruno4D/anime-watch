@@ -18,6 +18,8 @@ pub fn url_autorizacion(client_id: &str) -> String {
 pub enum Error {
     Red(#[from] reqwest::Error),
     NoAutorizado,
+    /// No existe (p. ej. el anime no está en la lista del usuario).
+    NoEncontrado,
     Limite(u64),
     Api(String),
     Formato(#[from] serde_json::Error),
@@ -28,6 +30,7 @@ impl std::fmt::Display for Error {
         let texto = match self {
             Error::Red(e) => t!("error de red: %{e}", e = e),
             Error::NoAutorizado => t!("token inválido o caducado; ejecuta `aw login`"),
+            Error::NoEncontrado => t!("no está en AniList"),
             Error::Limite(s) => t!(
                 "límite de peticiones de AniList alcanzado; reintenta en %{s} s",
                 s = s
@@ -235,6 +238,55 @@ pub struct Entrada {
     #[serde(rename = "updatedAt")]
     pub actualizado: i64,
     pub media: Media,
+}
+
+impl Entrada {
+    /// Pone el progreso en `nuevo` (sin pasar de 0 ni del total) y devuelve los cambios para
+    /// AniList, con los cambios de estado automáticos:
+    /// - avanzar en algo Pendiente o En pausa → Viendo
+    /// - llegar al último episodio → Completado
+    ///
+    /// None si no cambia nada.
+    pub fn cambiar_progreso(&mut self, nuevo: i64) -> Option<Cambios> {
+        let max = self.media.episodios.map_or(i64::MAX, i64::from);
+        let nuevo = u32::try_from(nuevo.clamp(0, max)).unwrap_or(u32::MAX);
+        if nuevo == self.progreso {
+            return None;
+        }
+        let mut cambios = Cambios {
+            progreso: Some(nuevo),
+            ..Default::default()
+        };
+        if nuevo > self.progreso && matches!(self.estado, Estado::Planning | Estado::Paused) {
+            cambios.estado = Some(Estado::Current);
+        }
+        if Some(nuevo) == self.media.episodios && self.estado != Estado::Completed {
+            cambios.estado = Some(Estado::Completed);
+        }
+        self.progreso = nuevo;
+        if let Some(e) = cambios.estado {
+            self.estado = e;
+        }
+        Some(cambios)
+    }
+
+    /// Se ha visto el episodio `episodio`: sube el progreso si iba por debajo. Volver a ver el
+    /// 1 de algo completado lo pasa a Reviendo. None si no cambia nada.
+    pub fn ver_episodio(&mut self, episodio: u32) -> Option<Cambios> {
+        if self.estado == Estado::Completed && episodio == 1 {
+            self.estado = Estado::Repeating;
+            self.progreso = 1;
+            return Some(Cambios {
+                progreso: Some(1),
+                estado: Some(Estado::Repeating),
+                ..Default::default()
+            });
+        }
+        if self.progreso >= episodio {
+            return None;
+        }
+        self.cambiar_progreso(i64::from(episodio))
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -620,6 +672,12 @@ impl Cliente {
             if msg.contains("Invalid token") || msg.contains("Unauthorized") {
                 return Err(Error::NoAutorizado);
             }
+            if errores
+                .iter()
+                .any(|e| e.get("status").and_then(Value::as_u64) == Some(404))
+            {
+                return Err(Error::NoEncontrado);
+            }
             return Err(Error::Api(msg));
         }
         let datos = cuerpo.get("data").cloned().unwrap_or(Value::Null);
@@ -637,6 +695,26 @@ impl Cliente {
             .consulta("query { Viewer { id name } }", json!({}))
             .await?;
         Ok(r.viewer)
+    }
+
+    /// La entrada de un anime en la lista del usuario (None si no está en ella).
+    pub async fn entrada(&self, usuario_id: u64, media_id: u64) -> Resultado<Option<Entrada>> {
+        #[derive(Deserialize)]
+        struct R {
+            #[serde(rename = "MediaList")]
+            entrada: Entrada,
+        }
+        let query = format!(
+            "query($u: Int, $m: Int) {{ MediaList(userId: $u, mediaId: $m, type: ANIME) {{ {CAMPOS_ENTRADA} }} }}"
+        );
+        match self
+            .consulta::<R>(&query, json!({ "u": usuario_id, "m": media_id }))
+            .await
+        {
+            Ok(r) => Ok(Some(r.entrada)),
+            Err(Error::NoEncontrado) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// Todas las entradas de anime del usuario.
@@ -1003,6 +1081,56 @@ impl Cliente {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn entrada(estado: Estado, progreso: u32, episodios: Option<u32>) -> Entrada {
+        Entrada {
+            id: 1,
+            estado,
+            progreso,
+            puntuacion: 0.0,
+            actualizado: 0,
+            media: Media {
+                id: 10,
+                episodios,
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn progreso_con_cambios_de_estado() {
+        // Pendiente pasa a Viendo.
+        let mut e = entrada(Estado::Planning, 0, Some(28));
+        assert_eq!(e.cambiar_progreso(1).unwrap().estado, Some(Estado::Current));
+        assert_eq!(e.estado, Estado::Current);
+        // El último episodio completa.
+        let mut e = entrada(Estado::Current, 27, Some(28));
+        assert_eq!(
+            e.cambiar_progreso(28).unwrap().estado,
+            Some(Estado::Completed)
+        );
+        // Ni más allá del total ni por debajo de cero.
+        let mut e = entrada(Estado::Current, 28, Some(28));
+        assert!(e.cambiar_progreso(29).is_none());
+        let mut e = entrada(Estado::Current, 0, Some(28));
+        assert!(e.cambiar_progreso(-1).is_none());
+        // Retroceder no cambia el estado.
+        let mut e = entrada(Estado::Paused, 5, Some(28));
+        assert_eq!(e.cambiar_progreso(4).unwrap().estado, None);
+    }
+
+    #[test]
+    fn ver_un_episodio() {
+        let mut e = entrada(Estado::Current, 3, Some(12));
+        assert!(e.ver_episodio(2).is_none());
+        assert!(e.ver_episodio(3).is_none());
+        assert_eq!(e.ver_episodio(5).unwrap().progreso, Some(5));
+        // Volver a ver el 1 de algo completado: Reviendo.
+        let mut e = entrada(Estado::Completed, 12, Some(12));
+        assert!(e.ver_episodio(2).is_none());
+        let c = e.ver_episodio(1).unwrap();
+        assert_eq!((c.progreso, c.estado), (Some(1), Some(Estado::Repeating)));
+    }
 
     #[test]
     fn titulo_visible() {

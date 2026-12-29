@@ -513,6 +513,7 @@ mod tests {
                 url,
                 ..Default::default()
             },
+            api_anilist: None,
         })
         .unwrap();
         let estado = servicio.estado.clone();

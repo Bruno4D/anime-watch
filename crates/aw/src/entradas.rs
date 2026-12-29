@@ -1,34 +1,7 @@
 //! Lógica sobre las entradas de tu lista que no depende de la interfaz (progreso, emisión, búsqueda…).
 
 use aw_comun::ahora;
-use aw_comun::anilist::{Cambios, Entrada, Estado, ProximoEpisodio};
-
-/// Aplica un nuevo progreso a la entrada (localmente) y devuelve los cambios a enviar a AniList,
-/// incluyendo cambios de estado automáticos:
-/// - avanzar en algo Pendiente/En pausa → Viendo
-/// - llegar al último episodio → Completado
-pub fn cambiar_progreso(entrada: &mut Entrada, nuevo: i64) -> Option<Cambios> {
-    let max = entrada.media.episodios.map(i64::from).unwrap_or(i64::MAX);
-    let nuevo = nuevo.clamp(0, max) as u32;
-    if nuevo == entrada.progreso {
-        return None;
-    }
-    let mut cambios = Cambios {
-        progreso: Some(nuevo),
-        ..Default::default()
-    };
-    if nuevo > entrada.progreso && matches!(entrada.estado, Estado::Planning | Estado::Paused) {
-        cambios.estado = Some(Estado::Current);
-    }
-    if Some(nuevo) == entrada.media.episodios && entrada.estado != Estado::Completed {
-        cambios.estado = Some(Estado::Completed);
-    }
-    entrada.progreso = nuevo;
-    if let Some(e) = cambios.estado {
-        entrada.estado = e;
-    }
-    Some(cambios)
-}
+use aw_comun::anilist::{Cambios, Entrada, ProximoEpisodio};
 
 /// Une dos conjuntos de cambios pendientes; `nuevos` tiene prioridad.
 pub fn combinar(previos: Cambios, nuevos: Cambios) -> Cambios {
@@ -194,7 +167,7 @@ mod tests {
         assert_eq!(ultimo_emitido(Some(&p(1))), None);
         assert_eq!(ultimo_emitido(None), None);
     }
-    use aw_comun::anilist::{Media, Titulo};
+    use aw_comun::anilist::{Estado, Media, Titulo};
 
     fn entrada(estado: Estado, progreso: u32, episodios: Option<u32>) -> Entrada {
         Entrada {
@@ -220,36 +193,6 @@ mod tests {
                 ..Default::default()
             },
         }
-    }
-
-    #[test]
-    fn pendiente_pasa_a_viendo() {
-        let mut e = entrada(Estado::Planning, 0, Some(28));
-        let c = cambiar_progreso(&mut e, 1).unwrap();
-        assert_eq!(c.estado, Some(Estado::Current));
-        assert_eq!(e.estado, Estado::Current);
-    }
-
-    #[test]
-    fn ultimo_episodio_completa() {
-        let mut e = entrada(Estado::Current, 27, Some(28));
-        let c = cambiar_progreso(&mut e, 28).unwrap();
-        assert_eq!(c.estado, Some(Estado::Completed));
-    }
-
-    #[test]
-    fn no_pasa_del_total_ni_de_cero() {
-        let mut e = entrada(Estado::Current, 28, Some(28));
-        assert!(cambiar_progreso(&mut e, 29).is_none());
-        let mut e = entrada(Estado::Current, 0, Some(28));
-        assert!(cambiar_progreso(&mut e, -1).is_none());
-    }
-
-    #[test]
-    fn retroceder_no_cambia_estado() {
-        let mut e = entrada(Estado::Paused, 5, Some(28));
-        let c = cambiar_progreso(&mut e, 4).unwrap();
-        assert_eq!(c.estado, None);
     }
 
     #[test]

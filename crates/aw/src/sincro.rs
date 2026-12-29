@@ -319,7 +319,7 @@ impl MiLista {
     pub fn sumar_progreso(&mut self, media_id: u64, delta: i64) -> Option<Cambio> {
         let antes = self.foto(media_id);
         let e = self.entrada_mut(media_id)?;
-        let cambios = entradas::cambiar_progreso(e, i64::from(e.progreso) + delta)?;
+        let cambios = e.cambiar_progreso(i64::from(e.progreso) + delta)?;
         let cambio = Cambio {
             titulo: e.media.titulo.visible().to_string(),
             estado: (e.estado != antes.valores?.1).then_some(e.estado),
@@ -389,21 +389,7 @@ impl MiLista {
     pub fn marcar_visto(&mut self, media_id: u64, episodio: u32) -> Option<Cambio> {
         let antes = self.foto(media_id);
         let e = self.entrada_mut(media_id)?;
-        let reviendo = e.estado == Estado::Completed && episodio == 1;
-        if e.progreso >= episodio && !reviendo {
-            return None;
-        }
-        let cambios = if reviendo {
-            e.estado = Estado::Repeating;
-            e.progreso = 1;
-            Cambios {
-                progreso: Some(1),
-                estado: Some(Estado::Repeating),
-                ..Default::default()
-            }
-        } else {
-            entradas::cambiar_progreso(e, i64::from(episodio))?
-        };
+        let cambios = e.ver_episodio(episodio)?;
         let cambio = Cambio {
             titulo: e.media.titulo.visible().to_string(),
             estado: Some(e.estado),

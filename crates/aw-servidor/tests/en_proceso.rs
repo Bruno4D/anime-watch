@@ -21,6 +21,7 @@ async fn sirve_la_biblioteca_en_un_puerto_local() {
         // Carpeta que aún no existe: se crea.
         bd: dir.path().join("datos/aw.db"),
         qbittorrent: ConfigQbit::default(),
+        api_anilist: None,
     })
     .unwrap();
     let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

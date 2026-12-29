@@ -83,6 +83,12 @@ pub async fn ejecutar() -> Result<()> {
         )
     );
 
+    if let Modo::Servidor { url, token } = &modo
+        && let Some(sesion) = crate::config::Sesion::cargar()?
+    {
+        ofrecer_sesion(&Servidor::new(url, token), &sesion.token).await?;
+    }
+
     // Sin interfaz web no hay descargas automáticas: el servicio no aporta nada (y desde él
     // no se podría abrir qBittorrent en tu sesión gráfica).
     if con_interfaz_web {
@@ -100,6 +106,35 @@ pub async fn ejecutar() -> Result<()> {
             );
         }
         servicio::quitar()?;
+    }
+    Ok(())
+}
+
+/// Si el servidor aún no tiene tu sesión de AniList, ofrece dársela: con ella anota lo que
+/// veas desde la web o desde otros equipos.
+pub async fn ofrecer_sesion(servidor: &Servidor, token_anilist: &str) -> Result<()> {
+    match servidor.sesion_anilist().await {
+        Ok(None) => {}
+        // Ya tiene una, o no se sabe (servidor antiguo o sin conexión): no preguntar.
+        Ok(Some(_)) | Err(_) => return Ok(()),
+    }
+    if !si_no(
+        &t!(
+            "¿Usar tu sesión de AniList también en el servidor, para anotar lo que veas desde la web u otros equipos?"
+        ),
+        true,
+    )? {
+        return Ok(());
+    }
+    match servidor.guardar_sesion_anilist(token_anilist).await {
+        Ok(s) => println!(
+            "{}",
+            t!(
+                "✔ El servidor usará la sesión de %{usuario}",
+                usuario = s.usuario
+            )
+        ),
+        Err(e) => println!("✘ {e:#}"),
     }
     Ok(())
 }

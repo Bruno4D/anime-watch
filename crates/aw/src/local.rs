@@ -156,6 +156,7 @@ async fn preparar(
             carpeta: q.carpeta.as_deref().map(expandir),
             interfaz_web: q.interfaz_web.unwrap_or(true),
         },
+        api_anilist: None,
     })?;
     let escucha = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

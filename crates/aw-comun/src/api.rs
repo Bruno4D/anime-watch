@@ -375,6 +375,30 @@ pub struct ResultadoBorrar {
     pub bytes_liberados: u64,
 }
 
+/// Sesión de AniList que usa el servidor para marcar episodios vistos (sin el token).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SesionAnilist {
+    pub usuario_id: u64,
+    pub usuario: String,
+    /// Episodios vistos que aún no se han podido anotar en AniList.
+    pub pendientes: usize,
+    /// Por qué falló el último intento, si falló.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PeticionSesionAnilist {
+    pub token: String,
+}
+
+/// Se ha visto un episodio: el servidor lo anota en AniList (con los cambios de estado
+/// automáticos) en cuanto pueda.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Visto {
+    pub media_id: u64,
+    pub episodio: u32,
+}
+
 /// Un dispositivo vinculado al servidor, con su propio token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Dispositivo {

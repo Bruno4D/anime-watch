@@ -78,6 +78,15 @@ impl Bd {
         }
         let con = Connection::open(ruta)
             .with_context(|| format!("no se pudo abrir la base de datos {}", ruta.display()))?;
+        // Guarda la sesión de AniList: solo para el usuario del servicio. SQLite crea sus
+        // archivos -wal y -shm con los mismos permisos.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(ruta, std::fs::Permissions::from_mode(0o600)).with_context(
+                || format!("no se pudieron ajustar los permisos de {}", ruta.display()),
+            )?;
+        }
         Self::preparar(con)
     }
 
@@ -149,6 +158,19 @@ impl Bd {
                  episodio INTEGER NOT NULL,
                  nyaa_id INTEGER NOT NULL,
                  fecha INTEGER NOT NULL,
+                 PRIMARY KEY (media_id, episodio)
+             );
+             CREATE TABLE IF NOT EXISTS sesion_anilist (
+                 id INTEGER PRIMARY KEY CHECK (id = 1),
+                 token TEXT NOT NULL,
+                 usuario_id INTEGER NOT NULL,
+                 usuario TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS vistos (
+                 media_id INTEGER NOT NULL,
+                 episodio INTEGER NOT NULL,
+                 creado INTEGER NOT NULL,
+                 intentos INTEGER NOT NULL DEFAULT 0,
                  PRIMARY KEY (media_id, episodio)
              );
              CREATE TABLE IF NOT EXISTS dispositivos (
@@ -687,6 +709,79 @@ impl Bd {
             "INSERT OR REPLACE INTO auto_descargas (media_id, episodio, nyaa_id, fecha)
              VALUES (?1, ?2, ?3, ?4)",
             params![media_id, episodio, nyaa_id, ahora()],
+        )?;
+        Ok(())
+    }
+
+    /// Sesión de AniList guardada: token, id y nombre del usuario.
+    pub fn sesion_anilist(&self) -> Result<Option<(String, u64, String)>> {
+        Ok(self
+            .con()
+            .query_row(
+                "SELECT token, usuario_id, usuario FROM sesion_anilist WHERE id = 1",
+                [],
+                |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?)),
+            )
+            .optional()?)
+    }
+
+    pub fn guardar_sesion_anilist(
+        &self,
+        token: &str,
+        usuario_id: u64,
+        usuario: &str,
+    ) -> Result<()> {
+        self.con().execute(
+            "INSERT INTO sesion_anilist (id, token, usuario_id, usuario) VALUES (1, ?1, ?2, ?3)
+             ON CONFLICT(id) DO UPDATE SET token = ?1, usuario_id = ?2, usuario = ?3",
+            params![token, usuario_id, usuario],
+        )?;
+        Ok(())
+    }
+
+    /// Quita la sesión y lo que quedaba por anotar con ella.
+    pub fn borrar_sesion_anilist(&self) -> Result<()> {
+        self.con()
+            .execute_batch("DELETE FROM sesion_anilist; DELETE FROM vistos;")?;
+        Ok(())
+    }
+
+    pub fn encolar_visto(&self, media_id: u64, episodio: u32) -> Result<()> {
+        self.con().execute(
+            "INSERT OR IGNORE INTO vistos (media_id, episodio, creado) VALUES (?1, ?2, ?3)",
+            params![media_id, episodio, ahora()],
+        )?;
+        Ok(())
+    }
+
+    /// Episodios vistos por anotar: (anime, episodio, cuándo, intentos), por orden.
+    pub fn vistos_pendientes(&self) -> Result<Vec<(u64, u32, i64, u32)>> {
+        let con = self.con();
+        let mut st = con.prepare(
+            "SELECT media_id, episodio, creado, intentos FROM vistos ORDER BY creado, episodio",
+        )?;
+        let filas = st.query_map([], |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?, f.get(3)?)))?;
+        Ok(filas.collect::<Result<_, _>>()?)
+    }
+
+    pub fn num_vistos_pendientes(&self) -> Result<usize> {
+        Ok(self
+            .con()
+            .query_row("SELECT COUNT(*) FROM vistos", [], |f| f.get(0))?)
+    }
+
+    pub fn quitar_visto(&self, media_id: u64, episodio: u32) -> Result<()> {
+        self.con().execute(
+            "DELETE FROM vistos WHERE media_id = ?1 AND episodio = ?2",
+            params![media_id, episodio],
+        )?;
+        Ok(())
+    }
+
+    pub fn fallo_visto(&self, media_id: u64, episodio: u32) -> Result<()> {
+        self.con().execute(
+            "UPDATE vistos SET intentos = intentos + 1 WHERE media_id = ?1 AND episodio = ?2",
+            params![media_id, episodio],
         )?;
         Ok(())
     }
