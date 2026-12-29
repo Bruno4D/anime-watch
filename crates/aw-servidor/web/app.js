@@ -38,6 +38,9 @@ function elemento(etiqueta, props = {}, ...hijos) {
   return e;
 }
 
+// «1 episodio», «3 episodios».
+const cuantos = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+
 // Envuelve un manejador: errores al aviso, y sin sesión a la pantalla de entrar.
 function accion(f) {
   return async (...args) => {
@@ -114,7 +117,9 @@ function filaAnime(a) {
     ? elemento(
         "details",
         {},
-        elemento("summary", { textContent: `${otros.length} episodio(s) más descargado(s)` }),
+        elemento("summary", {
+          textContent: cuantos(otros.length, "episodio más descargado", "episodios más descargados"),
+        }),
         elemento(
           "div",
           { class: "episodios" },
@@ -289,7 +294,7 @@ async function cargarAnilist() {
   $("anilist-autorizar").href = inicio.url_autorizacion;
   if (s) {
     let texto = `El servidor usa la sesión de ${s.usuario}.`;
-    if (s.pendientes) texto += ` ${s.pendientes} episodio(s) por anotar.`;
+    if (s.pendientes) texto += ` ${cuantos(s.pendientes, "episodio", "episodios")} por anotar.`;
     if (s.error) texto += ` Último error: ${s.error}`;
     $("anilist-estado").textContent = texto;
   }

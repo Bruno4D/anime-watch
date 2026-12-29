@@ -68,6 +68,7 @@ async fn pasada_con_sesion(estado: &Estado) -> Result<Pasada> {
 
 /// Intenta anotar todo lo pendiente, en el orden en que se vio.
 pub async fn pasada(bd: &Bd, cliente: &Cliente, usuario_id: u64) -> Result<Pasada> {
+    let mut fallo = None;
     for (media_id, episodio, creado, intentos) in bd.vistos_pendientes()? {
         if aw_comun::ahora() - creado > CADUCIDAD {
             warn!("ep {episodio} de {media_id}: visto hace más de una semana, no se anota");
@@ -96,13 +97,14 @@ pub async fn pasada(bd: &Bd, cliente: &Cliente, usuario_id: u64) -> Result<Pasad
             Err(e) => {
                 warn!("ep {episodio} de {media_id}: no se pudo anotar ({e}); se reintentará");
                 bd.fallo_visto(media_id, episodio)?;
+                fallo = Some(e.to_string());
             }
         }
     }
-    Ok(match bd.num_vistos_pendientes()? {
-        0 => Pasada::AlDia,
-        n => Pasada::Pendiente {
-            error: format!("{n} episodio(s) por anotar tras fallar"),
+    Ok(match fallo {
+        None => Pasada::AlDia,
+        Some(error) => Pasada::Pendiente {
+            error,
             espera: None,
         },
     })
@@ -143,6 +145,8 @@ mod tests {
         guardados: Mutex<Vec<Value>>,
         /// Contestar con «demasiadas peticiones».
         limite: Mutex<bool>,
+        /// No aceptar lo que se guarda.
+        rechaza: Mutex<bool>,
     }
 
     async fn graphql(
@@ -160,6 +164,10 @@ mod tests {
         let query = p["query"].as_str().unwrap_or_default();
         let vars = &p["variables"];
         if query.contains("SaveMediaListEntry") {
+            if *f.rechaza.lock().unwrap() {
+                return Json(json!({ "errors": [{ "message": "No me gusta", "status": 400 }] }))
+                    .into_response();
+            }
             f.guardados.lock().unwrap().push(vars.clone());
             if let Some(n) = vars["p"].as_u64() {
                 *f.progreso.lock().unwrap() = n as u32;
@@ -233,6 +241,23 @@ mod tests {
         *f.limite.lock().unwrap() = false;
         assert_eq!(pasada(&bd, &cliente, 1).await.unwrap(), Pasada::AlDia);
         assert_eq!(*f.progreso.lock().unwrap(), 5);
+    }
+
+    #[tokio::test]
+    async fn se_dice_por_que_no_se_ha_podido_anotar() {
+        let (f, cliente) = falso().await;
+        let bd = Bd::en_memoria().unwrap();
+        bd.encolar_visto(7, 5).unwrap();
+        *f.rechaza.lock().unwrap() = true;
+        for _ in 1..MAX_INTENTOS {
+            let Pasada::Pendiente { error, .. } = pasada(&bd, &cliente, 1).await.unwrap() else {
+                panic!("debería quedar pendiente");
+            };
+            assert!(error.contains("No me gusta"), "{error}");
+        }
+        // Al último intento se descarta: no se insiste para siempre.
+        assert_eq!(pasada(&bd, &cliente, 1).await.unwrap(), Pasada::AlDia);
+        assert_eq!(bd.num_vistos_pendientes().unwrap(), 0);
     }
 
     #[tokio::test]
