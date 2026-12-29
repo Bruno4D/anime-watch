@@ -149,8 +149,8 @@ biblioteca = "~/Anime"
 ```
 
 El registro del servidor local va a `~/.local/share/aw/servidor.log` (o al journal, con el
-servicio). `[servidor]` y `[local]`
-no pueden estar a la vez.
+servicio). Al pasar de 5 MB se empieza otro y el anterior queda en `servidor.log.1`. `[servidor]` y
+`[local]` no pueden estar a la vez.
 
 ## Servidor
 
@@ -282,8 +282,11 @@ web ajena, como mucho, te podría abrir un episodio de tu propio servidor.
 | `aw enlaces [quitar]` | Abre con este aw los enlaces `aw://` de la web (ver [Enlaces](#enlaces-aw)) |
 | `aw abrir aw://ver/<anime>/<ep>` | Reproduce un episodio desde un enlace (lo usa el navegador) |
 | `aw dispositivos [codigo \| quitar <n>]` | Dispositivos vinculados al servidor (ver [Dispositivos](#dispositivos)) |
-| `aw lista [-e pendiente]` | Lista por terminal (por defecto «viendo») |
-| `aw progreso frieren +1` | Cambia el progreso (`+N`, `-N` o número exacto) |
+| `aw lista [-e pendiente]` | Lista por terminal (por defecto «viendo»; vale abreviar: `-e pend`) |
+| `aw progreso frieren [+1]` | Cambia el progreso (`+N`, `-N` o número exacto); sin número, dice por cuál vas |
+
+En `aw progreso` vale parte del título o el id de AniList. Si coinciden varios, se entiende el que
+estás viendo o el que se llama justo así; si sigue sin estar claro, los enseña y no cambia nada.
 
 ## Interfaz
 
@@ -326,7 +329,7 @@ ficha.
 | `i` | Abre la ficha (también `Intro`, salvo en la Biblioteca) |
 | `+` / `-` | Episodio siguiente / anterior |
 | `e` | Cambia el estado, o lo añade a tu lista |
-| `s` | Le pone nota |
+| `s` | Le pone nota, de 0 a 10 (vacío o 0, sin nota) |
 | `p` | Reproduce el siguiente episodio (en la Biblioteca y el Calendario, el de la fila) |
 | `v` | Gestiona los episodios descargados |
 | `b` | Busca torrents del siguiente episodio (en el Calendario, el de la fila) |
@@ -336,6 +339,9 @@ ficha.
 `r` recarga sin perder la fila elegida. `u` deshace el último cambio de episodio, estado o nota de
 esta sesión, también lo marcado como visto por el reproductor; varias veces, los anteriores (hasta
 20). Deshacer «añadir a tu lista» lo quita de tu lista en AniList.
+
+Lo que no se puede deshacer (borrar u organizar archivos) pide confirmación: `s` (o `y`) sigue
+adelante y cualquier otra tecla lo cancela.
 
 Las teclas se cambian en [Opciones](#opciones), salvo `Esc`, `Ctrl+C` y los números.
 
@@ -380,9 +386,10 @@ Al terminar un anime que aún no tiene nota (con mpv, con `+` o pasándolo a Com
 una ventana para ponérsela; `Esc` o `Intro` sin escribir nada la cierran sin nota. Se desactiva
 en Opciones → «Pedir nota al terminar un anime» (`nota_al_terminar = false` en `[interfaz]`).
 
-Los cambios se agrupan y se envían a AniList al cabo de ~1 s. Si no hay conexión se
-reintentan, y al salir se guardan en `~/.cache/aw/pendientes.json` para enviarlos la
-próxima vez.
+Los cambios se agrupan y se envían a AniList al cabo de ~1 s. Si no responde, se ve la lista de la
+última vez y se vuelve a intentar solo, cada vez con más calma; abajo a la derecha dice qué pasa y
+cuántos cambios quedan sin guardar. Al salir, esos se guardan en `~/.cache/aw/pendientes.json` para
+enviarlos la próxima vez.
 
 ### Biblioteca
 
@@ -407,7 +414,7 @@ diálogo para vincularlo:
 cualquier sección, `x` borra los episodios ya vistos de un anime y `X` el **anime entero**, con los
 extras ignorados de sus carpetas si no hay nada de otro, para que las carpetas desaparezcan. Siempre
 pide confirmación (con cuántos archivos y GB) y borra también los subtítulos externos y las carpetas
-que queden vacías. El usuario del servicio necesita permiso de escritura en esas carpetas.
+que queden vacías, y quita de qBittorrent los torrents que se queden sin vídeos. El usuario del servicio necesita permiso de escritura en esas carpetas.
 
 **Organizar en carpetas** (`O`): deja una carpeta por anime (`<título>/`, con el mismo nombre
 que usan las descargas, o dentro de `[qbittorrent] carpeta` si la tienes). Primero enseña qué
@@ -417,7 +424,7 @@ externos; las carpetas que quedan vacías se borran. No se mueve lo que no está
 que aún se descarga ni lo que chocaría con un archivo del mismo nombre. Los extras ignorados se
 van con su anime si su carpeta no tiene nada de otro. Los torrents ya terminados de esos
 archivos se quitan de la lista de qBittorrent (sin borrar nada), porque si no se quedarían como
-«archivos no encontrados». El usuario del servicio necesita permiso de escritura en la biblioteca.
+«archivos no encontrados»; si qBittorrent no contesta, no se mueve nada. El usuario del servicio necesita permiso de escritura en la biblioteca.
 
 ### Torrents
 
@@ -430,6 +437,10 @@ de cuál sale cada torrent. Sin clave de nekoBT se busca solo en nyaa (ver [neko
 - Los torrents de los anime que **estás viendo** llevan `★` (verde si es un episodio que aún no
   has visto) y salen **siempre primero**; después los de tus **grupos preferidos**, en su orden y
   con el grupo resaltado. Dentro de cada bloque, el orden elegido con `o`.
+- Un `✓` delante del título: ya está en qBittorrent o tienes ese episodio en el servidor.
+- Al buscar un anime salen también los torrents de sus otras temporadas. El que se llama como otro
+  de tu lista se guarda en ese, no en el que buscabas; y si dice una temporada que no cuadra, se
+  avisa antes de bajarlo.
 - `P` abre tus **grupos preferidos**: `a` añade (propone el grupo del torrent seleccionado),
   `d` quita, `Mayús+↑/↓` cambia el orden y `Esc` guarda en `[descargas]` de la config, sin
   tocar el resto del archivo.
@@ -559,7 +570,7 @@ Biblioteca lo indica).
 
 Para no tener que buscar cada episodio nuevo: busca el anime desde la Lista (`b`), elige un
 torrent del grupo que quieras (mejor uno con `✔ CAST`) y pulsa `s`. Desde entonces el servidor
-busca cada 15 minutos (en nekoBT y nyaa) y descarga cada episodio nuevo de **ese grupo y esa resolución**, pero
+busca cada 15 minutos (en nekoBT y nyaa) y descarga cada episodio nuevo de **ese grupo, esa resolución y esa temporada**, pero
 **solo si se confirman subtítulos en castellano** en nekoBT o en la página del torrent o, si no
 dicen nada, en la cabecera del vídeo (ver arriba); si sale sin castellano (o solo latino), no lo
 descarga y lo indica. Funciona aunque tu PC esté apagado.
@@ -679,7 +690,8 @@ Para el móvil, la app oficial de WireGuard puede leer la configuración de un Q
 - `~/.config/aw/sesion.json`: token de AniList (permisos 600).
 - `~/.cache/aw/`: caché de la lista, portadas y cambios pendientes.
 - Servidor: `/etc/aw-servidor/config.toml` y `/var/lib/aw-servidor/aw.db`.
-- Modo local: `~/.local/share/aw/biblioteca.db` y `~/.local/share/aw/servidor.log`.
+- Modo local: `~/.local/share/aw/biblioteca.db` y `~/.local/share/aw/servidor.log` (el anterior, en
+  `servidor.log.1`).
 
 ## Desarrollo
 
