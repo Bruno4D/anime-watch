@@ -421,7 +421,7 @@ impl App {
         v
     }
 
-    /// Los filtros de la sección que se ve (None si no tiene).
+    /// Los filtros de anime de la sección que se ve (None si no tiene).
     pub fn filtros(&self) -> Option<&Filtros> {
         match self.seccion {
             Seccion::Lista => Some(&self.lista.filtros),
@@ -432,7 +432,10 @@ impl App {
 
     /// ¿Hay algún filtro puesto en la sección que se ve?
     pub fn con_filtros(&self) -> bool {
-        self.filtros().is_some_and(|f| *f != sin_filtros(f))
+        match self.seccion {
+            Seccion::Torrents => !self.torrents.filtros.ninguno(),
+            _ => self.filtros().is_some_and(|f| *f != sin_filtros(f)),
+        }
     }
 
     /// Cambia los filtros (y el orden, en Buscar) de la sección que se ve.
@@ -448,7 +451,9 @@ impl App {
     }
 
     pub(super) fn quitar_filtros(&mut self) {
-        if let Some(f) = self.filtros().map(sin_filtros) {
+        if self.seccion == Seccion::Torrents {
+            self.poner_filtros_torrents(Default::default());
+        } else if let Some(f) = self.filtros().map(sin_filtros) {
             self.poner_filtros(f);
         }
     }

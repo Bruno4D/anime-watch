@@ -1,13 +1,22 @@
-//! Dibujo de los filtros de anime: el panel, el submenú de cada uno y su resumen en el título
-//! de la tabla.
+//! Dibujo de los filtros (los de anime y los de Torrents): el panel, el submenú de cada uno y su
+//! resumen en el título de la tabla.
 
 use aw_comun::anilist::Filtros;
+use aw_comun::nekobt::{self, Filtro};
 
 use super::*;
 use crate::tui::app::{
-    EditorFiltros, FilaFiltro, Selector, elegida, excluida, nombre_temporada, texto_nota_minima,
-    texto_tramo_episodios,
+    EditorFiltros, EditorFiltrosTorrents, FilaFiltro, FilaTorrents, Selector, elegida, excluida,
+    nombre_temporada, opciones_torrents, texto_nota_minima, texto_tramo_episodios,
 };
+
+/// Los filtros puestos en la sección que se ve, uno a uno.
+pub(super) fn puestos(app: &App) -> Vec<String> {
+    match app.filtros() {
+        Some(f) => resumen(f),
+        None => resumen_torrents(&app.torrents.filtros),
+    }
+}
 
 fn texto_generos(generos: &[String]) -> String {
     generos
@@ -17,8 +26,8 @@ fn texto_generos(generos: &[String]) -> String {
         .join(" + ")
 }
 
-/// Los filtros puestos, uno a uno («Otoño 2026», «TV», «Acción»…).
-pub(super) fn resumen(f: &Filtros) -> Vec<String> {
+/// «Otoño 2026», «TV», «Acción»…
+fn resumen(f: &Filtros) -> Vec<String> {
     let mut v = vec![];
     match (f.temporada, f.año) {
         (Some(t), Some(a)) => v.push(format!("{} {a}", nombre_temporada(t))),
@@ -129,24 +138,17 @@ pub(super) fn dibujar_filtros(f: &mut Frame, app: &App, ed: &mut EditorFiltros) 
 
 fn dibujar_panel(f: &mut Frame, t: &Teclado, ed: &mut EditorFiltros) {
     let elegida = ed.lista.selected();
-    let nombres = ed.filas().iter().map(|&fila| ancho_de(&nombre_fila(fila)));
-    let ancho_nombre = nombres.max().unwrap_or(0) + 3;
-    let filas: Vec<Line> = ed
-        .filas()
-        .iter()
-        .enumerate()
-        .map(|(i, &fila)| {
-            let valor = match valor_fila(&ed.filtros, fila) {
-                Some(v) => Span::raw(v).bold(),
-                None if fila == FilaFiltro::OcultarEnLista => {
-                    Span::styled(t!("no"), tenue(elegida == Some(i)))
-                }
-                None => Span::styled(t!("cualquiera"), tenue(elegida == Some(i))),
-            };
-            let nombre = format!("{:<ancho_nombre$}", nombre_fila(fila));
-            Line::from(vec![Span::raw(nombre), valor])
-        })
-        .collect();
+    let filas = ed.filas().iter().enumerate().map(|(i, &fila)| {
+        let valor = match valor_fila(&ed.filtros, fila) {
+            Some(v) => Span::raw(v).bold(),
+            None if fila == FilaFiltro::OcultarEnLista => {
+                Span::styled(t!("no"), tenue(elegida == Some(i)))
+            }
+            None => Span::styled(t!("cualquiera"), tenue(elegida == Some(i))),
+        };
+        (nombre_fila(fila), valor.into())
+    });
+    let filas = filas.collect();
     let pistas = Pistas::new(t)
         .una(C::Filtros, A::Abrir, t!("elegir"))
         .una(C::Filtros, A::Temporada, t!("temporada actual"))
@@ -156,11 +158,31 @@ fn dibujar_panel(f: &mut Frame, t: &Teclado, ed: &mut EditorFiltros) {
             t!("quitar uno / todos"),
         )
         .esc(t!("aplicar y cerrar"));
+    ventana_de_filtros(f, filas, pistas, &mut ed.lista);
+}
+
+/// La ventana de un panel: en cada fila, su nombre y lo elegido.
+fn ventana_de_filtros(
+    f: &mut Frame,
+    filas: Vec<(Cow<'static, str>, Line<'static>)>,
+    pistas: Pistas,
+    lista: &mut ListState,
+) {
+    let ancho_nombre = filas.iter().map(|(nombre, _)| ancho_de(nombre)).max();
+    let ancho_nombre = ancho_nombre.unwrap_or(0) + 3;
+    let filas: Vec<Line> = filas
+        .into_iter()
+        .map(|(nombre, valor)| {
+            let mut linea = Line::from(format!("{nombre:<ancho_nombre$}"));
+            linea.extend(valor);
+            linea
+        })
+        .collect();
     let ancho = ancho_ventana(&pistas, 84);
     let area = centrado(f.area(), ancho, filas.len() as u16 + 4);
     let marco = ventana(t!(" Filtros "), pistas, area.width).padding(Padding::uniform(1));
     f.render_widget(Clear, area);
-    f.render_stateful_widget(lista_con_seleccion(filas).block(marco), area, &mut ed.lista);
+    f.render_stateful_widget(lista_con_seleccion(filas).block(marco), area, lista);
 }
 
 fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtros) {
@@ -254,4 +276,104 @@ fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtro
         })
         .collect();
     f.render_stateful_widget(lista_con_seleccion(filas), lista, &mut s.lista);
+}
+
+// ---------- Torrents ----------
+
+fn nombre_fila_torrents(fila: FilaTorrents) -> Cow<'static, str> {
+    let f = match fila {
+        FilaTorrents::BuscarEn => return t!("Buscar en"),
+        FilaTorrents::De(f) => f,
+    };
+    match f {
+        Filtro::Audio => t!("Audio"),
+        Filtro::Subs => t!("Subtítulos oficiales"),
+        Filtro::Fansub => t!("Subtítulos de fansub"),
+        Filtro::Video => t!("Vídeo"),
+        Filtro::Codec => t!("Códec"),
+        Filtro::Nivel => t!("Nivel de los subtítulos"),
+        Filtro::Temporada => t!("Temporadas enteras"),
+        Filtro::Incrustados => t!("Subtítulos incrustados"),
+        Filtro::Automatica => t!("Traducción automática"),
+        Filtro::Propia => t!("Traducción propia"),
+        Filtro::Reemplazado => t!("Reemplazados por otro"),
+    }
+}
+
+/// Cómo se llama la opción de una fila que tiene ese valor.
+fn nombre_opcion(fila: FilaTorrents, valor: &str) -> Cow<'static, str> {
+    let opcion = opciones_torrents(fila)
+        .into_iter()
+        .find(|o| o.valor == valor);
+    opcion.map_or_else(|| valor.to_string().into(), |o| o.nombre)
+}
+
+/// «audio: japonés», «Blu-ray», «sin temporadas enteras»…
+fn resumen_torrents(filtros: &nekobt::Filtros) -> Vec<String> {
+    let puesto = |f: Filtro| {
+        let valor = filtros.valor(f);
+        if valor.is_empty() {
+            return None;
+        }
+        let nombre = nombre_opcion(FilaTorrents::De(f), valor);
+        // Un idioma solo no dice de qué es.
+        Some(match f {
+            Filtro::Audio => t!("audio: %{idioma}", idioma = nombre).into(),
+            Filtro::Subs => t!("subtítulos: %{idioma}", idioma = nombre).into(),
+            Filtro::Fansub => t!("fansub: %{idioma}", idioma = nombre).into(),
+            _ => nombre.into(),
+        })
+    };
+    Filtro::TODOS.into_iter().filter_map(puesto).collect()
+}
+
+/// Panel de los filtros de Torrents (y, encima, el menú de la fila si está abierto).
+pub(super) fn dibujar_filtros_torrents(f: &mut Frame, t: &Teclado, ed: &mut EditorFiltrosTorrents) {
+    let elegida = ed.lista.selected();
+    let filas = FilaTorrents::todas().enumerate().map(|(i, fila)| {
+        let tenue = tenue(elegida == Some(i));
+        let valor = ed.valor(fila);
+        let nombre = nombre_opcion(fila, valor);
+        let valor: Line = match fila {
+            FilaTorrents::BuscarEn if !ed.filtros.ninguno() && !ed.solo_nekobt => vec![
+                Span::raw(t!("solo nekoBT")).bold(),
+                Span::styled(t!(" · nyaa no tiene estos filtros"), tenue),
+            ]
+            .into(),
+            FilaTorrents::De(_) if valor.is_empty() => Span::styled(nombre, tenue).into(),
+            _ => Span::raw(nombre).bold().into(),
+        };
+        (nombre_fila_torrents(fila), valor)
+    });
+    let filas = filas.collect();
+    let pistas = Pistas::new(t)
+        .una(C::Filtros, A::Abrir, t!("elegir"))
+        .juntas(
+            C::Filtros,
+            &[A::Quitar, A::QuitarTodas],
+            t!("quitar uno / todos"),
+        )
+        .esc(t!("aplicar y cerrar"));
+    ventana_de_filtros(f, filas, pistas, &mut ed.lista);
+
+    let fila = ed.fila();
+    let puesto = ed.valor(fila).to_string();
+    let Some(menu) = &mut ed.menu else { return };
+    let opciones: Vec<OpcionMenu> = opciones_torrents(fila)
+        .into_iter()
+        .map(|o| OpcionMenu {
+            puesta: o.valor == puesto,
+            nombre: match fila {
+                // «nekoBT» se escribe así.
+                FilaTorrents::BuscarEn => o.nombre,
+                FilaTorrents::De(_) => primera_mayuscula(&o.nombre).into(),
+            },
+            detalle: o.detalle,
+        })
+        .collect();
+    let pistas = Pistas::new(t)
+        .una(C::Selector, A::Elegir, t!("elegir"))
+        .esc(t!("volver"));
+    let titulo = format!(" {} ", nombre_fila_torrents(fila));
+    dibujar_opciones(f, pistas, titulo, &opciones, menu);
 }

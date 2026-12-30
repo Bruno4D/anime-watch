@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use aw_comun::api::EstadoNekobt;
-use aw_comun::nekobt;
+use aw_comun::nekobt::{self, Filtros};
 use aw_comun::nyaa::{self, Resultado};
 use aw_comun::subs::Comprobacion;
 use tracing::warn;
@@ -40,8 +40,8 @@ pub struct Consulta<'a> {
     pub en_nekobt: &'a str,
     /// En nekoBT, solo los torrents de este anime de AniList.
     pub anilist: Option<u64>,
-    /// Sin mirar en nyaa.
-    pub solo_nekobt: bool,
+    /// Solo en nekoBT, con esos filtros: nyaa no los tiene.
+    pub solo_nekobt: Option<Filtros>,
 }
 
 fn no_responde(e: reqwest::Error) -> anyhow::Error {
@@ -130,10 +130,11 @@ impl Buscador {
                 .nekobt
                 .as_ref()
                 .filter(|_| c.categoria == nyaa::CAT_ANIME)?;
-            Some(nekobt.buscar(c.en_nekobt, c.anilist).await)
+            let filtros = c.solo_nekobt.clone().unwrap_or_default();
+            Some(nekobt.buscar(c.en_nekobt, c.anilist, &filtros).await)
         };
         let en_nyaa = async {
-            if c.solo_nekobt {
+            if c.solo_nekobt.is_some() {
                 return None;
             }
             Some(self.buscar_en_nyaa(c).await)
@@ -193,6 +194,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use aw_comun::nekobt::Filtro;
     use aw_comun::nyaa::Fuente;
 
     use super::*;
@@ -219,7 +221,7 @@ mod tests {
         (base, veces)
     }
 
-    fn consulta(solo_nekobt: bool) -> Consulta<'static> {
+    fn consulta(solo_nekobt: Option<Filtros>) -> Consulta<'static> {
         Consulta {
             en_nyaa: "lara",
             categoria: nyaa::CAT_ANIME,
@@ -229,30 +231,48 @@ mod tests {
         }
     }
 
+    fn solo_nekobt() -> Consulta<'static> {
+        consulta(Some(Filtros::default()))
+    }
+
     #[tokio::test]
     async fn solo_en_nekobt() {
         let busqueda = include_str!("../../aw-comun/tests/datos/nekobt_busqueda.json");
-        let (config, _) = servir(busqueda.into(), vec![], 0).await;
+        let (config, pedido) = servir(busqueda.into(), vec![], 0).await;
         let (base, veces) = nyaa().await;
         let b = Buscador::new(Some(base.clone()), &config);
         let fuentes = |rs: &[Resultado]| rs.iter().map(|r| r.fuente).collect::<Vec<_>>();
         // En las dos, el repetido sale con los datos de nyaa.
-        let rs = b.buscar(&consulta(false)).await.unwrap();
+        let rs = b.buscar(&consulta(None)).await.unwrap();
         assert_eq!(fuentes(&rs), [Fuente::Nekobt, Fuente::Nekobt, Fuente::Nyaa],);
         // Solo en nekoBT salen todos los suyos, también ese, y a nyaa ni se le pregunta.
-        let rs = b.buscar(&consulta(true)).await.unwrap();
+        let rs = b.buscar(&solo_nekobt()).await.unwrap();
         assert_eq!(fuentes(&rs), [Fuente::Nekobt; 3]);
         assert_eq!(veces.load(Ordering::Relaxed), 1);
+        // Los filtros van con los nombres de su API, y cada combinación es otra búsqueda.
+        let mut filtros = Filtros::default();
+        filtros.poner(Filtro::Video, "11,12");
+        filtros.poner(Filtro::Subs, "es-es");
+        for _ in 0..2 {
+            b.buscar(&consulta(Some(filtros.clone()))).await.unwrap();
+        }
+        {
+            let pedido = pedido.lock().unwrap();
+            assert_eq!(pedido.len(), 4, "{pedido:?}");
+            let con_filtros = "&query=lara&sub_lang=es-es&video_type=11%2C12";
+            assert!(pedido[3].ends_with(con_filtros), "{pedido:?}");
+            assert!(pedido[2].ends_with("&query=lara"), "{pedido:?}");
+        }
         // Si no se puede, se dice: lo de nyaa no es lo que se ha pedido.
         let sin_clave = Buscador::new(Some(base.clone()), &Default::default());
-        let e = sin_clave.buscar(&consulta(true)).await.unwrap_err();
+        let e = sin_clave.buscar(&solo_nekobt()).await.unwrap_err();
         assert!(e.to_string().contains("hace falta su clave"), "{e}");
         let mala = ConfigNekobt {
             clave: Some("mala".into()),
             ..config
         };
         let e = Buscador::new(Some(base), &mala)
-            .buscar(&consulta(true))
+            .buscar(&solo_nekobt())
             .await;
         let e = e.unwrap_err().to_string();
         assert!(e.contains("rechazó la clave"), "{e}");

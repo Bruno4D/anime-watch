@@ -5,6 +5,8 @@
 //! cuando dice que hay castellano, pero a veces faltan idiomas y un «no hay» no es seguro si
 //! el título sugiere otra cosa.
 
+use std::collections::{BTreeMap, HashMap};
+
 use serde::{Deserialize, Deserializer};
 
 use crate::nombre;
@@ -15,6 +17,105 @@ pub const BASE: &str = "https://nekobt.to";
 
 /// Máximo de resultados por búsqueda que admite la API.
 pub const LIMITE: u32 = 100;
+
+/// Por lo que se puede filtrar una búsqueda.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Filtro {
+    /// Idiomas de las pistas de audio.
+    Audio,
+    /// Idiomas de los subtítulos oficiales…
+    Subs,
+    /// …y de los del fansub.
+    Fansub,
+    /// De dónde sale el vídeo y si va recomprimido.
+    Video,
+    Codec,
+    /// Cuánto se han trabajado los subtítulos.
+    Nivel,
+    /// Trae una temporada entera.
+    Temporada,
+    /// Los subtítulos van en la imagen.
+    Incrustados,
+    /// El fansub traduce a máquina…
+    Automatica,
+    /// …o por su cuenta, sin partir de una traducción oficial.
+    Propia,
+    /// Hay otro torrent que lo reemplaza.
+    Reemplazado,
+}
+
+impl Filtro {
+    pub const TODOS: [Filtro; 11] = [
+        Filtro::Audio,
+        Filtro::Subs,
+        Filtro::Fansub,
+        Filtro::Video,
+        Filtro::Codec,
+        Filtro::Nivel,
+        Filtro::Temporada,
+        Filtro::Incrustados,
+        Filtro::Automatica,
+        Filtro::Propia,
+        Filtro::Reemplazado,
+    ];
+
+    /// Cómo se llama en la API (`/api/v1/torrents/search`).
+    pub fn parametro(self) -> &'static str {
+        match self {
+            Filtro::Audio => "audio_lang",
+            Filtro::Subs => "sub_lang",
+            Filtro::Fansub => "fansub_lang",
+            Filtro::Video => "video_type",
+            Filtro::Codec => "video_codec",
+            Filtro::Nivel => "levels",
+            Filtro::Temporada => "batch",
+            Filtro::Incrustados => "hardsub",
+            Filtro::Automatica => "mtl",
+            Filtro::Propia => "otl",
+            Filtro::Reemplazado => "upgraded",
+        }
+    }
+}
+
+/// Los filtros puestos, cada uno con el valor que espera la API («es-es», «11,12», «true»…).
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Filtros(BTreeMap<Filtro, String>);
+
+impl Filtros {
+    /// Los que haya entre los parámetros de una petición.
+    pub fn leer(parametros: &HashMap<String, String>) -> Self {
+        let mut filtros = Self::default();
+        for f in Filtro::TODOS {
+            if let Some(valor) = parametros.get(f.parametro()) {
+                filtros.poner(f, valor);
+            }
+        }
+        filtros
+    }
+
+    /// Con el valor vacío, lo quita.
+    pub fn poner(&mut self, f: Filtro, valor: &str) {
+        if valor.is_empty() {
+            self.0.remove(&f);
+        } else {
+            self.0.insert(f, valor.to_string());
+        }
+    }
+
+    /// Vacío si no se filtra por él.
+    pub fn valor(&self, f: Filtro) -> &str {
+        self.0.get(&f).map_or("", String::as_str)
+    }
+
+    pub fn ninguno(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Los puestos, como parámetros de la API.
+    pub fn parametros(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        self.0.iter().map(|(f, v)| (f.parametro(), v.as_str()))
+    }
+}
 
 #[derive(Deserialize)]
 struct Respuesta {
@@ -265,6 +366,27 @@ mod tests {
         assert_eq!(rs[2].analisis.grupo.as_deref(), Some("Tsundere-Raws"));
         assert_eq!(rs[2].comprobacion.subs, Subs::No);
         assert!(rs[2].comprobacion.confirmado);
+    }
+
+    #[test]
+    fn filtros_como_parametros() {
+        let mut f = Filtros::default();
+        f.poner(Filtro::Temporada, "false");
+        f.poner(Filtro::Subs, "es-es");
+        f.poner(Filtro::Codec, "2");
+        f.poner(Filtro::Codec, "");
+        let mut parametros: HashMap<String, String> = f
+            .parametros()
+            .map(|(p, v)| (p.to_string(), v.to_string()))
+            .collect();
+        assert_eq!(parametros.len(), 2);
+        assert_eq!(parametros["sub_lang"], "es-es");
+        assert_eq!(parametros["batch"], "false");
+        // Lo demás de la petición no es un filtro.
+        parametros.insert("q".into(), "lara".into());
+        parametros.insert("levels".into(), "".into());
+        assert_eq!(Filtros::leer(&parametros), f);
+        assert!(!f.ninguno() && Filtros::default().ninguno());
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! API HTTP: JSON en `/api/*` y streaming de vídeo en `/ver/*`, todo con token.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -8,7 +9,8 @@ use aw_comun::api::{
     PREFIJO_VER, PeticionSesionAnilist, PeticionVinculacion, ResultadoBorrar, Seguimiento,
     SesionAnilist, Vinculado, Vincular, Visto,
 };
-use aw_comun::nyaa::Fuente;
+use aw_comun::nekobt::Filtros;
+use aw_comun::nyaa::{Fuente, Resultado};
 use axum::{
     Extension, Json, Router,
     extract::{Path, Query, Request, State},
@@ -34,6 +36,7 @@ pub fn rutas(estado: Arc<Estado>) -> Router {
         .route("/borrar", post(borrar))
         .route("/escanear", post(escanear))
         .route("/nyaa/buscar", get(nyaa_buscar))
+        .route("/nekobt/buscar", get(nekobt_buscar))
         .route("/nyaa/comprobar/{id}", get(nyaa_comprobar))
         .route("/descargas", get(descargas))
         .route("/descargar", post(descargar))
@@ -421,11 +424,18 @@ struct ConsultaNyaa {
     /// Anime de AniList que se busca: en nekoBT se filtra por él y no por el texto.
     #[serde(default)]
     anilist: Option<u64>,
-    /// Sin mirar en nyaa.
-    #[serde(default)]
-    solo_nekobt: bool,
 }
 
+impl ConsultaNyaa {
+    fn en_nekobt(&self) -> &str {
+        match self.anilist {
+            Some(_) => "",
+            None => self.q.trim(),
+        }
+    }
+}
+
+/// En nekoBT y en nyaa.
 async fn nyaa_buscar(
     State(estado): State<Arc<Estado>>,
     Query(c): Query<ConsultaNyaa>,
@@ -440,11 +450,27 @@ async fn nyaa_buscar(
     let consulta = Consulta {
         en_nyaa: &c.q,
         categoria,
-        en_nekobt: if c.anilist.is_some() { "" } else { c.q.trim() },
+        en_nekobt: c.en_nekobt(),
         anilist: c.anilist,
-        solo_nekobt: c.solo_nekobt,
+        solo_nekobt: None,
     };
     Ok(Json(estado.buscador.buscar(&consulta).await?).into_response())
+}
+
+/// Solo en nekoBT, con los filtros de su API que vengan (`sub_lang=es-es&batch=false`…).
+async fn nekobt_buscar(
+    State(estado): State<Arc<Estado>>,
+    Query(c): Query<ConsultaNyaa>,
+    Query(parametros): Query<HashMap<String, String>>,
+) -> Result<Json<Vec<Resultado>>, ErrorApi> {
+    let consulta = Consulta {
+        en_nyaa: "",
+        categoria: aw_comun::nyaa::CAT_ANIME,
+        en_nekobt: c.en_nekobt(),
+        anilist: c.anilist,
+        solo_nekobt: Some(Filtros::leer(&parametros)),
+    };
+    Ok(Json(estado.buscador.buscar(&consulta).await?))
 }
 
 #[derive(serde::Deserialize)]
@@ -634,4 +660,38 @@ async fn organizar(
 async fn escanear(State(estado): State<Arc<Estado>>) -> Result<StatusCode, ErrorApi> {
     crate::escaner::escanear(&estado).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Config, Servicio, nekobt::pruebas::servir};
+
+    /// A nekoBT le llegan los filtros de la petición, y nada más de lo que traiga.
+    #[tokio::test]
+    async fn los_filtros_llegan_a_nekobt() {
+        let busqueda = include_str!("../../aw-comun/tests/datos/nekobt_busqueda.json");
+        let (nekobt, pedido) = servir(busqueda.into(), vec![], 0).await;
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            nekobt,
+            ..crate::tests::config(dir.path())
+        };
+        let rutas = rutas(Servicio::abrir(config).unwrap().estado);
+        let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = format!("http://{}{PREFIJO_API}", escucha.local_addr().unwrap());
+        tokio::spawn(axum::serve(escucha, rutas).into_future());
+
+        let buscar = "nekobt/buscar?q=lara&anilist=7&sub_lang=es-es&batch=false&limit=9&otro=1";
+        let peticion = reqwest::Client::new().get(format!("{api}/{buscar}"));
+        let r = peticion.bearer_auth("t").send().await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let rs: Vec<Resultado> = r.json().await.unwrap();
+        assert!(!rs.is_empty() && rs.iter().all(|r| r.fuente == Fuente::Nekobt));
+        assert_eq!(
+            pedido.lock().unwrap().last().unwrap(),
+            "/api/v1/torrents/search?limit=100&sort_by=latest&media_id=anilist-7\
+             &sub_lang=es-es&batch=false"
+        );
+    }
 }

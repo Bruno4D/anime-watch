@@ -38,6 +38,7 @@ mod calendario;
 mod ficha;
 mod filas;
 mod filtros;
+mod filtros_torrents;
 #[cfg(test)]
 mod galeria;
 mod lista;
@@ -59,6 +60,7 @@ pub use filtros::{
     EditorFiltros, FilaFiltro, Selector, elegida, excluida, nombre_temporada, texto_nota_minima,
     texto_tramo_episodios,
 };
+pub use filtros_torrents::{EditorFiltrosTorrents, FilaTorrents, opciones_torrents};
 pub use lista::{Grupo, VistaLista};
 pub use opciones::{Conexion, Opcion, VistaOpciones};
 pub use orden::Orden;
@@ -244,6 +246,7 @@ pub enum Modo {
     /// Gestionar las descargas automáticas.
     Automaticas(Box<GestorAutomaticas>),
     Filtros(Box<EditorFiltros>),
+    FiltrosTorrents(Box<EditorFiltrosTorrents>),
     /// Elegir qué episodio descargado ver.
     Episodios(Box<ElegirEpisodio>),
     /// La ayuda, desde qué línea.
@@ -1180,6 +1183,7 @@ impl App {
             Modo::Seguir(c) => self.tecla_seguir(tecla, *c),
             Modo::Automaticas(g) => self.tecla_automaticas(tecla, g),
             Modo::Filtros(ed) => self.tecla_filtros(tecla, ed),
+            Modo::FiltrosTorrents(ed) => self.tecla_filtros_torrents(tecla, ed),
             Modo::Episodios(m) => self.tecla_episodios(tecla, m),
             // Sin esperar a que se cierre el reproductor; cualquier otra, seguir aquí.
             Modo::SalirTrasVer => {

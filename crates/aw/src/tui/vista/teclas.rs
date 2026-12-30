@@ -400,17 +400,20 @@ impl Teclas<'_> {
     /// Lo que se puede hacer con la tabla de la sección.
     fn de_la_tabla(&mut self, c: C) {
         // La de buscar no va en la barra: ya se ve en la línea de búsqueda.
-        self.una(c, A::Buscar, que_se_busca(self.app.seccion));
+        self.una(c, A::Buscar, que_se_busca(self.app));
         if c.tiene(A::EditarBusqueda) {
             self.una(c, A::EditarBusqueda, t!("corregir la búsqueda"));
         }
         if c.tiene(A::Filtros) {
-            self.una(
-                c,
-                A::Filtros,
-                t!("filtros: temporada, año, formato, géneros…"),
-            )
-            .en_barra(t!("filtros"));
+            let que = match self.app.seccion {
+                Seccion::Torrents => {
+                    t!("filtros de nekoBT: idiomas, vídeo, códec… (nyaa no los tiene)")
+                }
+                _ => t!("filtros: temporada, año, formato, géneros…"),
+            };
+            self.una(c, A::Filtros, que).en_barra(t!("filtros"));
+        }
+        if c.tiene(A::Temporada) {
             self.una(
                 c,
                 A::Temporada,
@@ -420,20 +423,6 @@ impl Teclas<'_> {
         if c.tiene(A::Orden) {
             self.una(c, A::Orden, t!("elegir el orden"))
                 .en_barra(t!("orden"));
-        }
-        if c.tiene(A::SoloNekobt) {
-            // En la barra, lo que pasa al pulsarla.
-            let corto = if self.app.config_descargas().solo_nekobt {
-                t!("nekoBT y nyaa")
-            } else {
-                t!("solo nekoBT")
-            };
-            self.una(
-                c,
-                A::SoloNekobt,
-                t!("buscar solo en nekoBT, o también en nyaa"),
-            )
-            .en_barra(corto);
         }
         if c.tiene(A::Grupos) {
             self.una(
@@ -446,7 +435,9 @@ impl Teclas<'_> {
         self.esc(match self.app.seccion {
             Seccion::Lista | Seccion::Buscar => t!("quitar la búsqueda; después, los filtros"),
             Seccion::Biblioteca => t!("quitar la búsqueda; después, las marcas"),
-            Seccion::Torrents => t!("dejar de buscar para un anime; después, quitar la búsqueda"),
+            Seccion::Torrents => {
+                t!("dejar de buscar para un anime; después, quitar la búsqueda y los filtros")
+            }
             Seccion::Calendario => t!("quitar la búsqueda; después, volver a esta semana"),
             Seccion::Opciones => "".into(),
         });
@@ -575,24 +566,30 @@ fn apartados(app: &App) -> Vec<Apartado> {
     let con_tabla = !en_ficha && !app.falta_servidor() && app.consulta().is_some();
     if con_tabla && c.tiene(A::Filtros) {
         let filtros = t.texto(c, A::Filtros);
-        v.push((
-            t!("Filtros (%{tecla})", tecla = filtros).into(),
-            vec![
-                (
-                    tecla(t.texto(C::Filtros, A::Abrir)),
-                    t!("abrir el elegido; en géneros y etiquetas: con él ✓, sin él ✗ o nada"),
-                ),
-                (
-                    tecla(t.principales(C::Filtros, &[A::Quitar, A::QuitarTodas])),
-                    t!("quitar el elegido / todos"),
-                ),
-                (
-                    tecla(t.texto(C::Filtros, A::Temporada)),
-                    t!("la temporada actual"),
-                ),
-                (tecla("Esc".into()), t!("cerrar el panel y aplicarlos")),
-            ],
-        ));
+        // Los de Torrents no tienen géneros ni temporada.
+        let de_anime = c.tiene(A::Temporada);
+        let mut filas = vec![
+            (
+                tecla(t.texto(C::Filtros, A::Abrir)),
+                if de_anime {
+                    t!("abrir el elegido; en géneros y etiquetas: con él ✓, sin él ✗ o nada")
+                } else {
+                    t!("abrir el elegido")
+                },
+            ),
+            (
+                tecla(t.principales(C::Filtros, &[A::Quitar, A::QuitarTodas])),
+                t!("quitar el elegido / todos"),
+            ),
+        ];
+        if de_anime {
+            filas.push((
+                tecla(t.texto(C::Filtros, A::Temporada)),
+                t!("la temporada actual"),
+            ));
+        }
+        filas.push((tecla("Esc".into()), t!("cerrar el panel y aplicarlos")));
+        v.push((t!("Filtros (%{tecla})", tecla = filtros).into(), filas));
     }
     if con_tabla {
         let mover = [A::CursorIzquierda, A::CursorDerecha];

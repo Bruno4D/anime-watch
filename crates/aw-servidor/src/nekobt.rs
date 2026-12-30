@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use aw_comun::api::EstadoNekobt;
-use aw_comun::nekobt;
+use aw_comun::nekobt::{self, Filtros};
 use aw_comun::nyaa::Resultado;
 use reqwest::StatusCode;
 use reqwest::header::{COOKIE, HeaderValue, RETRY_AFTER};
@@ -108,13 +108,23 @@ impl Nekobt {
         }
     }
 
-    pub async fn buscar(&self, texto: &str, anilist: Option<u64>) -> Result<Vec<Resultado>> {
-        let r = self.buscar_sin_anotar(texto, anilist).await;
+    pub async fn buscar(
+        &self,
+        texto: &str,
+        anilist: Option<u64>,
+        filtros: &Filtros,
+    ) -> Result<Vec<Resultado>> {
+        let r = self.buscar_sin_anotar(texto, anilist, filtros).await;
         self.situacion().error = r.as_ref().err().map(|e| format!("{e:#}"));
         r
     }
 
-    async fn buscar_sin_anotar(&self, texto: &str, anilist: Option<u64>) -> Result<Vec<Resultado>> {
+    async fn buscar_sin_anotar(
+        &self,
+        texto: &str,
+        anilist: Option<u64>,
+        filtros: &Filtros,
+    ) -> Result<Vec<Resultado>> {
         let mut query = vec![
             ("limit", nekobt::LIMITE.to_string()),
             ("sort_by", "latest".to_string()),
@@ -125,6 +135,7 @@ impl Nekobt {
         if let Some(id) = anilist {
             query.push(("media_id", format!("anilist-{id}")));
         }
+        query.extend(filtros.parametros().map(|(p, v)| (p, v.to_string())));
         let resp = self.pedir("/api/v1/torrents/search", &query).await?;
         let json = resp.text().await.context("respuesta de nekoBT cortada")?;
         nekobt::parsear_busqueda(&json, anilist).context("no se entiende la respuesta de nekoBT")
@@ -285,14 +296,18 @@ mod tests {
 
     const VACIA: &str = r#"{"data":{"results":[]}}"#;
 
+    fn sin() -> Filtros {
+        Filtros::default()
+    }
+
     #[tokio::test]
     async fn comprueba_la_clave_una_vez() {
         let (config, pedido) = servir(VACIA.into(), vec![], 1).await;
         let n = Nekobt::new(&config).unwrap();
         assert_eq!(n.estado(), EstadoNekobt::SinUsar);
         // El primer 429 pide esperar poco: se reintenta.
-        n.buscar("Erai-raws", Some(7)).await.unwrap();
-        n.buscar("", None).await.unwrap();
+        n.buscar("Erai-raws", Some(7), &sin()).await.unwrap();
+        n.buscar("", None, &sin()).await.unwrap();
         assert_eq!(n.estado(), EstadoNekobt::Bien);
         let busqueda = "/api/v1/torrents/search?limit=100&sort_by=latest";
         let con_todo = format!("{busqueda}&query=Erai-raws&media_id=anilist-7");
@@ -310,8 +325,8 @@ mod tests {
             ..config
         })
         .unwrap();
-        assert!(n.buscar("a", None).await.is_err());
-        assert!(n.buscar("a", None).await.is_err());
+        assert!(n.buscar("a", None, &sin()).await.is_err());
+        assert!(n.buscar("a", None, &sin()).await.is_err());
         assert_eq!(n.estado(), EstadoNekobt::ClaveRechazada);
         assert_eq!(pedido.lock().unwrap().len(), 1);
     }
@@ -320,12 +335,12 @@ mod tests {
     async fn respeta_el_limite() {
         let (config, pedido) = servir(VACIA.into(), vec![], 2).await;
         let n = Nekobt::new(&config).unwrap();
-        assert!(n.buscar("a", None).await.is_err());
+        assert!(n.buscar("a", None, &sin()).await.is_err());
         assert!(matches!(n.estado(), EstadoNekobt::Error(_)));
         assert_eq!(pedido.lock().unwrap().len(), 3);
         // Pasada la pausa, vuelve a funcionar.
         tokio::time::sleep(Duration::from_millis(80)).await;
-        n.buscar("a", None).await.unwrap();
+        n.buscar("a", None, &sin()).await.unwrap();
         assert_eq!(n.estado(), EstadoNekobt::Bien);
     }
 

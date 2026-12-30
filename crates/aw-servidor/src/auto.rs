@@ -322,7 +322,7 @@ async fn revisar(
             categoria: nyaa::CAT_ANIME,
             en_nekobt: &s.grupo,
             anilist: Some(s.media_id),
-            solo_nekobt: false,
+            solo_nekobt: None,
         })
         .await?;
     // Puede estar ya en qBittorrent con otra numeración que en la búsqueda.
@@ -899,7 +899,7 @@ mod tests {
                 categoria: nyaa::CAT_ANIME,
                 en_nekobt: &s.grupo,
                 anilist: Some(s.media_id),
-                solo_nekobt: false,
+                solo_nekobt: None,
             })
             .await
             .unwrap();

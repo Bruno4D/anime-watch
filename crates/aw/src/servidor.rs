@@ -12,6 +12,7 @@ use aw_comun::api::{
     PlanOrganizar, ResultadoBorrar, ResultadoOrganizar, ResultadoVincular, Seguimiento,
     SesionAnilist, Vinculado, Vincular, Visto, codificar_ruta,
 };
+use aw_comun::nekobt::Filtros;
 use aw_comun::nyaa::{Fuente, Resultado};
 use aw_comun::subs::Comprobacion;
 use serde::de::DeserializeOwned;
@@ -44,6 +45,21 @@ fn rechazo(status: reqwest::StatusCode, cuerpo: &str) -> String {
     }
 }
 
+/// Lo que se busca, como parámetros de la petición.
+fn que_buscar(consulta: &str, anilist: Option<u64>) -> String {
+    let q: String = consulta
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    let anime = anilist.map_or(String::new(), |id| format!("&anilist={id}"));
+    format!("q={q}{anime}")
+}
+
 /// Qué decir si el servidor que contesta no es del mismo código que este aw. En `local`, el que
 /// está en marcha es de otro aw o del servicio.
 pub fn aviso_de_version(antiguedad: Ordering, local: bool) -> Option<Cow<'static, str>> {
@@ -59,6 +75,21 @@ pub fn aviso_de_version(antiguedad: Ordering, local: bool) -> Option<Cow<'static
             "el servidor es de antes que este aw: actualízalo, o habrá cosas que fallen"
         )),
     }
+}
+
+/// La respuesta, si no es un error.
+async fn aceptada(resp: reqwest::Response) -> Result<reqwest::Response> {
+    let status = resp.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        bail!(
+            "{}",
+            t!("el servidor rechazó el token; revisa [servidor] en config.toml")
+        );
+    }
+    if !status.is_success() {
+        bail!(rechazo(status, &resp.text().await.unwrap_or_default()));
+    }
+    Ok(resp)
 }
 
 async fn leer<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T> {
@@ -120,6 +151,17 @@ impl Servidor {
         cuerpo: Option<&(impl serde::Serialize + ?Sized)>,
         espera: Option<Duration>,
     ) -> Result<reqwest::Response> {
+        aceptada(self.mandar(metodo, ruta, cuerpo, espera).await?).await
+    }
+
+    /// Lo mismo, sea cual sea la respuesta.
+    async fn mandar(
+        &self,
+        metodo: reqwest::Method,
+        ruta: &str,
+        cuerpo: Option<&(impl serde::Serialize + ?Sized)>,
+        espera: Option<Duration>,
+    ) -> Result<reqwest::Response> {
         let mut req = self
             .http
             .request(metodo, format!("{}{PREFIJO_API}{ruta}", self.url))
@@ -130,18 +172,7 @@ impl Servidor {
         if let Some(t) = espera {
             req = req.timeout(t);
         }
-        let resp = req.send().await.map_err(no_responde)?;
-        let status = resp.status();
-        if status == reqwest::StatusCode::UNAUTHORIZED {
-            bail!(
-                "{}",
-                t!("el servidor rechazó el token; revisa [servidor] en config.toml")
-            );
-        }
-        if !status.is_success() {
-            bail!(rechazo(status, &resp.text().await.unwrap_or_default()));
-        }
-        Ok(resp)
+        req.send().await.map_err(no_responde)
     }
 
     async fn get<T: DeserializeOwned>(&self, ruta: &str, espera: Option<Duration>) -> Result<T> {
@@ -183,29 +214,44 @@ impl Servidor {
         self.get("/biblioteca", None).await
     }
 
-    /// Con `anilist`, en nekoBT se buscan los torrents de ese anime, se llamen como se llamen.
-    /// Con `solo_nekobt` no se mira en nyaa.
+    /// Busca en nekoBT y en nyaa. Con `anilist`, en nekoBT se buscan los torrents de ese anime, se
+    /// llamen como se llamen.
     pub async fn nyaa_buscar(
         &self,
         consulta: &str,
         anilist: Option<u64>,
-        solo_nekobt: bool,
     ) -> Result<Vec<Resultado>> {
-        let q: String = consulta
-            .bytes()
-            .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                    (b as char).to_string()
-                }
-                _ => format!("%{b:02X}"),
-            })
-            .collect();
-        let anime = anilist.map_or(String::new(), |id| format!("&anilist={id}"));
-        let donde = if solo_nekobt { "&solo_nekobt=true" } else { "" };
-        let ruta = format!("/nyaa/buscar?q={q}{anime}{donde}");
-        let mut rs: Vec<Resultado> = self.get(&ruta, Some(ESPERA_NYAA)).await?;
-        // Un servidor de antes no lo entiende y manda también los de nyaa.
-        rs.retain(|r| !solo_nekobt || r.fuente == Fuente::Nekobt);
+        let ruta = format!("/nyaa/buscar?{}", que_buscar(consulta, anilist));
+        self.get(&ruta, Some(ESPERA_NYAA)).await
+    }
+
+    /// Lo mismo solo en nekoBT, con sus filtros.
+    pub async fn nekobt_buscar(
+        &self,
+        consulta: &str,
+        anilist: Option<u64>,
+        filtros: &Filtros,
+    ) -> Result<Vec<Resultado>> {
+        let mut ruta = format!("/nekobt/buscar?{}", que_buscar(consulta, anilist));
+        for (nombre, valor) in filtros.parametros() {
+            ruta.push_str(&format!("&{nombre}={valor}"));
+        }
+        let resp = self
+            .mandar(reqwest::Method::GET, &ruta, None::<&()>, Some(ESPERA_NYAA))
+            .await?;
+        if resp.status() != reqwest::StatusCode::NOT_FOUND {
+            return leer(aceptada(resp).await?).await;
+        }
+        // Un servidor de antes solo sabe buscar en las dos: se puede quitar lo de nyaa, pero no
+        // filtrar.
+        if !filtros.ninguno() {
+            bail!(
+                "{}",
+                t!("el servidor es de antes que este aw y no sabe filtrar en nekoBT: actualízalo")
+            );
+        }
+        let mut rs = self.nyaa_buscar(consulta, anilist).await?;
+        rs.retain(|r| r.fuente == Fuente::Nekobt);
         Ok(rs)
     }
 
@@ -465,33 +511,57 @@ mod tests {
         }
     }
 
-    /// Un servidor de antes no entiende «solo nekoBT» y manda los de las dos webs.
-    #[tokio::test]
-    async fn buscar_solo_en_nekobt() {
-        use axum::extract::RawQuery;
-        let de_nekobt = include_str!("../../aw-comun/tests/datos/nekobt_busqueda.json");
-        let de_nyaa = include_str!("../../aw-comun/tests/datos/nyaa_rss.xml");
-        let mut todos = aw_comun::nekobt::parsear_busqueda(de_nekobt, None).unwrap();
-        let n = todos.len();
-        todos.extend(aw_comun::nyaa::parsear_rss(de_nyaa));
-        let total = todos.len();
-        assert!(n > 0 && total > n);
-        let buscar = move |RawQuery(q): RawQuery| async move {
-            let pide = "q=lara%2012&anilist=7";
-            let q = q.unwrap();
-            assert!(q == pide || q == format!("{pide}&solo_nekobt=true"), "{q}");
-            axum::Json(todos)
-        };
-        let rutas = axum::Router::new().route("/api/nyaa/buscar", axum::routing::get(buscar));
+    /// Un servidor con esas rutas de la API.
+    async fn servir(rutas: axum::Router) -> Servidor {
         let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", escucha.local_addr().unwrap());
+        let rutas = axum::Router::new().nest("/api", rutas);
         tokio::spawn(axum::serve(escucha, rutas).into_future());
-        let s = Servidor::new(&url, "t");
-        let rs = s.nyaa_buscar("lara 12", Some(7), true).await.unwrap();
+        Servidor::new(&url, "t")
+    }
+
+    #[tokio::test]
+    async fn buscar_solo_en_nekobt() {
+        use aw_comun::nekobt::Filtro;
+        use axum::{Json, extract::RawQuery, routing::get};
+        let de_nekobt = include_str!("../../aw-comun/tests/datos/nekobt_busqueda.json");
+        let de_nyaa = include_str!("../../aw-comun/tests/datos/nyaa_rss.xml");
+        let de_nekobt = aw_comun::nekobt::parsear_busqueda(de_nekobt, None).unwrap();
+        let mut todos = de_nekobt.clone();
+        todos.extend(aw_comun::nyaa::parsear_rss(de_nyaa));
+        let (n, total) = (de_nekobt.len(), todos.len());
+        assert!(n > 0 && total > n);
+        let mut filtros = Filtros::default();
+        filtros.poner(Filtro::Subs, "es-es");
+        filtros.poner(Filtro::Video, "11,12");
+
+        let en_las_dos = move |RawQuery(q): RawQuery| async move {
+            assert_eq!(q.as_deref(), Some("q=lara%2012&anilist=7"));
+            Json(todos)
+        };
+        let en_nekobt = |RawQuery(q): RawQuery| async move {
+            let q = q.unwrap();
+            let f = q.strip_prefix("q=lara%2012&anilist=7").unwrap();
+            assert!(["", "&sub_lang=es-es&video_type=11,12"].contains(&f), "{q}");
+            Json(de_nekobt)
+        };
+        let de_antes = axum::Router::new().route("/nyaa/buscar", get(en_las_dos));
+        let s = servir(de_antes.clone().route("/nekobt/buscar", get(en_nekobt))).await;
+        let buscar = async |s: &Servidor, f: &Filtros| s.nekobt_buscar("lara 12", Some(7), f).await;
+        assert_eq!(
+            s.nyaa_buscar("lara 12", Some(7)).await.unwrap().len(),
+            total
+        );
+        assert_eq!(buscar(&s, &filtros).await.unwrap().len(), n);
+        assert_eq!(buscar(&s, &Filtros::default()).await.unwrap().len(), n);
+
+        // Uno de antes: sin filtros, lo de nekoBT de lo que manda; con ellos, se dice.
+        let s = servir(de_antes).await;
+        let rs = buscar(&s, &Filtros::default()).await.unwrap();
         assert_eq!(rs.len(), n);
         assert!(rs.iter().all(|r| r.fuente == Fuente::Nekobt));
-        let rs = s.nyaa_buscar("lara 12", Some(7), false).await.unwrap();
-        assert_eq!(rs.len(), total);
+        let e = buscar(&s, &filtros).await.unwrap_err().to_string();
+        assert!(e.contains("no sabe filtrar en nekoBT"), "{e}");
     }
 
     #[test]

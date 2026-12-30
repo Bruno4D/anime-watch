@@ -142,6 +142,7 @@ fn dibujar_ventana(f: &mut Frame, app: &mut App, modo: &mut Modo) {
         Modo::Descargar(c) => torrents::dibujar_confirmar_descarga(f, app, c),
         Modo::Automaticas(g) => torrents::dibujar_gestor(f, app, g),
         Modo::Filtros(ed) => filtros::dibujar_filtros(f, app, ed),
+        Modo::FiltrosTorrents(ed) => filtros::dibujar_filtros_torrents(f, &app.teclado, ed),
         Modo::Episodios(m) => dibujar_episodios(f, &app.teclado, m),
         Modo::Ayuda(scroll) => teclas::dibujar_ayuda(f, app, scroll),
         Modo::SalirTrasVer => dibujar_salir_tras_ver(f, app),
@@ -268,11 +269,12 @@ fn dibujar_sin_servidor(f: &mut Frame, seccion: Seccion, area: Rect) {
 
 // ---------- línea de búsqueda y pestañas ----------
 
-/// Lo que se busca en cada sección.
-fn que_se_busca(s: Seccion) -> Cow<'static, str> {
-    match s {
+/// Lo que se busca en la sección que se ve.
+fn que_se_busca(app: &App) -> Cow<'static, str> {
+    match app.seccion {
         Seccion::Lista => t!("buscar en toda tu lista"),
         Seccion::Biblioteca => t!("buscar en toda la biblioteca"),
+        Seccion::Torrents if app.solo_nekobt() => t!("buscar torrents en nekoBT"),
         Seccion::Torrents => t!("buscar torrents en nekoBT y nyaa"),
         Seccion::Buscar => t!("buscar anime en AniList"),
         Seccion::Calendario => t!("buscar en la semana que se ve"),
@@ -304,7 +306,7 @@ fn dibujar_busqueda(f: &mut Frame, app: &App, area: Rect) {
     let libre = usize::from(izq.width).saturating_sub(antes);
     linea.extend(consulta.spans(Style::new().bold(), escribiendo.then_some(acento), libre));
     if consulta.is_empty() {
-        linea.push_span(Span::raw(que_se_busca(app.seccion)).dark_gray());
+        linea.push_span(Span::raw(que_se_busca(app)).dark_gray());
     }
     f.render_widget(linea, izq);
     f.render_widget(linea_recortada(derecha, der.width.into()), der);
@@ -411,10 +413,8 @@ fn tabla_y_detalle(area: Rect) -> [Rect; 2] {
 /// significan las marcas y en qué orden está.
 fn marco_tabla(app: &App, que: &str, ancho: u16) -> Block<'static> {
     let mut titulo = format!(" {que} ");
-    if app.con_filtros()
-        && let Some(filtros) = app.filtros()
-    {
-        let r = filtros::resumen(filtros).join(" · ");
+    if app.con_filtros() {
+        let r = filtros::puestos(app).join(" · ");
         titulo.push_str(&t!("· filtros: %{r} ", r = r));
     }
     let mut marco = bloque(titulo);
@@ -795,7 +795,8 @@ impl Marca {
     }
 }
 
-/// Una línea de un menú: su número (si se elige con él), la marca, el nombre y una explicación.
+/// Una línea de un menú: su número (si se elige con él; de la 10 en adelante, solo con las
+/// flechas), la marca, el nombre y una explicación.
 fn linea_menu(
     numero: Option<usize>,
     marca: Marca,
@@ -805,8 +806,10 @@ fn linea_menu(
 ) -> Line<'static> {
     let tenue = tenue(elegida);
     let mut linea = Line::default();
-    if let Some(n) = numero {
-        linea.push_span(Span::styled(format!("{n} "), tenue));
+    match numero {
+        Some(n @ 1..=9) => linea.push_span(Span::styled(format!("{n} "), tenue)),
+        Some(_) => linea.push_span(Span::raw("  ")),
+        None => {}
     }
     let (estilo_marca, estilo) = match marca.color() {
         Some(c) => (Style::new().fg(c), Style::new().fg(c).bold()),
@@ -835,6 +838,20 @@ fn dibujar_menu(
     opciones: &[OpcionMenu],
     lista: &mut ListState,
 ) {
+    let pistas = Pistas::new(t)
+        .una(C::Menu, A::Elegir, t!("elegir"))
+        .esc(t!("cancelar"));
+    dibujar_opciones(f, pistas, titulo, opciones, lista);
+}
+
+/// El menú, con sus teclas en `pistas`.
+fn dibujar_opciones(
+    f: &mut Frame,
+    pistas: Pistas,
+    titulo: String,
+    opciones: &[OpcionMenu],
+    lista: &mut ListState,
+) {
     let ancho_nombre = opciones.iter().map(|o| ancho_de(&o.nombre)).max();
     let lineas: Vec<Line> = opciones
         .iter()
@@ -858,9 +875,6 @@ fn dibujar_menu(
             )
         })
         .collect();
-    let pistas = Pistas::new(t)
-        .una(C::Menu, A::Elegir, t!("elegir"))
-        .esc(t!("cancelar"));
     // Lo que pida lo más ancho, con el símbolo de la elegida, un espacio al final y el marco.
     let ancho = lineas.iter().map(|l| l.width() + 3).max().unwrap_or(0);
     let ancho = ancho.max(ancho_de(&titulo)).max(pistas.ancho()) as u16 + 2;

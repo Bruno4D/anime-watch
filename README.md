@@ -324,7 +324,7 @@ sale de aw; para eso, `q`.
 año, formato, emisión, país, fuente, episodios, nota mínima, géneros y etiquetas) y `t` deja solo lo
 de esta temporada. En el panel, `Intro` abre las opciones de cada uno (en las listas largas se busca
 escribiendo), `x` quita el elegido, `X` todos y `Esc` cierra. Los géneros y etiquetas se piden (✓) o
-se excluyen (✗), y se cumplen **todos** a la vez.
+se excluyen (✗), y se cumplen **todos** a la vez. En Torrents, `f` abre los de nekoBT.
 
 **Un anime**: estas teclas hacen lo mismo en la Lista, la Biblioteca, Buscar, el Calendario y la
 ficha.
@@ -469,8 +469,13 @@ de cuál sale cada torrent. Sin clave de nekoBT se busca solo en nyaa (ver [neko
 - `P` abre tus **grupos preferidos**: `a` añade (propone el grupo del torrent seleccionado),
   `d` quita, `Mayús+↑/↓` cambia el orden y `Esc` guarda en `[descargas]` de la config, sin
   tocar el resto del archivo.
-- `f` busca **solo en nekoBT**, sin mirar en nyaa; otra vez, en las dos. Se recuerda para la próxima
-  vez y también está en Opciones (F6). Las descargas automáticas miran siempre en las dos.
+- `f` abre los **filtros de nekoBT**: idioma del audio, de los subtítulos oficiales y de los de
+  fansub, tipo de vídeo (Blu-ray, WEB-DL…), códec, nivel de los subtítulos, temporadas enteras,
+  subtítulos incrustados, traducción automática o propia y torrents reemplazados por otro. nyaa no
+  los tiene: con alguno puesto se busca solo en nekoBT. Duran hasta que cierras `aw`.
+- La primera fila de ese panel, «Buscar en», deja la búsqueda **solo en nekoBT** aunque no haya
+  filtros. Se recuerda y también está en Opciones (F6). Las descargas automáticas miran siempre en
+  las dos, sin filtros.
 - `/` empieza una búsqueda nueva, sin anime asociado, y `e` corrige la que hay sin perderlo.
 - La columna **Subs** indica si hay subtítulos en español:
   - `✔ CAST` castellano **confirmado** leyendo la página del torrent (p. ej. Erai-raws lista
@@ -501,7 +506,7 @@ de cuál sale cada torrent. Sin clave de nekoBT se busca solo en nyaa (ver [neko
 [descargas]
 grupos_preferidos = ["Erai-raws"]
 resolucion = "1080p"
-# solo_nekobt = true        # Torrents busca solo en nekoBT (`f`)
+# solo_nekobt = true        # Torrents busca solo en nekoBT (también se cambia con `f`)
 ```
 
 El servidor necesita acceso a la web de qBittorrent: ver `[qbittorrent]` en
@@ -513,8 +518,9 @@ El servidor necesita acceso a la web de qBittorrent: ver `[qbittorrent]` en
 subtítulos (con el español de España aparte del latinoamericano) y de qué anime de AniList es.
 Por eso, si hay clave, es la **fuente principal** y nyaa la completa:
 
-- Se busca siempre en las dos a la vez. Un torrent que está en las dos sale una vez, con los
-  datos de nekoBT si confirman castellano; si no, con los de nyaa, para poder leer su página.
+- Se busca en las dos a la vez, salvo que se elija solo nekoBT o se ponga alguno de sus filtros
+  (`f` en Torrents). Un torrent que está en las dos sale una vez, con los datos de nekoBT si
+  confirman castellano; si no, con los de nyaa, para poder leer su página.
 - Desde la Lista o la ficha (`b`), en nekoBT se busca **por el anime** y no por el texto: salen
   también los que llevan el título en inglés. Si cambias la búsqueda, se busca lo que escribas.
 - Las descargas automáticas usan el torrent de nekoBT si confirma los subtítulos, sin tener que

@@ -551,7 +551,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
         .collect();
 
     let vacio = filas.is_empty();
-    let solo_nekobt = app.config_descargas().solo_nekobt;
+    let solo_nekobt = app.solo_nekobt();
     let que = match (t.lo_ultimo(), solo_nekobt) {
         (true, false) => t!("Lo último publicado"),
         (true, true) => t!("Lo último en nekoBT"),
@@ -580,10 +580,10 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
             no_se_pudo(app, &t!("No se pudo buscar: %{e}", e = e)).into()
         } else if t.buscando {
             t!("Buscando…")
-        } else if solo_nekobt {
-            let tecla = app.teclado.texto(C::Torrents, A::SoloNekobt);
+        } else if solo_nekobt && !app.con_filtros() {
+            let tecla = app.teclado.texto(C::Torrents, A::Filtros);
             t!(
-                "Nada en nekoBT.\nPulsa %{tecla} para buscar también en nyaa.",
+                "Nada en nekoBT.\nCon %{tecla} se puede buscar también en nyaa.",
                 tecla = tecla
             )
         } else {
