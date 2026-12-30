@@ -1061,8 +1061,8 @@ fn pasar_a_secuela(archivo: &mut Archivo, medios: &HashMap<u64, InfoMedio>) {
 const VERSION_ANALISIS: &str = "4";
 
 /// Cambiar al modificar `nyaa::subs_por_pagina` o `pistas::clasificar`: borra las
-/// comprobaciones guardadas. (4: subtítulos en inglés.)
-const VERSION_COMPROBACIONES: &str = "4";
+/// comprobaciones guardadas. (5: «ESP» y «Sub_Esp» son español.)
+const VERSION_COMPROBACIONES: &str = "5";
 
 /// Resultado de analizar la ruta de un archivo.
 pub struct AnalisisRuta {

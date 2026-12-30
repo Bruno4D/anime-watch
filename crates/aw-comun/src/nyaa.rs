@@ -229,12 +229,21 @@ pub fn fecha_rfc2822(s: &str) -> Option<i64> {
 
 re!(
     T_CASTELLANO,
-    r"(?i)\b(castellano|castilian|es[-_]es|esp|spa|spain|españa|vose)\b"
+    r"(?i)\b(castellano|castilian|es-es|spain|españa|vose)\b"
+);
+// Los códigos: «[SPA]» es el de España si no dice otra cosa.
+re!(T_CODIGO, r"(?i)\b(esp|spa)\b");
+// «[ESP-LA]», «[Esp LA]», «ES(LA)».
+re!(
+    T_CODIGO_LATINO,
+    r"(?i)\b(?:(?:esp|spa)[- ]la|es-la|(?:esp|spa|es) ?\(la)\b\)?"
 );
 re!(
     T_LATINO,
-    r"(?i)\b(latino|latam|lat|es[-_]419|latin[-_ ]america)\b"
+    r"(?i)\b(latino|latam|lat|es-419|latin[- ]america)\b"
 );
+// «[Sub_Esp]», «[SubEsp]»: lo mismo que «Sub Español».
+re!(T_SUB_ESP, r"(?i)\bsubs?[-. ]?esp\b|\besp[-. ]?subs?\b");
 re!(T_ESPANOL, r"(?i)\b(spanish|español|espanol)\b");
 re!(
     T_MULTI,
@@ -248,13 +257,19 @@ re!(
 
 /// Estimación a partir del título y la categoría de nyaa (sin abrir la página).
 pub fn subs_por_titulo(titulo: &str, categoria: &str) -> Comprobacion {
-    let (castellano, latino) = (T_CASTELLANO.is_match(titulo), T_LATINO.is_match(titulo));
-    let subs = if castellano && !latino {
+    // «Sub_Esp»: para las expresiones, un guion bajo es una letra más.
+    let titulo = &titulo.replace('_', " ");
+    let latino = T_LATINO.is_match(titulo);
+    let codigo_latino = T_CODIGO_LATINO.is_match(titulo);
+    let resto = T_CODIGO_LATINO.replace_all(titulo, " ");
+    let sub_esp = T_SUB_ESP.is_match(&resto);
+    let codigo = T_CODIGO.is_match(&T_SUB_ESP.replace_all(&resto, " "));
+    let subs = if T_CASTELLANO.is_match(titulo) || (codigo && !latino) {
         Subs::Castellano
-    } else if castellano {
-        // Nombra los dos: hay español, aunque no está claro cuál va primero.
+    } else if codigo || (sub_esp && !latino && !codigo_latino) {
+        // Con «latino» y «spa» no está claro qué es cada cosa: «[Spa Subs][Audio Latino]».
         Subs::Espanol
-    } else if latino {
+    } else if latino || codigo_latino {
         Subs::Latino
     } else if T_ESPANOL.is_match(titulo) {
         Subs::Espanol
@@ -330,11 +345,12 @@ re!(
 );
 re!(
     P_LATINO,
-    r"(?i)Latin[-_ ]?America|\blatin am\b|\blat[-_ ]?am\b|\blatino\b|\bes[-_]419\b|\b(?:spa|es)[-_]la\b|\b(?:es|spa)\s*\(la\)"
+    r"(?i)Latin[-_ ]?America|\blatin am\b|\blat[-_ ]?am\b|\blatino\b|\bes[-_]419\b|\b(?:spa|esp|es)[-_]la\b|\b(?:spa|esp) la\b|\b(?:spa|esp|es)\s*\(la\)"
 );
+// («esp.» en inglés es «sobre todo»: solo en mayúsculas o detrás de «sub».)
 re!(
     P_ESPANOL,
-    r"(?i)\bspanish\b|\bespañol\b|\bspa\b|\.es\.(?:ass|srt|ssa)\b"
+    r"(?i)\bspanish\b|\bespañol\b|\bspa\b|\.es\.(?:ass|srt|ssa)\b|(?:^|[^\p{L}\d])(?:subs?[-_. ]?esp|(?-i:ESP))(?:$|[^\p{L}\d])"
 );
 re!(
     P_INGLES,
@@ -526,6 +542,15 @@ mod tests {
         assert_eq!(subs_por_pagina(texto, &[]).unwrap().subs, Subs::Castellano);
         let solo_lat = "Subtitles: [ENG, SPA-LA, POR-BR]";
         assert_eq!(subs_por_pagina(solo_lat, &[]).unwrap().subs, Subs::Latino);
+        // «ESP», como «SPA»: español, y con otro latino al lado, el de España.
+        let pagina = |t: &str| subs_por_pagina(t, &[]).unwrap().subs;
+        assert_eq!(pagina("Subs: ENG, ESP"), Subs::Espanol);
+        assert_eq!(pagina("Subs: ENG, ESP-LA"), Subs::Latino);
+        assert_eq!(pagina("Subs: ENG, ESP LA, ESP"), Subs::Castellano);
+        let archivos = ["[WZF]Serie_-_01[X264-AAC][Sub_Esp].mp4".to_string()];
+        assert_eq!(subs_por_pagina("", &archivos).unwrap().subs, Subs::Espanol);
+        // «esp.» es «especially».
+        assert_eq!(pagina("Subtitles: English, esp. the songs"), Subs::No);
         let tabla_md = "| Spanish (Spain) | Spanish | ASS | Yes | No |";
         assert_eq!(
             subs_por_pagina(tabla_md, &[]).unwrap().subs,
@@ -609,6 +634,32 @@ mod tests {
             Subs::Latino
         );
         assert_eq!(t("[X] Frieren - 05 [Spanish]", "1_3"), Subs::Espanol);
+        // Como lo escriben los fansubs.
+        for esp in ["Sub_Esp", "Sub Esp", "SubEsp", "Subs-Esp", "Esp Sub"] {
+            let titulo = format!("[WZF]Serie_-_Capitulo_05[X264-AAC][{esp}].mp4");
+            assert_eq!(t(&titulo, "1_3"), Subs::Espanol, "{esp}");
+        }
+        for (codigos, subs) in [
+            ("[ENG][SPA]", Subs::Castellano),
+            ("[ENG][SPA-LA]", Subs::Latino),
+            ("[ENG][SPA-LA][SPA]", Subs::Castellano),
+            ("[Esp LA]", Subs::Latino),
+            ("(Sub Esp-LA)", Subs::Latino),
+            ("(Latino-Castellano-Japonés)", Subs::Castellano),
+            // Aquí «Spa» puede ser cualquiera de los dos.
+            ("[Spa-Eng Subs][Audio Latino]", Subs::Espanol),
+        ] {
+            assert_eq!(
+                t(&format!("[X] Serie - 05 {codigos}"), "1_3"),
+                subs,
+                "{codigos}"
+            );
+        }
+        // «¡Su nombre es La…!» no es un código.
+        assert_eq!(
+            t("[X] Mi nombre es La Bestia - 05", "1_0"),
+            Subs::Desconocido
+        );
         assert_eq!(
             t(
                 "[Erai-raws] Sayonara Lara - 12 [1080p CR WEBRip HEVC AAC][MultiSub][BE18BA43]",
