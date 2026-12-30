@@ -2,7 +2,9 @@
 //! comprobar que ninguno rompe nada. Con `AW_VER=/una/carpeta` se guarda lo dibujado, para verlo
 //! en un terminal al menos igual de grande: `cat /una/carpeta/lista-120.txt`.
 
-use aw_comun::anilist::{Etiqueta, Programado, ProximoEpisodio, Temporada};
+use aw_comun::anilist::{
+    Catalogo, Etiqueta, EtiquetaCatalogo, Programado, ProximoEpisodio, Temporada, Tramo,
+};
 use aw_comun::api::{Espacio, Motivo, Movimiento, Origen};
 use aw_comun::subs::{Comprobacion, Ingles, Subs};
 use ratatui::backend::{Backend, CrosstermBackend};
@@ -393,6 +395,37 @@ fn llegan_torrents(app: &mut App) {
     }
 }
 
+/// Algunos de los géneros y etiquetas de AniList.
+fn catalogo() -> Catalogo {
+    let etiqueta = |(nombre, categoria): (&str, &str)| EtiquetaCatalogo {
+        name: nombre.into(),
+        category: Some(categoria.into()),
+        adulta: false,
+    };
+    let generos = [
+        "Action",
+        "Adventure",
+        "Comedy",
+        "Drama",
+        "Fantasy",
+        "Romance",
+    ];
+    let etiquetas = [
+        ("Afterlife", "Setting-Universe"),
+        ("Cold War", "Theme-Action"),
+        ("Isekai", "Theme-Fantasy"),
+        ("Male Protagonist", "Cast-Main Cast"),
+        ("Otaku Culture", "Theme-Other"),
+        ("Software Development", "Theme-Other"),
+        ("Time Manipulation", "Theme-Sci-Fi"),
+        ("War", "Theme-Action"),
+    ];
+    Catalogo {
+        generos: generos.map(String::from).into(),
+        etiquetas: etiquetas.map(etiqueta).into(),
+    }
+}
+
 /// App con de todo, en esa sección.
 fn app(seccion: Seccion) -> App {
     let mut config = config_con_servidor();
@@ -440,6 +473,7 @@ fn app(seccion: Seccion) -> App {
     app.busqueda_recibida(app.busquedas, 1, Ok(pagina));
     app.pedir_calendario();
     app.calendario_recibido(app.busquedas, Ok(emisiones(&app)));
+    app.buscar.catalogo = Some(Carga::Lista(catalogo()));
     let seguido = |media_id, titulo: &str, grupo: &str, pausado| Seguimiento {
         media_id,
         titulo_anime: titulo.into(),
@@ -537,6 +571,11 @@ fn escenas() -> Vec<(&'static str, App)> {
         ("torrents-buscando", buscando(Torrents, "sayonara lara")),
         ("torrents-orden", con(Torrents, &[Char('o')])),
         ("torrents-descargar", con(Torrents, &[Enter])),
+        ("torrents-filtros", con(Torrents, &[Char('f')])),
+        (
+            "torrents-filtros-audio",
+            con(Torrents, &[Char('f'), Down, Enter]),
+        ),
         ("torrents-grupos", con(Torrents, &[Char('P')])),
         (
             "torrents-grupo-nuevo",
@@ -553,11 +592,12 @@ fn escenas() -> Vec<(&'static str, App)> {
         ("buscar-orden", con(Buscar, &[Char('o')])),
         ("buscar-filtros", con(Buscar, &[Char('f')])),
         ("buscar-filtros-temporada", con(Buscar, &[Char('f'), Enter])),
+        ("buscar-filtros-año", con(Buscar, &[Char('f'), Down])),
         (
-            "buscar-filtros-nota",
+            "buscar-filtros-episodios",
             con(
                 Buscar,
-                &[Char('f'), Down, Down, Down, Down, Down, Down, Down, Enter],
+                &[Char('f'), Down, Down, Down, Down, Down, Down, Char('2')],
             ),
         ),
         ("buscar-anadir", con(Buscar, &[Down, Down, Char('e')])),
@@ -654,6 +694,33 @@ fn escenas() -> Vec<(&'static str, App)> {
     a.lista.filtros.generos_excluidos = vec!["Comedy".into()];
     a.avisar_error("No se pudo guardar: tiempo agotado; se reintentará".into());
     v.push(("lista-filtrada", a));
+    // Los filtros, a medio elegir: años que no se entienden y varias etiquetas.
+    let mut a = app(Buscar);
+    a.buscar.filtros.años = Tramo {
+        desde: Some(2015),
+        hasta: Some(2020),
+    };
+    a.buscar.filtros.nota_minima = Some(75);
+    a.buscar.filtros.generos = vec!["Action".into(), "Fantasy".into()];
+    a.buscar.filtros.generos_excluidos = vec!["Romance".into()];
+    a.buscar.filtros.etiquetas = vec!["Isekai".into(), "Time Manipulation".into()];
+    for t in [Char('f'), Down, Enter] {
+        pulsar(&mut a, t);
+    }
+    escribir(&mut a, "2015-20");
+    pulsar(&mut a, Enter);
+    v.push(("buscar-filtros-año-mal", a));
+    let mut a = app(Buscar);
+    a.buscar.filtros.etiquetas = vec!["Isekai".into()];
+    a.buscar.filtros.etiquetas_excluidas = vec!["Otaku Culture".into()];
+    for t in [Char('f'), End, Up, Enter] {
+        pulsar(&mut a, t);
+    }
+    v.push(("buscar-filtros-etiquetas", a));
+    let mut a = con(Buscar, &[Char('f'), End, Up, Enter]);
+    escribir(&mut a, "war");
+    pulsar(&mut a, Enter);
+    v.push(("buscar-filtros-etiqueta-marcada", a));
     let mut a = app_con(Config::default());
     a.seccion = Biblioteca;
     v.push(("sin-servidor", a));

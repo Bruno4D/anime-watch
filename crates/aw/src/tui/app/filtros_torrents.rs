@@ -6,6 +6,7 @@ use std::borrow::Cow;
 
 use aw_comun::nekobt::{Filtro, Filtros};
 
+use super::selector::{Eleccion, OpcionFiltro, Selector};
 use super::*;
 
 /// Una fila del panel.
@@ -27,7 +28,7 @@ pub struct EditorFiltrosTorrents {
     pub filtros: Filtros,
     pub lista: ListState,
     /// El menú de la fila elegida, si está abierto.
-    pub menu: Option<ListState>,
+    pub selector: Option<Selector>,
 }
 
 impl EditorFiltrosTorrents {
@@ -57,15 +58,8 @@ impl EditorFiltrosTorrents {
 
 const SOLO_NEKOBT: &str = "nekobt";
 
-/// Una opción de una fila: su valor (vacío: sin filtrar), cómo se llama y qué es.
-pub struct OpcionTorrents {
-    pub valor: &'static str,
-    pub nombre: Cow<'static, str>,
-    pub detalle: Cow<'static, str>,
-}
-
 /// Las opciones de una fila, la de por defecto la primera.
-pub fn opciones_torrents(fila: FilaTorrents) -> Vec<OpcionTorrents> {
+pub fn opciones_torrents(fila: FilaTorrents) -> Vec<OpcionFiltro> {
     let nada = || Cow::from("");
     let f = match fila {
         FilaTorrents::BuscarEn => {
@@ -189,10 +183,10 @@ pub fn opciones_torrents(fila: FilaTorrents) -> Vec<OpcionTorrents> {
 
 fn opciones<const N: usize>(
     de: [(&'static str, Cow<'static, str>, Cow<'static, str>); N],
-) -> Vec<OpcionTorrents> {
+) -> Vec<OpcionFiltro> {
     de.into_iter()
-        .map(|(valor, nombre, detalle)| OpcionTorrents {
-            valor,
+        .map(|(valor, nombre, detalle)| OpcionFiltro {
+            valor: valor.into(),
             nombre,
             detalle,
         })
@@ -213,7 +207,7 @@ impl App {
             solo_nekobt: self.config_descargas.solo_nekobt,
             filtros: self.torrents.filtros.clone(),
             lista: ListState::default().with_selected(Some(0)),
-            menu: None,
+            selector: None,
         }));
     }
 
@@ -223,15 +217,12 @@ impl App {
         mut ed: Box<EditorFiltrosTorrents>,
     ) {
         let fila = ed.fila();
-        if let Some(mut menu) = ed.menu.take() {
-            let opciones = opciones_torrents(fila);
-            // Se vuelve al panel con las mismas teclas que en el de los filtros de anime.
-            if self.teclado.accion(Contexto::Selector, &t) != Some(Accion::Volver) {
-                match tecla_menu(&self.teclado, t, &mut menu, opciones.len()) {
-                    Menu::Abierto => ed.menu = Some(menu),
-                    Menu::Elegido(i) => ed.poner(fila, opciones[i].valor),
-                    Menu::Cancelado => {}
-                }
+        if let Some(mut s) = ed.selector.take() {
+            let opciones = s.visibles(opciones_torrents(fila));
+            match s.tecla(&t, &self.teclado, opciones.len()) {
+                Eleccion::Abierto | Eleccion::Buscando => ed.selector = Some(s),
+                Eleccion::Elegida(i) => ed.poner(fila, &opciones[i].valor),
+                Eleccion::Volver => {}
             }
             self.modo = Modo::FiltrosTorrents(ed);
             return;
@@ -245,10 +236,8 @@ impl App {
             // Cerrar aplica los cambios.
             Some(Accion::Cerrar) => return self.aplicar_filtros_torrents(*ed),
             Some(Accion::Abrir) => {
-                let puesta = opciones_torrents(fila)
-                    .iter()
-                    .position(|o| o.valor == ed.valor(fila));
-                ed.menu = Some(ListState::default().with_selected(Some(puesta.unwrap_or(0))));
+                let s = Selector::de_una(&opciones_torrents(fila), ed.valor(fila));
+                ed.selector = Some(s);
             }
             Some(Accion::Quitar) => ed.poner(fila, ""),
             // Dónde se busca no es un filtro: se queda como está.
@@ -374,6 +363,59 @@ mod tests {
         llegan(&mut app);
         let p = pantalla(&mut app, 160, 30);
         assert!(p.contains("Lo último publicado · 3"), "{p}");
+    }
+
+    #[tokio::test]
+    async fn en_los_menus_largos_se_busca() {
+        use super::super::pruebas::escribir;
+        let mut app = app();
+        pulsar(&mut app, KeyCode::Char('f'));
+        let abrir = |app: &mut App, f: Filtro| {
+            pulsar(app, KeyCode::Home);
+            for _ in 0..FilaTorrents::todas()
+                .position(|x| x == FilaTorrents::De(f))
+                .unwrap()
+            {
+                pulsar(app, KeyCode::Down);
+            }
+            pulsar(app, KeyCode::Enter);
+        };
+        // Los que tienen más opciones que números, escribiendo…
+        abrir(&mut app, Filtro::Video);
+        escribir(&mut app, "dvd");
+        let p = pantalla(&mut app, 160, 30);
+        assert!(p.contains("Buscar: dvd▏") && p.contains("1 ○ DVD"), "{p}");
+        assert!(!p.contains("BD Remux"), "{p}");
+        pulsar(&mut app, KeyCode::Enter);
+        // …también por el código del idioma, o sin escribir, con el número.
+        abrir(&mut app, Filtro::Audio);
+        escribir(&mut app, "ja");
+        pulsar(&mut app, KeyCode::Enter);
+        abrir(&mut app, Filtro::Subs);
+        pulsar(&mut app, KeyCode::Char('2'));
+        // Con números entre lo que se ve, solo los de las opciones que hay.
+        abrir(&mut app, Filtro::Fansub);
+        escribir(&mut app, "esp5");
+        let p = pantalla(&mut app, 160, 30);
+        assert!(
+            p.contains("Buscar: esp▏") && p.contains("2 ○ Español latino"),
+            "{p}"
+        );
+        pulsar(&mut app, KeyCode::Char('2'));
+        // Los cortos, como los demás menús: ahí las letras no buscan.
+        abrir(&mut app, Filtro::Codec);
+        pulsar(&mut app, KeyCode::Char('j'));
+        assert!(!pantalla(&mut app, 160, 30).contains("Buscar:"));
+        pulsar(&mut app, KeyCode::Enter);
+        pulsar(&mut app, KeyCode::Esc);
+        let filtros = [
+            ("audio_lang", "ja"),
+            ("sub_lang", "es-es"),
+            ("fansub_lang", "es-419"),
+            ("video_type", "5,6,16"),
+            ("video_codec", "1"),
+        ];
+        assert_eq!(puestos(&app), filtros);
     }
 
     #[tokio::test]

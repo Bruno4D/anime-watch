@@ -616,13 +616,42 @@ pub fn año_y_mes(ts: i64) -> (i32, u32) {
     (año, mes)
 }
 
+/// Un tramo de números, con los dos extremos incluidos. Sin uno de ellos, abierto por ese lado;
+/// sin ninguno, no filtra.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tramo<T> {
+    pub desde: Option<T>,
+    pub hasta: Option<T>,
+}
+
+impl<T: Copy + PartialOrd> Tramo<T> {
+    /// Solo ese número.
+    pub fn solo(n: T) -> Self {
+        Self {
+            desde: Some(n),
+            hasta: Some(n),
+        }
+    }
+
+    pub fn vacio(&self) -> bool {
+        self.desde.is_none() && self.hasta.is_none()
+    }
+
+    /// ¿Está dentro? Si no se sabe el número, solo cuando no se filtra.
+    pub fn contiene(&self, n: Option<T>) -> bool {
+        self.desde.is_none_or(|a| n.is_some_and(|n| n >= a))
+            && self.hasta.is_none_or(|b| n.is_some_and(|n| n <= b))
+    }
+}
+
 /// Filtros para explorar anime en AniList. Lo que está a `None`/vacío no filtra.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Filtros {
     pub texto: String,
     pub orden: OrdenBusqueda,
     pub temporada: Option<Temporada>,
-    pub año: Option<i32>,
+    /// El de la temporada en que se estrenó.
+    pub años: Tramo<i32>,
     /// TV, TV_SHORT, MOVIE, SPECIAL, OVA, ONA, MUSIC
     pub formato: Option<String>,
     /// RELEASING, FINISHED, NOT_YET_RELEASED, CANCELLED, HIATUS
@@ -633,9 +662,8 @@ pub struct Filtros {
     pub fuente: Option<String>,
     /// Nota media mínima (0–100).
     pub nota_minima: Option<u32>,
-    /// Número de episodios (ambos incluidos).
-    pub episodios_min: Option<u32>,
-    pub episodios_max: Option<u32>,
+    /// Cuántos episodios tiene.
+    pub episodios: Tramo<u32>,
     /// Deben tener todos estos géneros.
     pub generos: Vec<String>,
     /// No deben tener ninguno de estos géneros.
@@ -932,12 +960,26 @@ impl Cliente {
         struct Pagina {
             #[serde(rename = "pageInfo")]
             info: Info,
-            media: Vec<ResultadoBusqueda>,
+            media: Vec<Uno>,
         }
         #[derive(Deserialize)]
         struct Info {
             #[serde(rename = "hasNextPage")]
             hay_mas: Option<bool>,
+        }
+        #[derive(Deserialize)]
+        struct Uno {
+            #[serde(flatten)]
+            resultado: ResultadoBusqueda,
+            #[serde(rename = "startDate")]
+            estreno: Option<Fecha>,
+        }
+        impl Uno {
+            /// Los especiales y las OVA muchas veces no tienen temporada: el del estreno.
+            fn año(&self) -> Option<i32> {
+                let del_estreno = || self.estreno.as_ref()?.year;
+                self.resultado.season_year.or_else(del_estreno)
+            }
         }
         // Solo se declaran los filtros usados: así no hay que fiarse de cómo trata AniList
         // los `null`.
@@ -959,8 +1001,29 @@ impl Cliente {
         if let Some(t) = f.temporada {
             añadir("$t: MediaSeason", "season: $t", "t", json!(t));
         }
-        if let Some(a) = f.año {
-            añadir("$a: Int", "seasonYear: $a", "a", json!(a));
+        let Tramo { desde, hasta } = f.años;
+        if desde.is_some() && desde == hasta {
+            añadir("$a: Int", "seasonYear: $a", "a", json!(desde));
+        } else {
+            // Varios años solo se pueden pedir por la fecha de estreno (AAAAMMDD). La temporada
+            // de invierno empieza en el diciembre de antes: se pide también y, de lo que llegue,
+            // se quita lo que es de otro año.
+            if let Some(a) = desde {
+                añadir(
+                    "$a1: FuzzyDateInt",
+                    "startDate_greater: $a1",
+                    "a1",
+                    json!((a - 1) * 10_000 + 1130),
+                );
+            }
+            if let Some(b) = hasta {
+                añadir(
+                    "$a2: FuzzyDateInt",
+                    "startDate_lesser: $a2",
+                    "a2",
+                    json!((b + 1) * 10_000),
+                );
+            }
         }
         if let Some(x) = &f.formato {
             añadir("$f: MediaFormat", "format: $f", "f", json!(x));
@@ -983,7 +1046,7 @@ impl Cliente {
                 json!(n.saturating_sub(1)),
             );
         }
-        if let Some(n) = f.episodios_min {
+        if let Some(n) = f.episodios.desde {
             añadir(
                 "$e1: Int",
                 "episodes_greater: $e1",
@@ -991,7 +1054,7 @@ impl Cliente {
                 json!(n.saturating_sub(1)),
             );
         }
-        if let Some(n) = f.episodios_max {
+        if let Some(n) = f.episodios.hasta {
             añadir("$e2: Int", "episodes_lesser: $e2", "e2", json!(n + 1));
         }
         if !f.generos.is_empty() {
@@ -1022,14 +1085,16 @@ impl Cliente {
         let query = format!(
             "query({}) {{ Page(page: $p, perPage: $n) {{ pageInfo {{ hasNextPage }} media({}) {{
                 id synonyms format episodes seasonYear status averageScore
-                title {{ userPreferred romaji english native }}
+                title {{ userPreferred romaji english native }} startDate {{ year }}
             }} }} }}",
             decl.join(", "),
             args.join(", ")
         );
         let r: R = self.consulta(&query, Value::Object(vars)).await?;
+        let suyos = r.pagina.media.into_iter();
+        let suyos = suyos.filter(|m| f.años.contiene(m.año()));
         Ok(PaginaBusqueda {
-            resultados: r.pagina.media,
+            resultados: suyos.map(|m| m.resultado).collect(),
             hay_mas: r.pagina.info.hay_mas.unwrap_or(false),
         })
     }
@@ -1273,6 +1338,102 @@ mod tests {
         for texto in ["visto", "", "en", "s", "pau", "ningunas"] {
             assert_eq!(Estado::desde_texto(texto), None, "{texto}");
         }
+    }
+
+    #[test]
+    fn tramos() {
+        let t = |desde, hasta| Tramo::<u32> { desde, hasta };
+        let dentro = |t: Tramo<u32>| [11, 12, 13, 14].map(|n| t.contiene(Some(n)));
+        assert_eq!(dentro(t(None, None)), [true; 4]);
+        assert_eq!(dentro(Tramo::solo(12)), [false, true, false, false]);
+        assert_eq!(dentro(t(Some(12), Some(13))), [false, true, true, false]);
+        assert_eq!(dentro(t(Some(13), None)), [false, false, true, true]);
+        assert_eq!(dentro(t(None, Some(12))), [true, true, false, false]);
+        // Sin saber el número, solo si no se filtra.
+        assert!(t(None, None).contiene(None) && t(None, None).vacio());
+        assert!(!t(None, Some(12)).contiene(None) && !Tramo::solo(1).vacio());
+    }
+
+    /// Las variables con las que se pide a AniList lo de esos años, y los anime que quedan de su
+    /// respuesta: cada uno, con el año de su temporada y el de su estreno.
+    async fn explorar_años(
+        años: Tramo<i32>,
+        anime: &[(u64, Option<i32>, i32)],
+    ) -> (Value, Vec<u64>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let media: Vec<Value> = anime
+            .iter()
+            .map(|(id, temporada, estreno)| {
+                json!({
+                    "id": id, "title": { "userPreferred": "x" }, "seasonYear": temporada,
+                    "startDate": { "year": estreno }
+                })
+            })
+            .collect();
+        let pagina = json!({ "pageInfo": { "hasNextPage": true }, "media": media });
+        let respuesta = json!({ "data": { "Page": pagina } }).to_string();
+        let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", escucha.local_addr().unwrap());
+        let anilist = tokio::spawn(async move {
+            let (mut c, _) = escucha.accept().await.unwrap();
+            let mut pedido = Vec::new();
+            loop {
+                c.read_buf(&mut pedido).await.unwrap();
+                let texto = String::from_utf8_lossy(&pedido);
+                let cuerpo = texto.split_once("\r\n\r\n").map_or("", |(_, c)| c);
+                if let Ok(v) = serde_json::from_str::<Value>(cuerpo) {
+                    let largo = respuesta.len();
+                    let r =
+                        format!("HTTP/1.1 200 OK\r\ncontent-length: {largo}\r\n\r\n{respuesta}");
+                    c.write_all(r.as_bytes()).await.unwrap();
+                    return v["variables"].clone();
+                }
+            }
+        });
+        let filtros = Filtros {
+            años,
+            ..Default::default()
+        };
+        let cliente = Cliente::new(None).con_api(&url);
+        let p = cliente.explorar(&filtros, 1, 30).await.unwrap();
+        assert!(p.hay_mas);
+        let ids = p.resultados.iter().map(|r| r.id).collect();
+        (anilist.await.unwrap(), ids)
+    }
+
+    #[tokio::test]
+    async fn explorar_uno_o_varios_años() {
+        // Uno: el de la temporada, tal cual.
+        let (pedido, ids) = explorar_años(Tramo::solo(2022), &[(1, Some(2022), 2021)]).await;
+        assert_eq!((&pedido["a"], ids), (&json!(2022), vec![1]));
+        assert_eq!((&pedido["a1"], &pedido["a2"]), (&Value::Null, &Value::Null));
+        // Varios: por el estreno, desde diciembre, sin lo que es de otro año. Lo que no tiene
+        // temporada, por su estreno.
+        let anime = [
+            (1, Some(2022), 2021),
+            (2, Some(2021), 2021),
+            (3, None, 2021),
+            (4, None, 2022),
+            (5, Some(2024), 2023),
+        ];
+        let tramo = |desde, hasta| Tramo { desde, hasta };
+        let (pedido, ids) = explorar_años(tramo(Some(2022), Some(2023)), &anime).await;
+        assert_eq!(pedido["a"], Value::Null);
+        assert_eq!(pedido["a1"], json!(20_211_130));
+        assert_eq!(pedido["a2"], json!(20_240_000));
+        assert_eq!(ids, [1, 4]);
+        let (pedido, ids) = explorar_años(tramo(None, Some(2021)), &anime).await;
+        assert_eq!(
+            (&pedido["a1"], &pedido["a2"]),
+            (&Value::Null, &json!(20_220_000))
+        );
+        assert_eq!(ids, [2, 3]);
+        let (pedido, ids) = explorar_años(tramo(Some(2022), None), &anime).await;
+        assert_eq!(
+            (&pedido["a1"], &pedido["a2"]),
+            (&json!(20_211_130), &Value::Null)
+        );
+        assert_eq!(ids, [1, 4, 5]);
     }
 
     #[test]

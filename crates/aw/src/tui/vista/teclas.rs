@@ -568,20 +568,27 @@ fn apartados(app: &App) -> Vec<Apartado> {
         let filtros = t.texto(c, A::Filtros);
         // Los de Torrents no tienen géneros ni temporada.
         let de_anime = c.tiene(A::Temporada);
-        let mut filas = vec![
-            (
-                tecla(t.texto(C::Filtros, A::Abrir)),
-                if de_anime {
-                    t!("abrir el elegido; en géneros y etiquetas: con él ✓, sin él ✗ o nada")
-                } else {
-                    t!("abrir el elegido")
-                },
-            ),
-            (
-                tecla(t.principales(C::Filtros, &[A::Quitar, A::QuitarTodas])),
-                t!("quitar el elegido / todos"),
-            ),
-        ];
+        let mut filas = vec![(
+            tecla(t.texto(C::Filtros, A::Abrir)),
+            if de_anime {
+                t!("cambiar el elegido; en géneros y etiquetas: con él ✓, sin él ✗ o nada")
+            } else {
+                t!("cambiar el elegido")
+            },
+        )];
+        if de_anime {
+            filas.push((
+                tecla("0-9".into()),
+                t!(
+                    "escribir el año, los episodios o la nota: 12, 14-26, 24+ (24 o más) o -13 \
+                     (hasta 13)"
+                ),
+            ));
+        }
+        filas.push((
+            tecla(t.principales(C::Filtros, &[A::Quitar, A::QuitarTodas])),
+            t!("quitar el elegido / todos"),
+        ));
         if de_anime {
             filas.push((
                 tecla(t.texto(C::Filtros, A::Temporada)),

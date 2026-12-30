@@ -322,9 +322,17 @@ sale de aw; para eso, `q`.
 
 **Ordenar y filtrar**: `o` elige el orden. En la Lista y en Buscar, `f` abre los filtros (temporada,
 año, formato, emisión, país, fuente, episodios, nota mínima, géneros y etiquetas) y `t` deja solo lo
-de esta temporada. En el panel, `Intro` abre las opciones de cada uno (en las listas largas se busca
-escribiendo), `x` quita el elegido, `X` todos y `Esc` cierra. Los géneros y etiquetas se piden (✓) o
-se excluyen (✗), y se cumplen **todos** a la vez. En Torrents, `f` abre los de nekoBT.
+de esta temporada. En Torrents, `f` abre los de nekoBT. En el panel, `Intro` cambia el elegido, `x`
+lo quita, `X` los quita todos y `Esc` aplica y cierra.
+
+- El año, los episodios y la nota **se escriben en su fila**, sin abrir nada: `2019`, `2015-2020`,
+  `2020+` (desde 2020) o `-1999` (hasta 1999). Al lado se ve lo que se entiende; `Intro` o `↑/↓` lo
+  aceptan y `Esc` deja el que había.
+- Los demás se eligen en un menú, con las flechas o con su número. Si tiene más de nueve opciones,
+  se busca escribiendo, y sale primero lo que más se parece.
+- Los géneros y etiquetas se piden (✓) o se excluyen (✗), y se cumplen **todos** a la vez. Al marcar
+  uno con `Intro`, lo escrito queda seleccionado: para buscar otro no hay que borrarlo. Al abrir el
+  menú, los elegidos salen delante. Las etiquetas están en inglés, como en AniList.
 
 **Un anime**: estas teclas hacen lo mismo en la Lista, la Biblioteca, Buscar, el Calendario y la
 ficha.

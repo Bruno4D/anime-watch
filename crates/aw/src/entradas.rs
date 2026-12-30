@@ -57,6 +57,29 @@ impl Buscado {
             .any(|palabras| palabras.iter().all(|p| t.contiene(p)))
     }
 
+    /// Lo lejos que queda de lo buscado, para poner antes lo que más se parece: 0, es justo eso;
+    /// 1, empieza por ello; 2, empieza por ello una de sus palabras, y 3, solo lo lleva dentro.
+    /// None si no está.
+    pub fn distancia(&self, texto: &str) -> Option<u8> {
+        if !self.esta_en(texto) {
+            return None;
+        }
+        // Con un espacio delante de cada palabra se ve dónde empiezan.
+        let palabras = |v: &[String]| v.iter().map(|p| format!(" {p}")).collect::<String>();
+        let buscado = palabras(self.formas.first().map_or(&[], Vec::as_slice));
+        let texto: Vec<String> = llano(texto)
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        let texto = palabras(&texto);
+        Some(match texto.find(&buscado) {
+            Some(_) if texto == buscado => 0,
+            Some(0) => 1,
+            Some(_) => 2,
+            None => 3,
+        })
+    }
+
     /// ¿Está en alguno de los títulos del anime?
     pub fn en_entrada(&self, e: &Entrada) -> bool {
         let t = &e.media.titulo;
@@ -405,6 +428,23 @@ mod tests {
         assert_eq!(elegido(&lista, "sousou no frieren"), [1]);
         assert_eq!(elegido(&lista, "frieren"), [2, 1]);
         assert!(elegido(&lista, "naruto").is_empty());
+    }
+
+    #[test]
+    fn primero_lo_que_mas_se_parece() {
+        let distancia = |buscado: &str, texto: &str| Buscado::new(buscado).distancia(texto);
+        assert_eq!(distancia("war", "War"), Some(0));
+        assert_eq!(distancia("male", "Male Harem"), Some(1));
+        assert_eq!(distancia("war", "Cold War"), Some(2));
+        assert_eq!(distancia("male harem", "Female Harem"), Some(3));
+        assert_eq!(distancia("harem male", "Male Harem"), Some(3));
+        assert_eq!(distancia("war", "School"), None);
+        // Con tildes, signos y espacios de más.
+        assert_eq!(distancia(" accion", "Acción"), Some(0));
+        assert_eq!(distancia("sci fi", "Sci-Fi"), Some(0));
+        // Solo signos: están, y nada más.
+        assert_eq!(distancia("-", "4-koma"), Some(1));
+        assert_eq!(distancia("+", "4-koma"), None);
     }
 
     #[test]

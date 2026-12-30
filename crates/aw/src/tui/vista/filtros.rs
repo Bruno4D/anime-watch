@@ -6,8 +6,9 @@ use aw_comun::nekobt::{self, Filtro};
 
 use super::*;
 use crate::tui::app::{
-    EditorFiltros, EditorFiltrosTorrents, FilaFiltro, FilaTorrents, Selector, elegida, excluida,
-    nombre_temporada, opciones_torrents, texto_nota_minima, texto_tramo_episodios,
+    EditorFiltros, EditorFiltrosTorrents, Escribiendo, FilaFiltro, FilaTorrents, OpcionFiltro,
+    Selector, nombre_temporada, opciones_torrents, poner_escrito, puesta, texto_años,
+    texto_nota_minima, texto_tramo_episodios, varias,
 };
 
 /// Los filtros puestos en la sección que se ve, uno a uno.
@@ -29,10 +30,10 @@ fn texto_generos(generos: &[String]) -> String {
 /// «Otoño 2026», «TV», «Acción»…
 fn resumen(f: &Filtros) -> Vec<String> {
     let mut v = vec![];
-    match (f.temporada, f.año) {
-        (Some(t), Some(a)) => v.push(format!("{} {a}", nombre_temporada(t))),
+    match (f.temporada, texto_años(&f.años)) {
+        (Some(t), Some(años)) => v.push(format!("{} {años}", nombre_temporada(t))),
         (Some(t), None) => v.push(nombre_temporada(t).into()),
-        (None, Some(a)) => v.push(a.to_string()),
+        (None, Some(años)) => v.push(años),
         (None, None) => {}
     }
     if let Some(x) = &f.formato {
@@ -48,7 +49,7 @@ fn resumen(f: &Filtros) -> Vec<String> {
         let fuente = textos::fuente(x).to_lowercase();
         v.push(t!("de %{fuente}", fuente = fuente).into());
     }
-    if let Some(t) = texto_tramo_episodios(f.episodios_min, f.episodios_max) {
+    if let Some(t) = texto_tramo_episodios(&f.episodios) {
         v.push(t!("%{t} eps", t = t).into());
     }
     if let Some(n) = f.nota_minima {
@@ -95,12 +96,12 @@ fn valor_fila(f: &Filtros, fila: FilaFiltro) -> Option<String> {
     };
     match fila {
         FilaFiltro::Temporada => f.temporada.map(|t| nombre_temporada(t).into()),
-        FilaFiltro::Año => f.año.map(|a| a.to_string()),
+        FilaFiltro::Año => texto_años(&f.años),
         FilaFiltro::Formato => texto(&f.formato, textos::formato),
         FilaFiltro::Emision => texto(&f.emision, textos::emision),
         FilaFiltro::Pais => texto(&f.pais, textos::pais),
         FilaFiltro::Fuente => texto(&f.fuente, textos::fuente),
-        FilaFiltro::Episodios => texto_tramo_episodios(f.episodios_min, f.episodios_max),
+        FilaFiltro::Episodios => texto_tramo_episodios(&f.episodios),
         FilaFiltro::NotaMinima => f.nota_minima.map(texto_nota_minima),
         FilaFiltro::Generos => con_excluidos(
             texto_generos(&f.generos),
@@ -128,29 +129,53 @@ fn con_excluidos(incluidos: String, excluidos: String) -> Option<String> {
     })
 }
 
-/// Panel de filtros (y, encima, el submenú de la fila si está abierto).
-pub(super) fn dibujar_filtros(f: &mut Frame, app: &App, ed: &mut EditorFiltros) {
-    dibujar_panel(f, &app.teclado, ed);
-    if let Some(s) = &mut ed.selector {
-        dibujar_selector(f, app, s, &ed.filtros);
+/// Cómo se escribe el número de una fila, con ejemplos.
+fn ejemplos(fila: FilaFiltro) -> Cow<'static, str> {
+    match fila {
+        FilaFiltro::Año => t!("escribe 2019, 2015-2020, 2020+ o -1999"),
+        FilaFiltro::Episodios => t!("escribe 12, 14-26, 24+ o -13"),
+        _ => t!("escribe una de 0 a 10, como 7.5"),
     }
 }
 
+/// Panel de filtros (y, encima, el menú de la fila si está abierto).
+pub(super) fn dibujar_filtros(f: &mut Frame, app: &App, ed: &mut EditorFiltros) {
+    dibujar_panel(f, &app.teclado, ed);
+    let fila = ed.fila();
+    let Some(s) = &mut ed.selector else { return };
+    let mut titulo = format!(" {} ", nombre_fila(fila));
+    let elegidas = varias(&ed.filtros, fila);
+    if let Some(cuantas) = elegidas.map(|v| v.map(<[String]>::len)) {
+        titulo.push_str(&match cuantas {
+            [0, 0] => "".into(),
+            [i, 0] => t!("· %{i} con ", i = i),
+            [0, e] => t!("· %{e} sin ", e = e),
+            [i, e] => t!("· %{i} con, %{e} sin ", i = i, e = e),
+        });
+    }
+    let sin_opciones = match &app.buscar.catalogo {
+        Some(Carga::Error(e)) => t!("No se pudo cargar la lista: %{e}", e = e),
+        Some(Carga::Lista(_)) if fila == FilaFiltro::Etiquetas => {
+            t!("Nada coincide. En AniList las etiquetas están en inglés.")
+        }
+        Some(Carga::Lista(_)) => t!("Nada coincide."),
+        _ => t!("Cargando…"),
+    };
+    let puesta = puesta(&ed.filtros, fila);
+    let marca = |valor: &str| match elegidas {
+        Some([con, _]) if con.iter().any(|x| x == valor) => Marca::Con,
+        Some([_, sin]) if sin.iter().any(|x| x == valor) => Marca::Sin,
+        Some(_) => Marca::Nada,
+        None => Marca::de_una(puesta == valor),
+    };
+    let mut opciones = app.opciones_filtro(fila);
+    con_mayuscula(&mut opciones);
+    dibujar_selector(f, &app.teclado, titulo, s, opciones, marca, sin_opciones);
+}
+
 fn dibujar_panel(f: &mut Frame, t: &Teclado, ed: &mut EditorFiltros) {
-    let elegida = ed.lista.selected();
-    let filas = ed.filas().iter().enumerate().map(|(i, &fila)| {
-        let valor = match valor_fila(&ed.filtros, fila) {
-            Some(v) => Span::raw(v).bold(),
-            None if fila == FilaFiltro::OcultarEnLista => {
-                Span::styled(t!("no"), tenue(elegida == Some(i)))
-            }
-            None => Span::styled(t!("cualquiera"), tenue(elegida == Some(i))),
-        };
-        (nombre_fila(fila), valor.into())
-    });
-    let filas = filas.collect();
     let pistas = Pistas::new(t)
-        .una(C::Filtros, A::Abrir, t!("elegir"))
+        .una(C::Filtros, A::Abrir, t!("cambiar"))
         .una(C::Filtros, A::Temporada, t!("temporada actual"))
         .juntas(
             C::Filtros,
@@ -158,124 +183,164 @@ fn dibujar_panel(f: &mut Frame, t: &Teclado, ed: &mut EditorFiltros) {
             t!("quitar uno / todos"),
         )
         .esc(t!("aplicar y cerrar"));
-    ventana_de_filtros(f, filas, pistas, &mut ed.lista);
+    // Que no cambie de ancho al ponerse a escribir.
+    let ancho = ancho_ventana(&pistas, ANCHO_PANEL);
+    let pistas = match ed.escribiendo {
+        None => pistas,
+        Some(_) => Pistas::new(t)
+            .una(C::Escribiendo, A::Confirmar, t!("aceptar"))
+            .juntas(C::Escribiendo, &[A::Subir, A::Bajar], t!("moverse"))
+            .esc(t!("cancelar")),
+    };
+    let filas = ed.filas();
+    let elegida = ed.lista.selected();
+    let (filtros, escribiendo) = (&ed.filtros, &ed.escribiendo);
+    let valor = |i: usize, libre: usize| -> Line<'static> {
+        let (fila, elegida) = (filas[i], elegida == Some(i));
+        let tenue = tenue(elegida);
+        match (escribiendo, valor_fila(filtros, fila)) {
+            (Some(e), _) if elegida => linea_escribiendo(e, filtros, fila, libre),
+            (_, Some(v)) => Span::raw(v).bold().into(),
+            (_, None) if fila == FilaFiltro::OcultarEnLista => Span::styled(t!("no"), tenue).into(),
+            (_, None) if elegida && fila.se_escribe() => {
+                let texto = format!("{} · {}", t!("cualquiera"), ejemplos(fila));
+                Span::styled(texto, tenue).into()
+            }
+            (_, None) => Span::styled(t!("cualquiera"), tenue).into(),
+        }
+    };
+    let nombres = filas.iter().map(|&fila| nombre_fila(fila)).collect();
+    ventana_de_filtros(f, nombres, valor, (pistas, ancho), &mut ed.lista);
 }
 
-/// La ventana de un panel: en cada fila, su nombre y lo elegido.
+/// Lo que se está escribiendo en una fila y, detrás, lo que se entiende o cómo se escribe.
+fn linea_escribiendo(
+    e: &Escribiendo,
+    filtros: &Filtros,
+    fila: FilaFiltro,
+    ancho: usize,
+) -> Line<'static> {
+    let cursor = Style::new().fg(ACENTO);
+    let (escrito, detras) = if e.no_vale {
+        (
+            Style::new().fg(Color::Red).bold(),
+            Style::new().fg(Color::Red),
+        )
+    } else {
+        (Style::new().bold(), tenue(true))
+    };
+    let mut linea = Line::from(e.campo.spans(escrito, Some(cursor), ancho));
+    let mut filtros = filtros.clone();
+    let vale = poner_escrito(&mut filtros, fila, &e.campo);
+    let texto = match valor_fila(&filtros, fila).filter(|_| vale) {
+        // Un número solo ya se entiende.
+        Some(valor) if valor == e.campo.trim() => return linea,
+        Some(valor) => valor,
+        None => ejemplos(fila).into(),
+    };
+    // Si no cabe casi nada, solo taparía el cursor.
+    if linea.width() + 6 < ancho {
+        linea.push_span(Span::styled(format!("  {texto}"), detras));
+    }
+    linea
+}
+
+/// Ancho de los dos paneles de filtros, si caben sus teclas.
+const ANCHO_PANEL: u16 = 84;
+
+/// La ventana de un panel: en cada fila, su nombre y su valor, en las columnas que le quedan. Las
+/// teclas, con el ancho de la ventana.
 fn ventana_de_filtros(
     f: &mut Frame,
-    filas: Vec<(Cow<'static, str>, Line<'static>)>,
-    pistas: Pistas,
+    nombres: Vec<Cow<'static, str>>,
+    valor: impl Fn(usize, usize) -> Line<'static>,
+    (pistas, ancho): (Pistas, u16),
     lista: &mut ListState,
 ) {
-    let ancho_nombre = filas.iter().map(|(nombre, _)| ancho_de(nombre)).max();
-    let ancho_nombre = ancho_nombre.unwrap_or(0) + 3;
-    let filas: Vec<Line> = filas
-        .into_iter()
-        .map(|(nombre, valor)| {
-            let mut linea = Line::from(format!("{nombre:<ancho_nombre$}"));
-            linea.extend(valor);
-            linea
-        })
-        .collect();
-    let ancho = ancho_ventana(&pistas, 84);
-    let area = centrado(f.area(), ancho, filas.len() as u16 + 4);
+    let area = centrado(f.area(), ancho, nombres.len() as u16 + 4);
     let marco = ventana(t!(" Filtros "), pistas, area.width).padding(Padding::uniform(1));
+    let ancho_nombre = nombres.iter().map(|n| ancho_de(n)).max().unwrap_or(0) + 3;
+    // Detrás de la marca de la elegida.
+    let libre = usize::from(marco.inner(area).width).saturating_sub(2 + ancho_nombre);
+    let filas = nombres.into_iter().enumerate().map(|(i, nombre)| {
+        let mut linea = Line::from(format!("{nombre:<ancho_nombre$}"));
+        linea.extend(linea_recortada(valor(i, libre), libre));
+        linea
+    });
+    let filas: Vec<Line> = filas.collect();
     f.render_widget(Clear, area);
     f.render_stateful_widget(lista_con_seleccion(filas).block(marco), area, lista);
 }
 
-fn dibujar_selector(f: &mut Frame, app: &App, s: &mut Selector, filtros: &Filtros) {
-    let opciones = app.opciones_selector(s);
-    let (multiple, se_escribe) = (s.multiple(), s.se_escribe());
-    let nota = s.fila == FilaFiltro::NotaMinima;
-    // Las listas largas, siempre del mismo alto: que no cambie al escribir.
-    let alto = match (nota, se_escribe) {
-        (true, _) => 6,
-        (_, true) => 24,
-        _ => opciones.len() as u16 + 4,
-    };
-    let area = centrado(f.area(), 64, alto.min(f.area().height.saturating_sub(4)));
-    let que = nombre_fila(s.fila);
-    let cuenta = match s.fila {
-        FilaFiltro::Generos => (filtros.generos.len(), filtros.generos_excluidos.len()),
-        FilaFiltro::Etiquetas => (filtros.etiquetas.len(), filtros.etiquetas_excluidas.len()),
-        _ => (0, 0),
-    };
-    let titulo = match cuenta {
-        (0, 0) => format!(" {que} "),
-        (i, 0) => t!(" %{que} · %{i} con ", que = que, i = i).into(),
-        (0, e) => t!(" %{que} · %{e} sin ", que = que, e = e).into(),
-        (i, e) => t!(" %{que} · %{i} con, %{e} sin ", que = que, i = i, e = e).into(),
-    };
-    let elegir = if multiple {
+/// Los nombres de las opciones, como se ven en un menú.
+fn con_mayuscula(opciones: &mut [OpcionFiltro]) {
+    for o in opciones {
+        o.nombre = primera_mayuscula(&o.nombre).into();
+    }
+}
+
+/// Alto de los menús en los que se eligen varias: siempre el mismo, que no cambie cuando llega la
+/// lista.
+const ALTO_VARIAS: u16 = 24;
+
+/// El menú de una fila, igual en los dos paneles: los cortos, como los demás de aw; los largos,
+/// con una línea para buscar. `sin_opciones`, lo que se dice si no se ve ninguna.
+fn dibujar_selector(
+    f: &mut Frame,
+    t: &Teclado,
+    titulo: String,
+    s: &mut Selector,
+    opciones: Vec<OpcionFiltro>,
+    marca: impl Fn(&str) -> Marca,
+    sin_opciones: Cow<'static, str>,
+) {
+    let elegir = if s.varias {
         t!("con ✓ → sin ✗ → nada")
     } else {
         t!("elegir")
     };
-    let pistas = Pistas::new(&app.teclado)
+    let pistas = Pistas::new(t)
         .una(C::Selector, A::Elegir, elegir)
         .esc(t!("volver"));
+    // Del tamaño que pidan todas, para que no cambie al buscar.
+    let mayor = |texto: fn(&OpcionFiltro) -> &str| {
+        let anchos = opciones.iter().map(|o| ancho_de(texto(o)));
+        anchos.max().unwrap_or(0)
+    };
+    let (ancho_nombre, cuantas) = (mayor(|o| &o.nombre), opciones.len());
+    let ancho = 12 + ancho_nombre + mayor(|o| &o.detalle);
+    let alto = if s.varias {
+        ALTO_VARIAS
+    } else {
+        cuantas as u16 + 6
+    };
+    let visibles = s.visibles(opciones).into_iter().map(|o| OpcionMenu {
+        marca: marca(&o.valor),
+        nombre: o.nombre,
+        detalle: o.detalle,
+    });
+    let visibles: Vec<OpcionMenu> = visibles.collect();
+    let Some(consulta) = &s.consulta else {
+        return dibujar_opciones(f, pistas, titulo, &visibles, &mut s.lista);
+    };
+    let area = centrado(
+        f.area(),
+        ancho.max(64) as u16,
+        alto.min(f.area().height.saturating_sub(4)),
+    );
     let marco = ventana(titulo, pistas, area.width).padding(Padding::uniform(1));
     let interior = marco.inner(area);
     f.render_widget(Clear, area);
     f.render_widget(marco, area);
-    let [campo, lista] = Layout::vertical([
-        Constraint::Length(if se_escribe { 2 } else { 0 }),
-        Constraint::Min(1),
-    ])
-    .areas(interior);
-    if se_escribe {
-        let nombre = if nota {
-            t!("Nota (0–10)")
-        } else {
-            t!("Buscar")
-        };
-        f.render_widget(linea_campo(nombre, &s.consulta, campo.width), campo);
+    let [campo, lista] =
+        Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).areas(interior);
+    f.render_widget(linea_campo(t!("Buscar"), consulta, campo.width), campo);
+    if visibles.is_empty() {
+        let texto = Paragraph::new(sin_opciones).wrap(Wrap { trim: true });
+        return f.render_widget(texto.dark_gray(), lista);
     }
-
-    let aviso = match &app.buscar.catalogo {
-        Some(Carga::Error(e)) if multiple => Some(t!("No se pudo cargar la lista: %{e}", e = e)),
-        Some(Carga::Lista(_)) if multiple => None,
-        _ if multiple => Some(t!("Cargando…")),
-        _ => None,
-    };
-    let aviso = aviso.or_else(|| {
-        opciones.is_empty().then(|| {
-            if nota {
-                t!("Escribe un número de 0 a 10, p. ej. 7.5.")
-            } else {
-                t!("Nada coincide.")
-            }
-        })
-    });
-    if let Some(texto) = aviso {
-        f.render_widget(Paragraph::new(texto).dark_gray(), lista);
-        return;
-    }
-    let en = s.lista.selected();
-    let filas: Vec<Line> = opciones
-        .iter()
-        .enumerate()
-        .map(|(i, o)| {
-            let con = elegida(filtros, s.fila, &o.valor);
-            let marca = match (multiple, con) {
-                (true, true) => Marca::Con,
-                (true, _) if excluida(filtros, s.fila, &o.valor) => Marca::Sin,
-                (true, _) => Marca::Nada,
-                (false, true) => Marca::Puesta,
-                (false, false) => Marca::Libre,
-            };
-            linea_menu(
-                (!se_escribe).then_some(i + 1),
-                marca,
-                primera_mayuscula(&o.texto),
-                o.detalle.as_deref().unwrap_or(""),
-                en == Some(i),
-            )
-        })
-        .collect();
-    f.render_stateful_widget(lista_con_seleccion(filas), lista, &mut s.lista);
+    let lineas = lineas_de_menu(&visibles, !s.varias, ancho_nombre, s.lista.selected());
+    f.render_stateful_widget(lista_con_seleccion(lineas), lista, &mut s.lista);
 }
 
 // ---------- Torrents ----------
@@ -329,51 +394,48 @@ fn resumen_torrents(filtros: &nekobt::Filtros) -> Vec<String> {
 
 /// Panel de los filtros de Torrents (y, encima, el menú de la fila si está abierto).
 pub(super) fn dibujar_filtros_torrents(f: &mut Frame, t: &Teclado, ed: &mut EditorFiltrosTorrents) {
+    let filas: Vec<FilaTorrents> = FilaTorrents::todas().collect();
     let elegida = ed.lista.selected();
-    let filas = FilaTorrents::todas().enumerate().map(|(i, fila)| {
-        let tenue = tenue(elegida == Some(i));
-        let valor = ed.valor(fila);
-        let nombre = nombre_opcion(fila, valor);
-        let valor: Line = match fila {
-            FilaTorrents::BuscarEn if !ed.filtros.ninguno() && !ed.solo_nekobt => vec![
-                Span::raw(t!("solo nekoBT")).bold(),
-                Span::styled(t!(" · nyaa no tiene estos filtros"), tenue),
-            ]
-            .into(),
-            FilaTorrents::De(_) if valor.is_empty() => Span::styled(nombre, tenue).into(),
-            _ => Span::raw(nombre).bold().into(),
-        };
-        (nombre_fila_torrents(fila), valor)
-    });
-    let filas = filas.collect();
+    let valores: Vec<Line> = filas
+        .iter()
+        .enumerate()
+        .map(|(i, &fila)| {
+            let tenue = tenue(elegida == Some(i));
+            let valor = ed.valor(fila);
+            let nombre = nombre_opcion(fila, valor);
+            match fila {
+                FilaTorrents::BuscarEn if !ed.filtros.ninguno() && !ed.solo_nekobt => vec![
+                    Span::raw(t!("solo nekoBT")).bold(),
+                    Span::styled(t!(" · nyaa no tiene estos filtros"), tenue),
+                ]
+                .into(),
+                FilaTorrents::De(_) if valor.is_empty() => Span::styled(nombre, tenue).into(),
+                _ => Span::raw(nombre).bold().into(),
+            }
+        })
+        .collect();
     let pistas = Pistas::new(t)
-        .una(C::Filtros, A::Abrir, t!("elegir"))
+        .una(C::Filtros, A::Abrir, t!("cambiar"))
         .juntas(
             C::Filtros,
             &[A::Quitar, A::QuitarTodas],
             t!("quitar uno / todos"),
         )
         .esc(t!("aplicar y cerrar"));
-    ventana_de_filtros(f, filas, pistas, &mut ed.lista);
+    let ancho = ancho_ventana(&pistas, ANCHO_PANEL);
+    let nombres = filas.iter().map(|&f| nombre_fila_torrents(f)).collect();
+    let valor = |i: usize, _| valores[i].clone();
+    ventana_de_filtros(f, nombres, valor, (pistas, ancho), &mut ed.lista);
 
     let fila = ed.fila();
     let puesto = ed.valor(fila).to_string();
-    let Some(menu) = &mut ed.menu else { return };
-    let opciones: Vec<OpcionMenu> = opciones_torrents(fila)
-        .into_iter()
-        .map(|o| OpcionMenu {
-            puesta: o.valor == puesto,
-            nombre: match fila {
-                // «nekoBT» se escribe así.
-                FilaTorrents::BuscarEn => o.nombre,
-                FilaTorrents::De(_) => primera_mayuscula(&o.nombre).into(),
-            },
-            detalle: o.detalle,
-        })
-        .collect();
-    let pistas = Pistas::new(t)
-        .una(C::Selector, A::Elegir, t!("elegir"))
-        .esc(t!("volver"));
+    let Some(s) = &mut ed.selector else { return };
+    let marca = |valor: &str| Marca::de_una(valor == puesto);
     let titulo = format!(" {} ", nombre_fila_torrents(fila));
-    dibujar_opciones(f, pistas, titulo, &opciones, menu);
+    let mut opciones = opciones_torrents(fila);
+    // «nekoBT» se escribe así.
+    if fila != FilaTorrents::BuscarEn {
+        con_mayuscula(&mut opciones);
+    }
+    dibujar_selector(f, t, titulo, s, opciones, marca, t!("Nada coincide."));
 }

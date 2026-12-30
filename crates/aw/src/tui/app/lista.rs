@@ -250,7 +250,7 @@ mod tests {
 
     #[test]
     fn filtros_como_en_buscar() {
-        use aw_comun::anilist::Etiqueta;
+        use aw_comun::anilist::{Etiqueta, Tramo};
         let mut app = app();
         fn m(app: &mut App, i: usize) -> &mut Media {
             &mut app.mi_lista.entradas[i].media
@@ -289,6 +289,21 @@ mod tests {
         assert_eq!(app.cuentas()[0], 1);
         let p = pantalla(&mut app, 160, 30);
         assert!(p.contains("filtros: nota 7.5 o más"), "{p}");
+        // Los años y los episodios, también por tramos. Si no se sabe, no sale.
+        for (i, año, episodios) in [(1, 2015, 12), (2, 2019, 24), (3, 2024, 26)] {
+            m(&mut app, i).año = Some(año);
+            m(&mut app, i).episodios = Some(episodios);
+        }
+        let desde = Some(2016);
+        app.lista.filtros = Filtros {
+            años: Tramo { desde, hasta: None },
+            ..Default::default()
+        };
+        assert_eq!(titulos(&app), ["Alfa", "Gamma"]);
+        app.lista.filtros.episodios.hasta = Some(24);
+        assert_eq!(titulos(&app), ["Alfa"]);
+        let p = pantalla(&mut app, 160, 30);
+        assert!(p.contains("filtros: desde 2016 · hasta 24 eps"), "{p}");
         // Esc los quita.
         pulsar(&mut app, KeyCode::Esc);
         assert!(!app.con_filtros());

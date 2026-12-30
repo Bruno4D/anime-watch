@@ -222,7 +222,7 @@ impl App {
 mod tests {
     use super::super::pruebas::{app_con, entrada, escribir, pantalla, pulsar};
     use super::*;
-    use aw_comun::anilist::{Temporada, Titulo};
+    use aw_comun::anilist::{Temporada, Titulo, Tramo};
 
     fn resultado(id: u64, titulo: &str) -> ResultadoBusqueda {
         ResultadoBusqueda {
@@ -362,9 +362,8 @@ mod tests {
         pulsar(&mut app, KeyCode::Right);
         pulsar(&mut app, KeyCode::Down);
         pulsar(&mut app, KeyCode::Enter);
-        // Año: se escribe para filtrar.
+        // Año: se escribe en su fila.
         pulsar(&mut app, KeyCode::Down);
-        pulsar(&mut app, KeyCode::Enter);
         escribir(&mut app, "2019");
         pulsar(&mut app, KeyCode::Enter);
         // Formato: 8 = música. Esc en un submenú vuelve al panel sin cambiar nada.
@@ -384,7 +383,7 @@ mod tests {
         let f = &app.buscar.filtros;
         assert_eq!(f.orden, OrdenBusqueda::Tendencia);
         assert_eq!(f.temporada, Some(Temporada::Winter));
-        assert_eq!(f.año, Some(2019));
+        assert_eq!(f.años, Tramo::solo(2019));
         assert_eq!(f.formato.as_deref(), Some("MUSIC"));
         assert_eq!(f.emision, None);
         // Se busca otra vez, con el texto y los filtros.
@@ -412,7 +411,7 @@ mod tests {
         let Modo::Filtros(ed) = &app.modo else {
             panic!()
         };
-        assert_eq!(ed.filtros.año, None);
+        assert!(ed.filtros.años.vacio());
         assert_eq!(ed.filtros.temporada, Some(Temporada::Winter));
         pulsar(&mut app, KeyCode::Char('X'));
         pulsar(&mut app, KeyCode::Esc);

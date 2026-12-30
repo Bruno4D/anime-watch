@@ -1,5 +1,5 @@
 //! Prueba manual: `cargo run -p aw-comun --example explorar`
-use aw_comun::anilist::{Cliente, Filtros, OrdenBusqueda, Temporada};
+use aw_comun::anilist::{Cliente, Filtros, OrdenBusqueda, Temporada, Tramo};
 
 #[tokio::main]
 async fn main() {
@@ -11,7 +11,7 @@ async fn main() {
             "esta temporada, TV, por nota",
             Filtros {
                 temporada: Some(t),
-                año: Some(a),
+                años: Tramo::solo(a),
                 formato: Some("TV".into()),
                 orden: OrdenBusqueda::Nota,
                 ..Default::default()
@@ -33,9 +33,39 @@ async fn main() {
                 fuente: Some("LIGHT_NOVEL".into()),
                 generos_excluidos: vec!["Comedy".into()],
                 etiquetas_excluidas: vec!["Isekai".into()],
-                episodios_max: Some(13),
+                episodios: Tramo {
+                    desde: None,
+                    hasta: Some(13),
+                },
                 nota_minima: Some(75),
                 pais: Some("JP".into()),
+                orden: OrdenBusqueda::Popularidad,
+                ..Default::default()
+            },
+        ),
+        (
+            "inviernos desde 2022 (con lo estrenado en diciembre de 2021)",
+            Filtros {
+                temporada: Some(Temporada::Winter),
+                años: Tramo {
+                    desde: Some(2022),
+                    hasta: None,
+                },
+                orden: OrdenBusqueda::Popularidad,
+                ..Default::default()
+            },
+        ),
+        (
+            "hasta 1999, de 24 episodios o más, por popularidad",
+            Filtros {
+                años: Tramo {
+                    desde: None,
+                    hasta: Some(1999),
+                },
+                episodios: Tramo {
+                    desde: Some(24),
+                    hasta: None,
+                },
                 orden: OrdenBusqueda::Popularidad,
                 ..Default::default()
             },

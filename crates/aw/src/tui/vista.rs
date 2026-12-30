@@ -113,7 +113,7 @@ fn dibujar_ventana(f: &mut Frame, app: &mut App, modo: &mut Modo) {
             let opciones = Estado::TODOS.map(|e| OpcionMenu {
                 nombre: e.nombre(),
                 detalle: "".into(),
-                puesta: actual == Some(e),
+                marca: Marca::de_una(actual == Some(e)),
             });
             let titulo = titulo_de(&app.titulo_objetivo(), &que);
             dibujar_menu(f, &app.teclado, titulo, &opciones, lista);
@@ -127,7 +127,7 @@ fn dibujar_ventana(f: &mut Frame, app: &mut App, modo: &mut Modo) {
                 .map(|(i, (nombre, detalle))| OpcionMenu {
                     nombre: primera_mayuscula(&nombre).into(),
                     detalle,
-                    puesta: i == ordenes.actual,
+                    marca: Marca::de_una(i == ordenes.actual),
                 })
                 .collect();
             let titulo = t!(" Ordenar por ").into();
@@ -760,8 +760,7 @@ fn texto_episodios(n: Option<u32>) -> String {
 struct OpcionMenu<'a> {
     nombre: Cow<'a, str>,
     detalle: Cow<'a, str>,
-    /// ¿Es la que está puesta ahora?
-    puesta: bool,
+    marca: Marca,
 }
 
 /// Marca de una opción: «●» la puesta y «○» las demás; donde se pueden elegir varias, «[✓]»
@@ -776,6 +775,11 @@ enum Marca {
 }
 
 impl Marca {
+    /// La de una opción donde solo se elige una.
+    fn de_una(puesta: bool) -> Self {
+        if puesta { Marca::Puesta } else { Marca::Libre }
+    }
+
     fn color(self) -> Option<Color> {
         match self {
             Marca::Puesta | Marca::Con => Some(Color::Green),
@@ -823,6 +827,35 @@ fn linea_menu(
     linea
 }
 
+/// Las líneas de un menú, con las explicaciones alineadas: los nombres ocupan `ancho_nombre`.
+fn lineas_de_menu(
+    opciones: &[OpcionMenu],
+    con_numero: bool,
+    ancho_nombre: usize,
+    elegida: Option<usize>,
+) -> Vec<Line<'static>> {
+    let lineas = opciones.iter().enumerate().map(|(i, o)| {
+        let hueco = match o.detalle.is_empty() {
+            true => 0,
+            false => ancho_nombre.saturating_sub(ancho_de(&o.nombre)),
+        };
+        linea_menu(
+            con_numero.then_some(i + 1),
+            o.marca,
+            format!("{}{}", o.nombre, " ".repeat(hueco)),
+            &o.detalle,
+            elegida == Some(i),
+        )
+    });
+    lineas.collect()
+}
+
+/// Lo que ocupa el nombre más largo de un menú.
+fn ancho_de_nombres(opciones: &[OpcionMenu]) -> usize {
+    let nombres = opciones.iter().map(|o| ancho_de(&o.nombre));
+    nombres.max().unwrap_or(0)
+}
+
 /// Una lista con la fila elegida resaltada como en las tablas.
 fn lista_con_seleccion<'a, T: Into<ListItem<'a>>>(filas: impl IntoIterator<Item = T>) -> List<'a> {
     List::new(filas)
@@ -852,29 +885,7 @@ fn dibujar_opciones(
     opciones: &[OpcionMenu],
     lista: &mut ListState,
 ) {
-    let ancho_nombre = opciones.iter().map(|o| ancho_de(&o.nombre)).max();
-    let lineas: Vec<Line> = opciones
-        .iter()
-        .enumerate()
-        .map(|(i, o)| {
-            // Alineadas las explicaciones, si las hay.
-            let hueco = match o.detalle.is_empty() {
-                true => 0,
-                false => ancho_nombre.unwrap_or(0) - ancho_de(&o.nombre),
-            };
-            linea_menu(
-                Some(i + 1),
-                if o.puesta {
-                    Marca::Puesta
-                } else {
-                    Marca::Libre
-                },
-                format!("{}{}", o.nombre, " ".repeat(hueco)),
-                &o.detalle,
-                lista.selected() == Some(i),
-            )
-        })
-        .collect();
+    let lineas = lineas_de_menu(opciones, true, ancho_de_nombres(opciones), lista.selected());
     // Lo que pida lo más ancho, con el símbolo de la elegida, un espacio al final y el marco.
     let ancho = lineas.iter().map(|l| l.width() + 3).max().unwrap_or(0);
     let ancho = ancho.max(ancho_de(&titulo)).max(pistas.ancho()) as u16 + 2;

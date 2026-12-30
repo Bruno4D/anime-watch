@@ -47,6 +47,7 @@ mod orden;
 #[cfg(test)]
 pub(crate) mod pruebas;
 mod reproduccion;
+mod selector;
 mod torrents;
 
 pub use biblioteca::{PasoVinculo, PestañaBiblioteca, Vinculo, VistaBiblioteca};
@@ -57,14 +58,15 @@ pub use calendario::{SituacionEpisodio, VistaCalendario};
 pub use ficha::VistaFicha;
 use filas::mover_lista;
 pub use filtros::{
-    EditorFiltros, FilaFiltro, Selector, elegida, excluida, nombre_temporada, texto_nota_minima,
-    texto_tramo_episodios,
+    EditorFiltros, Escribiendo, FilaFiltro, nombre_temporada, poner_escrito, puesta, texto_años,
+    texto_nota_minima, texto_tramo_episodios, varias,
 };
 pub use filtros_torrents::{EditorFiltrosTorrents, FilaTorrents, opciones_torrents};
 pub use lista::{Grupo, VistaLista};
 pub use opciones::{Conexion, Opcion, VistaOpciones};
 pub use orden::Orden;
 pub use reproduccion::ElegirEpisodio;
+pub use selector::{OpcionFiltro, Selector};
 pub use torrents::{
     ConfirmarDescarga, ConfirmarSeguir, Duda, EditorGrupos, GestorAutomaticas, VistaTorrents,
     YaEsta, etiqueta_subs,
