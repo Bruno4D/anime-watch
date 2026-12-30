@@ -1825,7 +1825,7 @@ mod tests {
         let mut app = app();
         app.mi_lista.entradas = vec![viendo(7, "Sayonara Lara", 2)];
         let a = |ep: u32| super::super::pruebas::archivo_de(&format!("S/{ep}.mkv"), 7, ep);
-        app.descargados = servidor::agrupar(&[a(1), a(2), a(3)]);
+        app.descargados = servidor::agrupar(&[a(1), a(2), a(3)], Default::default());
         let de = |id: u64, titulo: &str, hash: &str| {
             let mut r = resultado(id, titulo, 100 - id as i64);
             r.info_hash = hash.into();

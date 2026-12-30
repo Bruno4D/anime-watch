@@ -305,7 +305,8 @@ async fn viendo(State(estado): State<Arc<Estado>>) -> Result<Response, ErrorApi>
         Ok(l) => l,
         Err(e) => return Ok(error_anilist(e)),
     };
-    let descargados = aw_comun::api::agrupar(&archivos?);
+    // Solo importa qué episodios hay, no con qué copia se queda.
+    let descargados = aw_comun::api::agrupar(&archivos?, Default::default());
     // Por si acaso: AniList ya las da filtradas.
     lista.retain(|e| estados.contains(&e.estado));
     lista.sort_by_key(|e| std::cmp::Reverse(e.actualizado));

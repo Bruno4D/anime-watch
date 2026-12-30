@@ -399,7 +399,7 @@ fn app(seccion: Seccion) -> App {
     config.descargas.grupos_preferidos = vec!["Erai-raws".into(), "SubsPlease".into()];
     let mut app = app_con(config);
     app.mi_lista.entradas = mi_lista();
-    app.descargados = servidor::agrupar(&biblioteca());
+    app.descargados = servidor::agrupar(&biblioteca(), Default::default());
     app.archivos = biblioteca();
     app.estado_servidor = EstadoServidor::Conectado;
     app.espacio = Some(Espacio {

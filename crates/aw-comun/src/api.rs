@@ -2,10 +2,12 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
+use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
 use crate::nombre::Analisis;
+use crate::subs::{Comprobacion, Exigencia, Ingles, Subs};
 
 /// Rutas de la API JSON. Todas las peticiones llevan `Authorization: Bearer <token>`.
 pub const PREFIJO_API: &str = "/api";
@@ -69,6 +71,16 @@ impl Archivo {
 
     pub fn sin_identificar(&self) -> bool {
         self.media_id.is_none() && !self.ignorado
+    }
+
+    /// Los episodios de AniList que contiene: varios, si es un lote en un solo archivo (01-12).
+    pub fn episodios(&self) -> Option<RangeInclusive<u32>> {
+        let ep = self.episodio?;
+        let detras = match (self.analisis.episodio, self.analisis.episodio_fin) {
+            (Some(primero), Some(ultimo)) => ultimo.saturating_sub(primero),
+            _ => 0,
+        };
+        Some(ep..=ep.saturating_add(detras))
     }
 }
 
@@ -600,35 +612,37 @@ pub fn codificar_ruta(ruta: &str) -> String {
 /// Episodios disponibles por anime: id → (episodio → archivo).
 pub type Descargados = HashMap<u64, BTreeMap<u32, Archivo>>;
 
-/// Agrupa los archivos por anime y episodio. Si hay varias versiones de un episodio, se
-/// queda con la más reciente (mayor `vN`, y si no, la modificada más tarde).
-pub fn agrupar(archivos: &[Archivo]) -> Descargados {
+/// Lo que se sabe de los subtítulos de un archivo que aún no se ha analizado.
+static SIN_ANALIZAR: Comprobacion = Comprobacion {
+    subs: Subs::Desconocido,
+    confirmado: false,
+    detalle: Vec::new(),
+    cabecera: false,
+    ingles: Ingles::NoSe,
+};
+
+/// Agrupa los archivos por anime y episodio. De varias copias de un episodio se queda con la que
+/// tenga mejores subtítulos para lo que se exige; si empatan, con la última versión (`vN`) o, si
+/// no, la modificada más tarde.
+pub fn agrupar(archivos: &[Archivo], subs: Exigencia) -> Descargados {
+    let preferencia = |a: &Archivo| {
+        let c = a.subs.as_ref().unwrap_or(&SIN_ANALIZAR);
+        let subs = (subs != Exigencia::Ninguna).then(|| (subs.cumple(c), subs.puntos(c)));
+        // Un lote en un solo archivo se abriría por su primer episodio.
+        let suelto = a.analisis.episodio_fin.is_none();
+        (subs, suelto, a.analisis.version.unwrap_or(1), a.modificado)
+    };
     let mut d: Descargados = HashMap::new();
     for a in archivos {
-        let (Some(id), Some(ep)) = (a.media_id, a.episodio) else {
-            continue;
-        };
         // Lo que qBittorrent aún está descargando no se puede ver todavía.
-        if a.descargando.is_some() {
+        let (Some(id), Some(eps), None) = (a.media_id, a.episodios(), a.descargando) else {
             continue;
-        }
-        let eps = d.entry(id).or_default();
-        let mejor = match eps.get(&ep) {
-            None => true,
-            Some(otro) => {
-                (a.analisis.version.unwrap_or(1), a.modificado)
-                    > (otro.analisis.version.unwrap_or(1), otro.modificado)
-            }
         };
-        if mejor {
-            eps.insert(ep, a.clone());
-        }
-        // Un lote (01-12) cuenta para todos sus episodios.
-        if let Some(fin) = a.analisis.episodio_fin {
-            let desfase = i64::from(ep) - i64::from(a.analisis.episodio.unwrap_or(ep));
-            let fin = (i64::from(fin) + desfase).max(0) as u32;
-            for e in ep + 1..=fin {
-                eps.entry(e).or_insert_with(|| a.clone());
+        let hay = d.entry(id).or_default();
+        for ep in eps {
+            let otro = hay.get(&ep);
+            if otro.is_none_or(|otro| preferencia(a) > preferencia(otro)) {
+                hay.insert(ep, a.clone());
             }
         }
     }
@@ -655,17 +669,59 @@ mod tests {
             subs: None,
         }
     }
+
     #[test]
     fn agrupa_y_prefiere_version_nueva() {
-        let d = agrupar(&[
+        let mut desplazado = archivo("[A] Frieren - 13-15 [Batch].mkv", 3, 10);
+        desplazado.episodio = Some(1);
+        let archivos = [
             archivo("[A] Frieren - 01 [1080p].mkv", 1, 10),
             archivo("[A] Frieren - 02 [1080p].mkv", 1, 10),
             archivo("[A] Frieren - 02v2 [1080p].mkv", 1, 5),
             archivo("[A] Frieren - 01-04 [Batch].mkv", 2, 10),
-        ]);
+            archivo("[A] Frieren - 03 [1080p].mkv", 2, 5),
+            desplazado,
+        ];
+        let d = agrupar(&archivos, Exigencia::default());
         assert_eq!(d[&1].len(), 2);
         assert_eq!(d[&1][&2].ruta, "[A] Frieren - 02v2 [1080p].mkv");
         assert_eq!(d[&2].keys().copied().collect::<Vec<_>>(), [1, 2, 3, 4]);
+        // Suelto se abre por donde toca.
+        assert_eq!(d[&2][&3].ruta, "[A] Frieren - 03 [1080p].mkv");
+        assert_eq!(d[&3].keys().copied().collect::<Vec<_>>(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn de_varias_copias_la_que_tenga_los_subtitulos() {
+        let copia = |nombre: &str, modificado, subs: Option<(Subs, Ingles)>| Archivo {
+            subs: subs.map(|(subs, ingles)| Comprobacion {
+                subs,
+                ingles,
+                confirmado: true,
+                ..SIN_ANALIZAR.clone()
+            }),
+            ..archivo(nombre, 1, modificado)
+        };
+        let castellano = copia("X - 01 [A].mkv", 1, Some((Subs::Castellano, Ingles::No)));
+        let latino = copia("X - 01 [B].mkv", 2, Some((Subs::Latino, Ingles::No)));
+        let ingles = copia("X - 01v2 [C].mkv", 3, Some((Subs::No, Ingles::Si)));
+        let nuevo = copia("X - 01 [D].mkv", 4, None);
+        let elegida = |copias: &[&Archivo], subs| {
+            let copias: Vec<Archivo> = copias.iter().copied().cloned().collect();
+            let al_reves: Vec<Archivo> = copias.iter().rev().cloned().collect();
+            let elegida = agrupar(&copias, subs)[&1][&1].clone();
+            assert_eq!(agrupar(&al_reves, subs)[&1][&1], elegida);
+            elegida.ruta
+        };
+        let todas = [&castellano, &latino, &ingles, &nuevo];
+        assert_eq!(elegida(&todas, Exigencia::Castellano), castellano.ruta);
+        assert_eq!(elegida(&todas, Exigencia::Ingles), ingles.ruta);
+        // Si da igual, la última versión.
+        assert_eq!(elegida(&todas, Exigencia::Ninguna), ingles.ruta);
+        // El que aún no se ha analizado puede tenerlos; el latino solo gana si vale.
+        let dudosas = [&latino, &ingles, &nuevo];
+        assert_eq!(elegida(&dudosas, Exigencia::Castellano), nuevo.ruta);
+        assert_eq!(elegida(&dudosas, Exigencia::Espanol), latino.ruta);
     }
 
     #[test]

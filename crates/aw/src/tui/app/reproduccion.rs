@@ -357,7 +357,7 @@ mod tests {
             episodio: Some(ep),
             ..archivo(&format!("Dandadan/Dandadan - {ep:02}.mkv"))
         };
-        app.descargados = servidor::agrupar(&[a(1), a(2), a(3), a(5)]);
+        app.descargados = servidor::agrupar(&[a(1), a(2), a(3), a(5)], Default::default());
         app
     }
 
@@ -459,7 +459,8 @@ mod tests {
     fn lista_con_los_siguientes_sin_ver() {
         let mut app = app();
         let a = |ep: u32| pruebas::archivo_de(&format!("D/{ep}.mkv"), 7, ep);
-        app.descargados = servidor::agrupar(&[a(1), a(2), a(3), a(4), a(5), a(7)]);
+        app.descargados =
+            servidor::agrupar(&[a(1), a(2), a(3), a(4), a(5), a(7)], Default::default());
         let eps = |app: &App, ep: u32, seguidos: bool| {
             let (eps, videos) = app.lista_de_reproduccion(&a(ep), 7, ep, "D", seguidos);
             assert_eq!(videos.len(), eps.len());
@@ -550,7 +551,7 @@ mod tests {
     #[test]
     fn borrar_episodios_elegidos() {
         let mut app = pruebas::app_con_servidor();
-        app.descargados = servidor::agrupar(&app.archivos);
+        app.descargados = servidor::agrupar(&app.archivos, Default::default());
         // Una versión antigua del 3 también se borra.
         app.archivos
             .push(pruebas::archivo_de("Serie/03v0.mkv", 7, 3));
@@ -575,7 +576,7 @@ mod tests {
     #[test]
     fn borrar_el_episodio_seleccionado_sin_marcas() {
         let mut app = pruebas::app_con_servidor();
-        app.descargados = servidor::agrupar(&app.archivos);
+        app.descargados = servidor::agrupar(&app.archivos, Default::default());
         pulsar(&mut app, KeyCode::Char('v'));
         pulsar(&mut app, KeyCode::Char('k'));
         pulsar(&mut app, KeyCode::Delete);
@@ -589,7 +590,7 @@ mod tests {
     #[test]
     fn x_en_el_menu_borra_los_vistos() {
         let mut app = pruebas::app_con_servidor();
-        app.descargados = servidor::agrupar(&app.archivos);
+        app.descargados = servidor::agrupar(&app.archivos, Default::default());
         pulsar(&mut app, KeyCode::Char('v'));
         pulsar(&mut app, KeyCode::Char(' '));
         let Modo::Episodios(m) = &app.modo else {

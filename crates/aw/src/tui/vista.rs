@@ -1347,14 +1347,17 @@ mod tests {
             episodio: Some(ep),
             ..archivo(&format!("{media_id}-{ep}.mkv"))
         };
-        app.descargados = crate::servidor::agrupar(&[
-            archivo(4, 4),
-            archivo(4, 5),
-            archivo(2, 1),
-            archivo(2, 2),
-            archivo(2, 3),
-            archivo(2, 10),
-        ]);
+        app.descargados = crate::servidor::agrupar(
+            &[
+                archivo(4, 4),
+                archivo(4, 5),
+                archivo(2, 1),
+                archivo(2, 2),
+                archivo(2, 3),
+                archivo(2, 10),
+            ],
+            Default::default(),
+        );
         app
     }
 

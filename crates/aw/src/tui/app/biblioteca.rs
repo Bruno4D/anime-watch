@@ -203,7 +203,7 @@ impl App {
         let otra_vez = std::mem::take(&mut self.biblioteca_otra_vez);
         match r {
             Ok(b) => {
-                self.descargados = servidor::agrupar(&b.archivos);
+                self.descargados = servidor::agrupar(&b.archivos, self.config_descargas.subs);
                 let primera = self.archivos.is_empty();
                 self.conservando_fila(Seccion::Biblioteca, |app| app.archivos = b.archivos);
                 if primera && self.seccion == Seccion::Biblioteca {

@@ -64,7 +64,7 @@ pub async fn ejecutar(enlace: &str) -> Result<()> {
     };
     let servidor = Servidor::new(&s.url, &s.token);
     let biblioteca = servidor.biblioteca().await?;
-    let descargados = servidor::agrupar(&biblioteca.archivos);
+    let descargados = servidor::agrupar(&biblioteca.archivos, config.descargas.subs);
     let hay = descargados.get(&media_id);
     let Some((hay, archivo)) = hay.and_then(|h| Some((h, h.get(&episodio)?))) else {
         bail!(

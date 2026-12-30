@@ -497,8 +497,13 @@ impl App {
             Opcion::Reproductor => {
                 self.reproductor = reproductor::desde_config(&self.config_reproductor);
             }
-            Opcion::Resolucion | Opcion::Subs => {
+            Opcion::Resolucion => {
                 self.conservando_fila(Seccion::Torrents, Self::ordenar_torrents);
+            }
+            Opcion::Subs => {
+                self.conservando_fila(Seccion::Torrents, Self::ordenar_torrents);
+                // De lo que haya repetido, la copia que se reproduce.
+                self.descargados = servidor::agrupar(&self.archivos, self.config_descargas.subs);
             }
             Opcion::AvisoEspacio => {
                 self.espacio_avisado = false;

@@ -422,7 +422,7 @@ mod tests {
     #[test]
     fn cancelar_vuelve_al_menu_de_episodios() {
         let mut app = app_con_servidor();
-        app.descargados = servidor::agrupar(&app.archivos);
+        app.descargados = servidor::agrupar(&app.archivos, Default::default());
         for t in ['v', ' ', 'd'] {
             pulsar(&mut app, KeyCode::Char(t));
         }

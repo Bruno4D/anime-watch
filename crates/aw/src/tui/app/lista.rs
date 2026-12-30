@@ -330,8 +330,10 @@ mod tests {
         let a = |id: u64, ep: u32| pruebas::archivo_de(&format!("{id}/{ep}.mkv"), id, ep);
         // Zeta: 2-3 (siguiente, el 2, descargado) · Gamma: 3-5 (falta el 2, el siguiente)
         // Beta: 1 (siguiente descargado, solo 1) · Alfa: nada
-        app.descargados =
-            crate::servidor::agrupar(&[a(1, 2), a(1, 3), a(4, 3), a(4, 4), a(4, 5), a(2, 1)]);
+        app.descargados = crate::servidor::agrupar(
+            &[a(1, 2), a(1, 3), a(4, 3), a(4, 4), a(4, 5), a(2, 1)],
+            Default::default(),
+        );
         app.lista.orden = Orden::Descargados;
         assert_eq!(titulos(&app), ["Zeta", "Beta", "Gamma", "Alfa"]);
     }
