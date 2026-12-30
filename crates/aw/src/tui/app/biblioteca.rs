@@ -350,14 +350,12 @@ impl App {
         }
         self.espacio_avisado = true;
         if let Some(e) = self.espacio {
-            self.avisar_error(
-                t!(
-                    "Queda poco espacio en el disco del servidor: %{libre} libres de %{total}",
-                    libre = servidor::texto_tamaño(e.libre),
-                    total = servidor::texto_tamaño(e.total)
-                )
-                .into(),
+            let texto = t!(
+                "Queda poco espacio en el disco del servidor: %{libre} libres de %{total}",
+                libre = servidor::texto_tamaño(e.libre),
+                total = servidor::texto_tamaño(e.total)
             );
+            self.noticia(texto.into(), true);
         }
     }
 
@@ -401,26 +399,18 @@ impl App {
             }
         }
         self.subs_vistos = Some(vistos);
-        match sin.as_slice() {
-            [] => {}
-            [uno] => self.avisar_error(
-                t!(
-                    "Ha llegado sin %{subs}: %{uno}",
-                    subs = crate::textos::subs_exigidos(self.config_descargas.subs),
-                    uno = uno
-                )
-                .into(),
+        let subs = crate::textos::subs_exigidos(self.config_descargas.subs);
+        let texto = match sin.as_slice() {
+            [] => return,
+            [uno] => t!("Ha llegado sin %{subs}: %{uno}", subs = subs, uno = uno),
+            varios => t!(
+                "Han llegado %{n} episodios sin %{subs}: %{primero}…",
+                subs = subs,
+                n = varios.len(),
+                primero = varios[0]
             ),
-            varios => self.avisar_error(
-                t!(
-                    "Han llegado %{n} episodios sin %{subs}: %{primero}…",
-                    subs = crate::textos::subs_exigidos(self.config_descargas.subs),
-                    n = varios.len(),
-                    primero = varios[0]
-                )
-                .into(),
-            ),
-        }
+        };
+        self.noticia(texto.into(), true);
     }
 
     /// Con el título del anime elegido (None: se han ignorado).

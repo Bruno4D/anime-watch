@@ -844,19 +844,17 @@ impl App {
         nuevos: Vec<Seguimiento>,
         terminados: Vec<Terminado>,
     ) {
-        let fin = terminados.iter().find(|t| {
-            self.seguimiento(t.media_id).is_some()
-                && !nuevos.iter().any(|s| s.media_id == t.media_id)
-        });
-        if let Some(t) = fin {
-            self.avisar(
-                t!(
-                    "Descarga automática de «%{titulo}» terminada: %{motivo}",
-                    titulo = self.titulo_visible_o(t.media_id, &t.titulo_anime),
-                    motivo = t.motivo
-                )
-                .into(),
+        for t in &terminados {
+            let sigue = nuevos.iter().any(|s| s.media_id == t.media_id);
+            if sigue || self.seguimiento(t.media_id).is_none() {
+                continue;
+            }
+            let texto = t!(
+                "Descarga automática de «%{titulo}» terminada: %{motivo}",
+                titulo = self.titulo_visible_o(t.media_id, &t.titulo_anime),
+                motivo = t.motivo
             );
+            self.noticia(texto.into(), false);
         }
         self.seguimientos = nuevos;
         self.terminados = terminados;
@@ -1700,22 +1698,26 @@ mod tests {
     #[tokio::test]
     async fn avisa_de_las_que_se_quitan_solas() {
         let mut app = app();
-        let fin = Terminado {
-            media_id: 1,
-            titulo_anime: "Alfa".into(),
+        let fin = |media_id, titulo: &str| Terminado {
+            media_id,
+            titulo_anime: titulo.into(),
             motivo: aw_comun::api::MotivoFin::Completado,
             fecha: 0,
         };
+        let terminados = vec![fin(1, "Alfa"), fin(2, "Beta"), fin(3, "Gamma")];
+        let sigue = || vec![seguido(3, "Gamma")];
         // Al abrir no se avisa de las antiguas.
-        app.seguimientos_recibidos(vec![seguido(2, "Beta")], vec![fin.clone()]);
+        app.seguimientos_recibidos(sigue(), terminados.clone());
         assert!(app.aviso.is_none());
-        app.seguimientos = vec![seguido(1, "Alfa"), seguido(2, "Beta")];
-        app.seguimientos_recibidos(vec![seguido(2, "Beta")], vec![fin]);
-        let aviso = &app.aviso.as_ref().unwrap().texto;
-        assert!(
-            aviso.contains("«Alfa» terminada: la has completado"),
-            "{aviso}"
-        );
+        app.seguimientos = [vec![seguido(1, "Alfa"), seguido(2, "Beta")], sigue()].concat();
+        app.seguimientos_recibidos(sigue(), terminados);
+        for titulo in ["Alfa", "Beta"] {
+            let aviso = app.aviso.take().unwrap().texto;
+            let dice = format!("«{titulo}» terminada: la has completado");
+            assert!(aviso.contains(&dice), "{aviso}");
+            app.tick();
+        }
+        assert!(app.aviso.is_none());
     }
 
     #[tokio::test]

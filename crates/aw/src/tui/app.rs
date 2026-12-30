@@ -1,7 +1,7 @@
 //! Estado de la interfaz y manejo de teclas.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -267,6 +267,8 @@ pub struct Portada {
 pub struct Aviso {
     pub texto: String,
     pub error: bool,
+    /// Ha pasado sin que se pidiera nada (ver `App::noticia`).
+    noticia: bool,
     /// Desde aquí ya ha dado tiempo a leerlo: se quita al pulsar una tecla.
     leido: Instant,
     /// Aquí se quita solo.
@@ -281,6 +283,7 @@ impl Aviso {
         Self {
             texto,
             error,
+            noticia: false,
             leido: ahora + leerlo,
             hasta: ahora + dura.max(leerlo + Duration::from_secs(2)),
         }
@@ -363,6 +366,8 @@ pub struct App {
     pub(super) guardar_config: bool,
 
     pub aviso: Option<Aviso>,
+    /// Las que faltan por dar, y si son un error.
+    noticias: VecDeque<(String, bool)>,
 
     /// Se ha pedido volver a cargar la lista: si falla, hay que decirlo.
     recarga_pedida: bool,
@@ -446,6 +451,7 @@ impl App {
             posiciones: Posiciones::default(),
             guardar_config: false,
             aviso: None,
+            noticias: VecDeque::new(),
             recarga_pedida: false,
             ultima_tecla: aw_comun::ahora(),
             quitando: 0,
@@ -684,6 +690,7 @@ impl App {
         if self.aviso.as_ref().is_some_and(|a| a.hasta <= ahora) {
             self.aviso = None;
         }
+        self.dar_noticias();
         if ahora >= self.proxima_biblioteca && !self.cargando_biblioteca {
             self.refrescar_biblioteca();
         }
@@ -1075,11 +1082,40 @@ impl App {
     // ---------- avisos ----------
 
     fn avisar(&mut self, texto: String) {
-        self.aviso = Some(Aviso::new(texto, false));
+        self.poner_aviso(Aviso::new(texto, false));
     }
 
     fn avisar_error(&mut self, texto: String) {
-        self.aviso = Some(Aviso::new(texto, true));
+        self.poner_aviso(Aviso::new(texto, true));
+    }
+
+    fn poner_aviso(&mut self, nuevo: Aviso) {
+        let ahora = Instant::now();
+        // Una noticia que no ha dado tiempo a leer se vuelve a dar después.
+        if let Some(a) = self.aviso.replace(nuevo)
+            && a.noticia
+            && a.leido > ahora
+        {
+            self.noticias.push_front((a.texto, a.error));
+        }
+    }
+
+    /// Algo que ha pasado sin que se pidiera nada, y que solo se dice una vez: no tapa lo que se
+    /// está diciendo, que puede ser la respuesta a la última tecla.
+    fn noticia(&mut self, texto: String, error: bool) {
+        self.noticias.push_back((texto, error));
+        self.dar_noticias();
+    }
+
+    fn dar_noticias(&mut self) {
+        if self.aviso.is_none()
+            && let Some((texto, error)) = self.noticias.pop_front()
+        {
+            self.aviso = Some(Aviso {
+                noticia: true,
+                ..Aviso::new(texto, error)
+            });
+        }
     }
 
     // ---------- teclado ----------
@@ -1534,6 +1570,34 @@ mod tests {
         assert_eq!(aviso(&app), texto);
         app.aviso.as_mut().unwrap().leido = Instant::now();
         pulsar(&mut app, KeyCode::Down);
+        assert!(app.aviso.is_none());
+    }
+
+    #[tokio::test]
+    async fn las_noticias_esperan_su_turno() {
+        let mut app = app();
+        let pasa_su_tiempo = |app: &mut App| {
+            app.aviso.as_mut().unwrap().hasta = Instant::now();
+            app.tick();
+        };
+        app.avisar("Borrados 2 archivos".into());
+        app.noticia("Ha llegado sin castellano".into(), true);
+        app.noticia("Queda poco espacio".into(), true);
+        app.tick();
+        assert_eq!(aviso(&app), "Borrados 2 archivos");
+        pasa_su_tiempo(&mut app);
+        assert_eq!(aviso(&app), "Ha llegado sin castellano");
+        // Si se hace algo sin que haya dado tiempo a leerla, se vuelve a dar.
+        app.avisar("«Alfa»: nota 8".into());
+        assert_eq!(aviso(&app), "«Alfa»: nota 8");
+        pasa_su_tiempo(&mut app);
+        assert_eq!(aviso(&app), "Ha llegado sin castellano");
+        // Leída, ya no.
+        app.aviso.as_mut().unwrap().leido = Instant::now();
+        app.avisar("«Alfa»: nota 9".into());
+        pasa_su_tiempo(&mut app);
+        assert_eq!(aviso(&app), "Queda poco espacio");
+        pasa_su_tiempo(&mut app);
         assert!(app.aviso.is_none());
     }
 }
