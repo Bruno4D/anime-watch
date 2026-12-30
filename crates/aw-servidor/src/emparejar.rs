@@ -20,6 +20,8 @@ use crate::bd::Bd;
 
 /// Pausa entre búsquedas para respetar el límite de AniList (~30 por minuto).
 const PAUSA: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 2500 });
+/// Lo que ya se sabe se vuelve a mirar sin prisa: puede ser la biblioteca entera.
+const PAUSA_REPASO: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 20_000 });
 /// Volver a intentar las series sin coincidencia pasado este tiempo.
 const REINTENTAR_FALLIDAS: i64 = 7 * 24 * 3600;
 /// Cuánto esperar si AniList no responde; cada vez que vuelve a fallar, el doble.
@@ -75,6 +77,8 @@ enum Tarea {
     Buscar(String, String),
     /// Averiguar episodios y secuela de un anime (para la numeración continua).
     Medio(u64),
+    /// Lo mismo de uno que ya se sabe, por si ha cambiado.
+    Repasar(u64),
 }
 
 pub async fn trabajar(estado: Arc<Estado>) {
@@ -105,11 +109,18 @@ pub async fn trabajar(estado: Arc<Estado>) {
         };
         let r = match &tarea {
             Tarea::Buscar(clave, texto) => buscar(&estado, &cliente, clave, texto).await,
-            Tarea::Medio(id) => medio(&estado, &cliente, *id).await,
+            Tarea::Medio(id) | Tarea::Repasar(id) => medio(&estado, &cliente, *id).await,
         };
         let Err(e) = r else {
             espera = REINTENTO;
             tokio::time::sleep(PAUSA).await;
+            if matches!(tarea, Tarea::Repasar(_)) {
+                // Si llega algo nuevo, va antes.
+                tokio::select! {
+                    _ = estado.aviso_emparejar.notified() => {}
+                    _ = tokio::time::sleep(PAUSA_REPASO) => {}
+                }
+            }
             continue;
         };
         let error = e.downcast_ref::<anilist::Error>();
@@ -127,8 +138,8 @@ pub async fn trabajar(estado: Arc<Estado>) {
     }
 }
 
-/// Lo que falta por consultar, sin repetir: primero los títulos sin identificar y después los
-/// datos de los anime ya vinculados.
+/// Lo que falta por consultar, sin repetir: primero los títulos sin identificar, después los
+/// datos de los anime ya vinculados y, al final, los que pueden haber cambiado.
 fn pendientes(bd: &Bd) -> Result<Vec<Tarea>> {
     let mut v = Vec::new();
     for (clave, texto) in bd.por_emparejar()? {
@@ -139,18 +150,19 @@ fn pendientes(bd: &Bd) -> Result<Vec<Tarea>> {
             v.push(Tarea::Buscar(clave, texto));
         }
     }
-    v.extend(bd.medios_que_faltan()?.into_iter().map(Tarea::Medio));
+    let (faltan, viejos) = bd.medios_por_pedir()?;
+    v.extend(faltan.into_iter().map(Tarea::Medio));
+    v.extend(viejos.into_iter().map(Tarea::Repasar));
     Ok(v)
 }
 
 /// Lo que se enseña de lo pendiente: los títulos por buscar o, mientras solo falten datos de los
-/// ya encontrados, uno (aún pueden cambiar de temporada algún episodio).
+/// ya encontrados, uno (aún pueden cambiar de temporada algún episodio). Repasar los que ya se
+/// saben no se nota.
 fn series_por_buscar(pendientes: &[Tarea]) -> usize {
-    let titulos = pendientes
-        .iter()
-        .filter(|t| matches!(t, Tarea::Buscar(..)))
-        .count();
-    titulos.max(pendientes.len().min(1))
+    let cuantos = |f: fn(&Tarea) -> bool| pendientes.iter().filter(|t| f(t)).count();
+    let titulos = cuantos(|t| matches!(t, Tarea::Buscar(..)));
+    titulos.max(cuantos(|t| matches!(t, Tarea::Medio(_))).min(1))
 }
 
 /// Repite una consulta a AniList mientras el problema sea el límite de peticiones.
@@ -284,9 +296,16 @@ mod tests {
     fn lo_que_se_ensena_de_lo_pendiente() {
         let titulo = |t: &str| Tarea::Buscar(t.into(), t.into());
         assert_eq!(series_por_buscar(&[]), 0);
-        let v = [titulo("a"), titulo("b"), Tarea::Medio(1), Tarea::Medio(2)];
+        let v = [
+            titulo("a"),
+            titulo("b"),
+            Tarea::Medio(1),
+            Tarea::Medio(2),
+            Tarea::Repasar(3),
+        ];
         assert_eq!(series_por_buscar(&v), 2);
         assert_eq!(series_por_buscar(&v[2..]), 1);
+        assert_eq!(series_por_buscar(&v[4..]), 0);
     }
 
     #[test]

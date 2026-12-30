@@ -1,6 +1,6 @@
 //! Base de datos SQLite: archivos, reglas de vinculación y caché de búsquedas en AniList.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -50,15 +50,10 @@ pub struct Busqueda {
     pub fecha: i64,
 }
 
-/// Clave con la que se agrupan los archivos de una misma serie. Los especiales («S00E02») van
-/// aparte: vincular la serie no es vincularlos a ellos, ni al revés.
-pub fn clave(a: &Analisis) -> String {
-    let clave = nombre::normalizar(&a.busqueda());
-    match a.temporada {
-        Some(0) => format!("{clave} season 0"),
-        _ => clave,
-    }
-}
+/// Cada cuánto se vuelven a pedir los datos de un anime que pueden haber cambiado…
+const REPASO_DIARIO: i64 = 24 * 3600;
+/// …y los de los demás: a veces una temporada de 12 acaba teniendo 13.
+const REPASO_MENSUAL: i64 = 30 * 24 * 3600;
 
 fn alcance_texto(a: Alcance) -> &'static str {
     match a {
@@ -387,28 +382,48 @@ impl Bd {
         Ok(filas.filter_map(|f| f.ok()).map(|m| (m.id, m)).collect())
     }
 
-    /// Anime con archivos vinculados de los que aún no se sabe el número de episodios ni la
-    /// secuela (o se consultaron hace tiempo y seguían en emisión sin total conocido).
-    pub fn medios_que_faltan(&self) -> Result<Vec<u64>> {
-        let archivos = self.biblioteca()?;
+    /// Cuántos episodios tiene cada anime, de los que se sabe.
+    pub fn totales(&self) -> Result<HashMap<u64, u32>> {
+        let medios = Self::medios(&self.con())?;
+        let totales = medios.into_iter().map(|(id, m)| (id, m.episodios));
+        Ok(totales.filter_map(|(id, n)| Some((id, n?))).collect())
+    }
+
+    /// Los anime con archivos de los que hay que pedir a AniList cuántos episodios tienen y cuál
+    /// es su secuela: los que faltan y, aparte, los que conviene volver a mirar.
+    pub fn medios_por_pedir(&self) -> Result<(Vec<u64>, Vec<u64>)> {
+        // Con el último episodio que hay de cada uno.
+        let mut ultimos: BTreeMap<u64, u32> = BTreeMap::new();
+        for a in self.biblioteca()? {
+            if let Some(id) = a.media_id {
+                let ultimo = ultimos.entry(id).or_default();
+                *ultimo = a.episodios().map_or(0, |eps| *eps.end()).max(*ultimo);
+            }
+        }
         let con = self.con();
         let mut st = con.prepare("SELECT id, episodios, fecha FROM medios")?;
         let conocidos: HashMap<u64, (Option<u32>, i64)> = st
             .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
             .collect::<Result<_, _>>()?;
-        let mut faltan: Vec<u64> = archivos
-            .iter()
-            .filter_map(|a| a.media_id)
-            .filter(|id| match conocidos.get(id) {
-                None => true,
-                // En emisión sin total: volver a mirar cada día.
-                Some((None, fecha)) => ahora() - fecha > 24 * 3600,
-                Some(_) => false,
-            })
-            .collect();
-        faltan.sort_unstable();
-        faltan.dedup();
-        Ok(faltan)
+        let (mut faltan, mut viejos) = (Vec::new(), Vec::new());
+        for (id, ultimo) in ultimos {
+            let Some(&(total, fecha)) = conocidos.get(&id) else {
+                faltan.push(id);
+                continue;
+            };
+            let dura = match total {
+                // En emisión, sin total.
+                None => REPASO_DIARIO,
+                // Hay episodios de más: habrá cambiado, o se habrá anunciado ya la secuela.
+                Some(total) if ultimo > total => REPASO_DIARIO,
+                Some(_) => REPASO_MENSUAL,
+            };
+            if ahora() - fecha > dura {
+                viejos.push((dura, id));
+            }
+        }
+        viejos.sort_unstable();
+        Ok((faltan, viejos.into_iter().map(|(_, id)| id).collect()))
     }
 
     fn con(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -1120,7 +1135,7 @@ impl AnalisisRuta {
 pub fn analizar_ruta(ruta: &str) -> AnalisisRuta {
     let (carpeta, nombre_archivo) = ruta.rsplit_once('/').unwrap_or(("", ruta));
     let analisis = nombre::analizar(nombre_archivo);
-    let c = clave(&analisis);
+    let c = analisis.clave();
     let (mut clave_carpeta, mut texto_carpeta) = (String::new(), String::new());
     if let Some(dir) = carpeta.rsplit('/').next().filter(|d| !d.is_empty()) {
         let mut a = nombre::analizar(dir);
@@ -1128,7 +1143,7 @@ pub fn analizar_ruta(ruta: &str) -> AnalisisRuta {
         if a.temporada.is_none() {
             a.temporada = analisis.temporada;
         }
-        let cc = clave(&a);
+        let cc = a.clave();
         if !cc.is_empty() && cc != c && !a.extra {
             clave_carpeta = cc;
             texto_carpeta = a.busqueda();
@@ -1258,7 +1273,7 @@ mod tests {
         bd.guardar_busqueda("akagami no shirayuki hime", Some(21058), Some("Akagami S1"))
             .unwrap();
         // Sin datos de episodios todavía: todo a la 1.ª temporada y hay que pedirlos.
-        assert_eq!(bd.medios_que_faltan().unwrap(), [21058]);
+        assert_eq!(bd.medios_por_pedir().unwrap(), (vec![21058], vec![]));
 
         let medio = |id, episodios, secuela| InfoMedio {
             id,
@@ -1268,10 +1283,10 @@ mod tests {
         };
         bd.guardar_medio(&medio(21058, 12, Some(21258))).unwrap();
         // Los episodios 13+ pasan a la secuela, de la que aún no se sabe nada.
-        assert_eq!(bd.medios_que_faltan().unwrap(), [21258]);
+        assert_eq!(bd.medios_por_pedir().unwrap(), (vec![21258], vec![]));
         bd.guardar_medio(&medio(21258, 12, Some(99999))).unwrap();
         bd.guardar_medio(&medio(99999, 12, None)).unwrap();
-        assert!(bd.medios_que_faltan().unwrap().is_empty());
+        assert_eq!(bd.medios_por_pedir().unwrap(), (vec![], vec![]));
 
         let b = bd.biblioteca().unwrap();
         let ep = |n: u32| {
@@ -1284,6 +1299,51 @@ mod tests {
         assert_eq!(ep(25), (99999, 1));
         let ep13 = b.iter().find(|a| a.analisis.episodio == Some(13)).unwrap();
         assert_eq!(ep13.titulo_anime.as_deref(), Some("Akagami 21258"));
+    }
+
+    /// Los datos de un anime se guardaron cuando aún no tenía secuela, o iba a durar menos.
+    #[test]
+    fn los_datos_viejos_se_vuelven_a_pedir() {
+        let bd = Bd::en_memoria().unwrap();
+        let eps: Vec<EnDisco> = (1..=12)
+            .map(|n| disco(&format!("[A] Frieren - {n:02}.mkv")))
+            .collect();
+        bd.sincronizar(&eps).unwrap();
+        bd.guardar_busqueda("frieren", Some(1), Some("Frieren"))
+            .unwrap();
+        let guardar = |id, episodios, secuela, hace_dias: i64| {
+            bd.guardar_medio(&InfoMedio {
+                id,
+                episodios,
+                titulo: "Frieren".into(),
+                secuela,
+            })
+            .unwrap();
+            let fecha = ahora() - hace_dias * 24 * 3600;
+            let sql = "UPDATE medios SET fecha = ?2 WHERE id = ?1";
+            bd.con().execute(sql, params![id, fecha]).unwrap();
+        };
+        let viejos = || {
+            let (faltan, viejos) = bd.medios_por_pedir().unwrap();
+            assert!(faltan.is_empty());
+            viejos
+        };
+        // En emisión sin total, cada día; con él, de vez en cuando.
+        guardar(1, None, None, 2);
+        assert_eq!(viejos(), [1]);
+        guardar(1, Some(12), None, 20);
+        assert!(viejos().is_empty());
+        guardar(1, Some(12), None, 40);
+        assert_eq!(viejos(), [1]);
+        // Llega el 13: o tiene uno más, o ya hay segunda temporada. Se mira enseguida…
+        guardar(1, Some(12), None, 20);
+        bd.sincronizar(&[&eps[..], &[disco("[A] Frieren - 13.mkv")]].concat())
+            .unwrap();
+        assert_eq!(viejos(), [1]);
+        // …pero, si sigue igual, no a todas horas.
+        guardar(1, Some(12), None, 0);
+        assert!(viejos().is_empty());
+        assert_eq!(bd.totales().unwrap(), HashMap::from([(1, 12)]));
     }
 
     #[test]

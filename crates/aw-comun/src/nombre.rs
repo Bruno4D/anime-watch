@@ -49,6 +49,16 @@ impl Analisis {
             _ => self.titulo.clone(),
         }
     }
+
+    /// Clave con la que se agrupan los archivos de una misma serie. Los especiales («S00E02») van
+    /// aparte: vincular la serie no es vincularlos a ellos, ni al revés.
+    pub fn clave(&self) -> String {
+        let clave = normalizar(&self.busqueda());
+        match self.temporada {
+            Some(0) => format!("{clave} season 0"),
+            _ => clave,
+        }
+    }
 }
 
 pub fn es_video(nombre: &str) -> bool {
