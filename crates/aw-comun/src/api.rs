@@ -1,6 +1,7 @@
 //! Tipos de la API HTTP de `aw-servidor`, compartidos con el cliente.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 
@@ -108,6 +109,30 @@ pub struct Biblioteca {
     /// Cuántos episodios tiene cada anime, de los que se sabe.
     #[serde(default)]
     pub totales: HashMap<u64, u32>,
+    /// De qué código es el servidor.
+    #[serde(default)]
+    pub compilacion: Option<Compilacion>,
+}
+
+/// De qué código del servidor es un `aw`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Compilacion {
+    /// La misma si el código es el mismo, se compile donde se compile.
+    pub huella: String,
+    /// Cuándo se compiló (Unix).
+    pub fecha: i64,
+}
+
+impl Compilacion {
+    /// ¿Es de antes que este el servidor que contesta (`Less`), de después o igual?
+    pub fn del_servidor(&self, servidor: Option<&Compilacion>) -> Ordering {
+        match servidor {
+            // Los de antes no lo decían.
+            None => Ordering::Less,
+            Some(s) if s.huella == self.huella => Ordering::Equal,
+            Some(s) => s.fecha.cmp(&self.fecha),
+        }
+    }
 }
 
 /// Espacio de un disco, en bytes.
@@ -589,6 +614,9 @@ pub struct Estado {
     /// Cómo va la búsqueda en nekoBT (None: sin clave, solo se busca en nyaa).
     #[serde(default)]
     pub nekobt: Option<EstadoNekobt>,
+    /// De qué código es el servidor.
+    #[serde(default)]
+    pub compilacion: Option<Compilacion>,
 }
 
 /// Cómo va la búsqueda en nekoBT.
@@ -681,6 +709,22 @@ mod tests {
             descargando: None,
             subs: None,
         }
+    }
+
+    #[test]
+    fn el_servidor_puede_ser_de_antes() {
+        let c = |huella: &str, fecha| Compilacion {
+            huella: huella.into(),
+            fecha,
+        };
+        let este = c("b", 20);
+        // Los que no lo dicen son de antes de que se dijera.
+        assert_eq!(este.del_servidor(None), Ordering::Less);
+        assert_eq!(este.del_servidor(Some(&c("a", 10))), Ordering::Less);
+        assert_eq!(este.del_servidor(Some(&c("c", 30))), Ordering::Greater);
+        // El mismo código, compilado otro día o en otro sitio.
+        assert_eq!(este.del_servidor(Some(&c("b", 10))), Ordering::Equal);
+        assert_eq!(este.del_servidor(Some(&c("b", 30))), Ordering::Equal);
     }
 
     #[test]

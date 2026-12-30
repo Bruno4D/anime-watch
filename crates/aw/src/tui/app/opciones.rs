@@ -731,6 +731,35 @@ mod tests {
     }
 
     #[test]
+    fn dice_si_el_servidor_es_de_antes() {
+        let mut app = app_con_servidor();
+        pulsar(&mut app, KeyCode::F(6));
+        let mut llega = |compilacion| {
+            app.recibir(Mensaje::Biblioteca(Ok(Biblioteca {
+                compilacion,
+                ..biblioteca(vec![])
+            })));
+            pantalla(&mut app, 120, 50)
+        };
+        let nuestra = aw_servidor::compilacion();
+        let otra = |fecha| aw_comun::api::Compilacion {
+            huella: "otra".into(),
+            fecha,
+        };
+        let p = llega(Some(nuestra.clone()));
+        assert!(!p.contains("Versión"), "{p}");
+        for vieja in [None, Some(otra(nuestra.fecha - 1))] {
+            let p = llega(vieja);
+            assert!(p.contains("el servidor es de antes que este aw"), "{p}");
+        }
+        let p = llega(Some(otra(nuestra.fecha + 1)));
+        assert!(p.contains("este aw es de antes que el servidor"), "{p}");
+        // Al actualizarlo, con `aw` abierto, deja de decirlo.
+        let p = llega(Some(nuestra.clone()));
+        assert!(!p.contains("Versión"), "{p}");
+    }
+
+    #[test]
     fn editor_de_teclas() {
         use crate::tui::teclado::{Accion as A, Contexto as C};
         let mut app = app_con_servidor();

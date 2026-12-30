@@ -140,6 +140,10 @@ pub(super) fn dibujar_opciones(f: &mut Frame, app: &mut App, area: Rect) {
         Span::raw(t!("  se cambia con `aw configurar` o `aw vincular`")).dark_gray(),
     ]);
     ajustes.ajuste(t!("Biblioteca"), conexion, false);
+    let local = matches!(app.conexion, Conexion::Local(_));
+    if let Some(aviso) = crate::servidor::aviso_de_version(app.antiguedad_servidor, local) {
+        ajustes.ajuste(t!("Versión"), Line::from(aviso).yellow(), false);
+    }
 
     let marco = marco_ajustes(app, t!(" Opciones "), arriba.width);
     ajustes.dibujar(f, marco, &mut app.opciones.desde, arriba);

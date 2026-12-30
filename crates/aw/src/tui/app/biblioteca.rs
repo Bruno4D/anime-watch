@@ -307,6 +307,8 @@ impl App {
                 self.seguimientos_recibidos(b.seguimientos, b.terminados);
                 self.qbit_interfaz_web = b.qbit_interfaz_web;
                 self.espacio = b.espacio;
+                self.antiguedad_servidor =
+                    aw_servidor::compilacion().del_servidor(b.compilacion.as_ref());
                 self.estado_servidor = EstadoServidor::Conectado;
                 self.espera_servidor = ESPERA_SERVIDOR;
                 self.avisar_sin_castellano();

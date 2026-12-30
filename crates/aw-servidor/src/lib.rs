@@ -29,12 +29,20 @@ use std::sync::atomic::AtomicUsize;
 use anyhow::{Context, Result};
 use tracing::{info, warn};
 
-use aw_comun::api::{Alcance, Rechazo};
+use aw_comun::api::{Alcance, Compilacion, Rechazo};
 use bd::Bd;
 pub use config::{Config, ConfigQbit, generar_token};
 use identificar::Regla;
 pub use nekobt::ConfigNekobt;
 pub use seguridad::ConfigSeguridad;
+
+/// De qué código es el servidor que lleva dentro este programa.
+pub fn compilacion() -> Compilacion {
+    Compilacion {
+        huella: env!("AW_HUELLA").into(),
+        fecha: env!("AW_COMPILADO").parse().unwrap_or_default(),
+    }
+}
 
 pub struct Estado {
     pub config: Config,

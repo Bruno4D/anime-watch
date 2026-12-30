@@ -202,8 +202,11 @@ _version = 1
 "`launchctl %{valor}` falló (%{estado})" = "`launchctl %{valor}` failed (%{estado})"
 
 # servidor.rs
+"el servidor es de antes que este aw: actualízalo, o habrá cosas que no vayan bien" = "the server is older than this aw: update it, or some things won't work properly"
+"el servidor local en marcha es de antes que este aw: cierra los otros aw o reinicia el servicio" = "the local server that is running is older than this aw: close the other aw windows or restart the service"
 "el servidor rechazó el token; revisa [servidor] en config.toml" = "the server rejected the token; check [servidor] in config.toml"
 "el servidor respondió %{status}" = "the server responded %{status}"
+"este aw es de antes que el servidor: conviene actualizarlo" = "this aw is older than the server: better update it"
 "el servidor" = "the server"
 "infohash no válido" = "invalid infohash"
 
@@ -862,6 +865,7 @@ _version = 1
 "Resolución preferida" = "Preferred resolution"
 "Sección al abrir aw" = "Section when aw opens"
 "Sus torrents salen antes en Torrents, en este orden." = "Their torrents come first in Torrents, in this order."
+"Versión" = "Version"
 "automático (%{idioma})" = "automatic (%{idioma})"
 "cambiar el valor (se guarda al momento)" = "change the value (saved instantly)"
 "ninguno" = "none"
@@ -1072,7 +1076,6 @@ _version = 1
 "el servidor anota en AniList como %{usuario}" = "the server records to AniList as %{usuario}"
 "el servidor no puede anotar en AniList: %{error}" = "the server can't record to AniList: %{error}"
 "el servidor no tiene tu sesión de AniList (la web y los enlaces no podrán anotar lo visto)" = "the server doesn't have your AniList session (the web app and links won't be able to record what you watch)"
-"el servidor tiene la versión %{servidor} y este aw la %{aw}: conviene actualizar el más antiguo" = "the server is on version %{servidor} and this aw on %{aw}: better update the older one"
 "enlaces aw://: aún no funcionan en este sistema" = "aw:// links: not supported on this system yet"
 "enlaces aw://: los abre este aw" = "aw:// links: opened by this aw"
 "enlaces aw://: no los abre este aw (el ▶ de la web no funcionará aquí)" = "aw:// links: not opened by this aw (the web app's ▶ won't work here)"

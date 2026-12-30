@@ -47,6 +47,10 @@ async fn sirve_la_biblioteca_en_un_puerto_local() {
     // El espacio del disco de la biblioteca.
     let e = b.espacio.expect("sin espacio");
     assert!(e.total > 0 && e.libre <= e.total, "{e:?}");
+    // De qué código es, para saber si es de antes que el `aw` que le pregunta.
+    let c = b.compilacion.expect("no dice de qué código es");
+    assert_eq!(c, aw_servidor::compilacion());
+    assert!(c.huella.len() == 16 && c.fecha > 1_798_000_000, "{c:?}");
 
     // Al vincular se dice cuántos han cambiado.
     let vincular = async |ruta: &str| {

@@ -34,9 +34,9 @@ Elige tu caso:
 
 Para abrir la web desde cualquier equipo ya conectado: `aw web` (entra sola, sin código).
 
-**Si algo no va**, ejecuta `aw diagnostico`: comprueba la sesión de AniList, el servidor, el
-reproductor y los enlaces de la web, y dice cómo arreglar lo que falle. Cada paso se puede repetir por
-separado con `aw login`, `aw configurar` y `aw vincular`.
+**Si algo no va**, ejecuta `aw diagnostico`: comprueba la sesión de AniList, el servidor (y si es de
+antes que tu aw), el reproductor y los enlaces de la web, y dice cómo arreglar lo que falle. Cada paso
+se puede repetir por separado con `aw login`, `aw configurar` y `aw vincular`.
 
 aw trae su propio cliente de API de AniList. Si prefieres usar uno tuyo, créalo en
 <https://anilist.co/settings/developer> con **Redirect URL** `https://anilist.co/api/v2/oauth/pin`
@@ -187,7 +187,8 @@ sudo systemctl enable --now aw-servidor
 journalctl -u aw-servidor -f            # ver qué va identificando
 ```
 
-Las siguientes veces, el mismo script actualiza el binario y reinicia el servicio. En el
+Las siguientes veces, el mismo script actualiza el binario y reinicia el servicio. Si actualizas
+aw en tu PC y el servidor se queda atrás, lo dicen `aw diagnostico` y Opciones (F6). En el
 servidor se instala el mismo `aw` que en tu PC (`/usr/local/bin/aw`); el servicio sigue
 llamándose `aw-servidor`.
 El servicio está aislado: solo puede escribir en su base de datos y en la carpeta de la

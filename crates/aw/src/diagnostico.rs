@@ -168,13 +168,9 @@ async fn comprobar_servidor(
         version = estado.version,
         n = estado.archivos
     ));
-    let nuestra = env!("CARGO_PKG_VERSION");
-    if !local && estado.version != nuestra {
-        i.aviso(t!(
-            "el servidor tiene la versión %{servidor} y este aw la %{aw}: conviene actualizar el más antiguo",
-            servidor = estado.version,
-            aw = nuestra
-        ));
+    let antiguedad = aw_servidor::compilacion().del_servidor(estado.compilacion.as_ref());
+    if let Some(aviso) = crate::servidor::aviso_de_version(antiguedad, local) {
+        i.aviso(aviso);
     }
     if estado.sin_identificar > 0 {
         i.aviso(plural!(

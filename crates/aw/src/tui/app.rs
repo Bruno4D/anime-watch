@@ -1,6 +1,7 @@
 //! Estado de la interfaz y manejo de teclas.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -324,6 +325,8 @@ pub struct App {
     // Servidor y biblioteca
     servidor: Option<Servidor>,
     pub estado_servidor: EstadoServidor,
+    /// ¿Es de antes que este aw (`Less`)?
+    pub antiguedad_servidor: Ordering,
     pub archivos: Vec<Archivo>,
     /// Cuántos episodios tiene cada anime de la biblioteca, según el servidor.
     totales: HashMap<u64, u32>,
@@ -421,6 +424,7 @@ impl App {
                 EstadoServidor::NoConfigurado
             },
             servidor,
+            antiguedad_servidor: Ordering::Equal,
             archivos: Vec::new(),
             totales: HashMap::new(),
             descargados: HashMap::new(),

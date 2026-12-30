@@ -137,6 +137,7 @@ pub fn biblioteca(archivos: Vec<Archivo>) -> Biblioteca {
         qbit_interfaz_web: true,
         espacio: None,
         totales: Default::default(),
+        compilacion: Some(aw_servidor::compilacion()),
     }
 }
 

@@ -1,5 +1,7 @@
 //! Cliente de la API de `aw-servidor`.
 
+use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -39,6 +41,23 @@ fn rechazo(status: reqwest::StatusCode, cuerpo: &str) -> String {
             t!("el servidor respondió %{status}", status = status).into()
         }
         c => c.to_string(),
+    }
+}
+
+/// Qué decir si el servidor que contesta no es del mismo código que este aw. En `local`, el que
+/// está en marcha es de otro aw o del servicio.
+pub fn aviso_de_version(antiguedad: Ordering, local: bool) -> Option<Cow<'static, str>> {
+    match antiguedad {
+        Ordering::Equal => None,
+        Ordering::Greater => Some(t!(
+            "este aw es de antes que el servidor: conviene actualizarlo"
+        )),
+        Ordering::Less if local => Some(t!(
+            "el servidor local en marcha es de antes que este aw: cierra los otros aw o reinicia el servicio"
+        )),
+        Ordering::Less => Some(t!(
+            "el servidor es de antes que este aw: actualízalo, o habrá cosas que no vayan bien"
+        )),
     }
 }
 
