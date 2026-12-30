@@ -7,8 +7,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use aw_comun::api::{
     Archivo, Biblioteca, Borrar, CodigoVinculacion, Descarga, Dispositivo, PREFIJO_API,
     PREFIJO_VER, PeticionDescarga, PeticionOrganizar, PeticionSesionAnilist, PeticionVinculacion,
-    PlanOrganizar, ResultadoBorrar, ResultadoOrganizar, Seguimiento, SesionAnilist, Vinculado,
-    Vincular, Visto, codificar_ruta,
+    PlanOrganizar, ResultadoBorrar, ResultadoOrganizar, ResultadoVincular, Seguimiento,
+    SesionAnilist, Vinculado, Vincular, Visto, codificar_ruta,
 };
 use aw_comun::nyaa::{Fuente, Resultado};
 use aw_comun::subs::Comprobacion;
@@ -267,8 +267,15 @@ impl Servidor {
             .await
     }
 
-    pub async fn vincular(&self, v: &Vincular) -> Result<()> {
-        self.post_vacio("/vincular", v).await
+    /// None: lo ha hecho, pero no dice a cuántos (un servidor de una versión anterior).
+    pub async fn vincular(&self, v: &Vincular) -> Result<Option<ResultadoVincular>> {
+        let resp = self
+            .enviar(reqwest::Method::POST, "/vincular", Some(v), None)
+            .await?;
+        if resp.status() == reqwest::StatusCode::NO_CONTENT {
+            return Ok(None);
+        }
+        leer(resp).await.map(Some)
     }
 
     /// Sesión de AniList con la que el servidor anota lo visto (None si no tiene).

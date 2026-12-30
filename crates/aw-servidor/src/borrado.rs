@@ -152,7 +152,7 @@ mod tests {
     use serde_json::json;
 
     use crate::Servicio;
-    use crate::bd::Regla;
+    use crate::identificar::Regla;
     use crate::tests::{config, qbit_con};
 
     fn torrent(hash: &str, contenido: &str, progreso: f32) -> serde_json::Value {

@@ -418,9 +418,15 @@ diálogo para vincularlo:
    (sin marcar nada como visto).
 2. Elige a qué se aplica: **todos los archivos con ese título** (también los episodios que se
    descarguen después), **toda la carpeta** con sus subcarpetas (si está en alguna, no suelto en la
-   biblioteca) o **solo ese archivo**. Si la serie sigue numerando
-   desde la temporada anterior (p. ej. `S2 - 25`), escribe el episodio real (1) y se aplicará
-   el desfase a todos.
+   biblioteca) o **solo ese archivo**. Se ve a cuántos afecta, y los que ya estén vinculados a otro
+   anime no se tocan. Si la serie sigue numerando desde la temporada anterior (p. ej. `S2 - 25`),
+   escribe el episodio real (1): el desfase se aplica a los que van detrás, y los de antes se quedan
+   como estaban.
+
+Eso último casi nunca hace falta: con lo que dice AniList de cuántos episodios tiene cada temporada,
+`Serie - 25` pasa solo a ser el 1 de la segunda, y en la carpeta de un lote con varias temporadas cada
+episodio se asigna a la suya. Los episodios que el anime no tiene salen en amarillo: el archivo será
+de otro.
 
 Openings, endings y especiales (`S00E02`, `Serie - 12.5`) salen como «extra»: no son episodios de la
 serie, así que verlos no cambia tu progreso. Un especial que tenga su propia entrada en AniList se

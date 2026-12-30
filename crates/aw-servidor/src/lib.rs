@@ -14,6 +14,7 @@ mod dispositivos;
 mod emparejar;
 mod escaner;
 mod firmas;
+mod identificar;
 mod nekobt;
 mod organizar;
 mod pistas;
@@ -28,9 +29,10 @@ use std::sync::atomic::AtomicUsize;
 use anyhow::{Context, Result};
 use tracing::{info, warn};
 
-use aw_comun::api::Rechazo;
+use aw_comun::api::{Alcance, Rechazo};
 use bd::Bd;
 pub use config::{Config, ConfigQbit, generar_token};
+use identificar::Regla;
 pub use nekobt::ConfigNekobt;
 pub use seguridad::ConfigSeguridad;
 
@@ -123,13 +125,18 @@ impl Estado {
         if let (Some(id), Some(_)) = (p.media_id, &sub)
             && let Ok(rel) = destino.strip_prefix(&self.config.biblioteca)
         {
-            self.bd.guardar_regla(&bd::Regla {
-                alcance: aw_comun::api::Alcance::Carpeta,
-                valor: rel.to_string_lossy().replace('\\', "/"),
-                media_id: Some(id),
-                titulo: p.titulo_anime.clone(),
-                desfase: 0,
-            })?;
+            let carpeta = rel.to_string_lossy().replace('\\', "/");
+            // Si ya era suya se deja como está: puede contar los episodios de otra forma.
+            let anterior = self.bd.regla_de_carpeta(&carpeta)?;
+            if anterior.is_none_or(|r| r.media_id != Some(id)) {
+                self.bd.guardar_regla(&Regla {
+                    alcance: Alcance::Carpeta,
+                    valor: carpeta,
+                    media_id: Some(id),
+                    titulo: p.titulo_anime.clone(),
+                    desfase: 0,
+                })?;
+            }
             self.aviso_emparejar.notify_one();
         }
         Ok(())
@@ -346,6 +353,36 @@ pub(crate) mod tests {
         let (r, pedido) = descargar(t, archivos).await;
         r.unwrap();
         assert_eq!(pedido, ["add en pausa", "prio 0%7C2&priority=0", "start"]);
+    }
+
+    /// Lo que se descarga para un anime es suyo, pero no cambia cómo se cuentan sus episodios.
+    #[tokio::test]
+    async fn la_carpeta_de_lo_descargado_es_del_anime() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = config(dir.path());
+        c.qbittorrent.url = qbit_simulado(json!([])).await.0;
+        c.nyaa = Some(pruebas::nyaa(pruebas::suelto("01.mkv", 9 * MB)).await);
+        let estado = Servicio::abrir(c).unwrap().estado;
+        let descargar = async |id| {
+            let peticion = PeticionDescarga {
+                url_torrent: "https://nyaa.si/download/1.torrent".into(),
+                carpeta: Some("Serie".into()),
+                media_id: Some(id),
+                titulo_anime: Some("Serie".into()),
+            };
+            estado.descargar(&peticion).await.unwrap();
+            let regla = estado.bd.regla_de_carpeta("Serie").unwrap().unwrap();
+            (regla.media_id, regla.desfase)
+        };
+        assert_eq!(descargar(2).await, (Some(2), 0));
+        let regla = estado.bd.regla_de_carpeta("Serie").unwrap().unwrap();
+        let desde_la_13 = Regla {
+            desfase: -12,
+            ..regla
+        };
+        estado.bd.guardar_regla(&desde_la_13).unwrap();
+        assert_eq!(descargar(2).await, (Some(2), -12));
+        assert_eq!(descargar(3).await, (Some(3), 0));
     }
 
     #[tokio::test]

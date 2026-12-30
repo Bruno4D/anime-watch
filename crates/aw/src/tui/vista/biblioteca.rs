@@ -147,10 +147,8 @@ fn detalle_de(app: &App, a: Option<&Archivo>) -> Vec<Line<'static>> {
     let an = &a.analisis;
     let mut datos: Vec<Span> =
         vec![t!("título detectado «%{busqueda}»", busqueda = an.busqueda()).into()];
-    match a.origen {
-        Some(Origen::Automatico) => datos.push(t!("vinculado por el título").into()),
-        Some(Origen::Regla) if !a.ignorado => datos.push(t!("vinculado a mano").into()),
-        _ => {}
+    if a.origen == Some(Origen::Automatico) {
+        datos.push(t!("vinculado por el título").into());
     }
     datos.extend(episodio_de(app, a));
     if let Some(g) = &an.grupo {
@@ -348,12 +346,16 @@ pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App, v: &mut Vinculo) {
 
             let ruta = &v.archivo.ruta;
             let descripcion = |a: Alcance| match a {
-                Alcance::Titulo => t!("también los que lleguen después"),
-                Alcance::Carpeta => t!(
-                    "«%{carpeta}» y sus subcarpetas",
+                Alcance::Titulo => plural!(
+                    "%{n} archivo(s), y los que lleguen después",
+                    n = v.cuantos(a, &app.archivos)
+                ),
+                Alcance::Carpeta => plural!(
+                    "%{n} archivo(s): «%{carpeta}» y sus subcarpetas",
+                    n = v.cuantos(a, &app.archivos),
                     carpeta = aw_comun::api::carpeta_de(ruta)
                 ),
-                Alcance::Archivo => "".into(),
+                Alcance::Archivo => String::new(),
             };
             let elegido = v.alcance.selected();
             let alcances = v.alcances().into_iter().enumerate().map(|(i, a)| {

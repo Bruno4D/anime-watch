@@ -1,6 +1,6 @@
 //! Base de datos SQLite: archivos, reglas de vinculación y caché de búsquedas en AniList.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -8,10 +8,14 @@ use anyhow::{Context, Result};
 use aw_comun::ahora;
 use aw_comun::anilist::InfoMedio;
 use aw_comun::api::{
-    Alcance, Archivo, Dispositivo, EstadoRevision, MotivoFin, Origen, Seguimiento, Terminado,
+    Alcance, Archivo, Dispositivo, EstadoRevision, MotivoFin, ResultadoVincular, Seguimiento,
+    Terminado, Vincular,
 };
-use aw_comun::nombre::{self, Analisis};
 use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::identificar::{
+    self, Base, Fila, Identificado, Identificador, Regla, VERSION_ANALISIS, analizar_ruta,
+};
 
 pub struct Bd(Mutex<Connection>);
 
@@ -21,25 +25,6 @@ pub struct EnDisco {
     pub ruta: String,
     pub tamaño: u64,
     pub modificado: i64,
-}
-
-#[derive(Debug, Clone)]
-pub struct Regla {
-    pub alcance: Alcance,
-    pub valor: String,
-    pub media_id: Option<u64>,
-    pub titulo: Option<String>,
-    pub desfase: i32,
-}
-
-/// Identificación de un archivo antes de pasar los episodios de más a la secuela: lo que hay
-/// que conservar en una regla si el archivo cambia de sitio.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Base {
-    pub media_id: Option<u64>,
-    pub titulo: Option<String>,
-    pub desfase: i32,
-    pub ignorado: bool,
 }
 
 /// Resultado guardado de buscar una clave en AniList (`media_id` None = sin coincidencia clara).
@@ -252,7 +237,7 @@ impl Bd {
         for (ruta, clave_anterior) in &archivos {
             let a = analizar_ruta(ruta);
             // Lo que vinculaste por el título vale para el título como se lee ahora.
-            if a.clave != *clave_anterior && !a.analisis.extra {
+            if a.clave != *clave_anterior && !a.clave.is_empty() && !a.analisis.extra {
                 tx.execute(
                     "INSERT OR IGNORE INTO reglas (alcance, valor, media_id, titulo, desfase, creada)
                      SELECT alcance, ?2, media_id, titulo, desfase, creada FROM reglas
@@ -280,22 +265,22 @@ impl Bd {
         Ok(true)
     }
 
-    /// Series (archivo y carpeta) de los archivos sin resolver, para buscarlas en AniList.
+    /// Los títulos (del archivo y de su carpeta) que hay que buscar en AniList: los de lo que no se
+    /// sabe de qué anime es y los de lo que puede no ser del de su carpeta.
     pub fn por_emparejar(&self) -> Result<Vec<(String, String)>> {
-        let rutas: Vec<String> = self
-            .biblioteca()?
-            .into_iter()
-            .filter(|a| a.sin_identificar())
-            .map(|a| a.ruta)
-            .collect();
-        let mut vistas = std::collections::HashSet::new();
+        let mut vistas = HashSet::new();
         let mut v = Vec::new();
-        for ruta in rutas {
-            for par in analizar_ruta(&ruta).busquedas() {
-                if vistas.insert(par.0.clone()) {
-                    v.push(par);
-                }
+        for i in identificados(&self.con())? {
+            let sin_identificar = i.archivo.sin_identificar();
+            if !sin_identificar && !i.falta_su_titulo {
+                continue;
             }
+            let mut pares = analizar_ruta(&i.archivo.ruta).busquedas();
+            if !sin_identificar {
+                // De qué anime es su carpeta ya se sabe.
+                pares.truncate(1);
+            }
+            v.extend(pares.into_iter().filter(|p| vistas.insert(p.0.clone())));
         }
         Ok(v)
     }
@@ -369,22 +354,9 @@ impl Bd {
         Ok(())
     }
 
-    fn medios(con: &Connection) -> Result<HashMap<u64, InfoMedio>> {
-        let mut st = con.prepare("SELECT id, episodios, titulo, secuela FROM medios")?;
-        let filas = st.query_map([], |r| {
-            Ok(InfoMedio {
-                id: r.get(0)?,
-                episodios: r.get(1)?,
-                titulo: r.get(2)?,
-                secuela: r.get(3)?,
-            })
-        })?;
-        Ok(filas.filter_map(|f| f.ok()).map(|m| (m.id, m)).collect())
-    }
-
     /// Cuántos episodios tiene cada anime, de los que se sabe.
     pub fn totales(&self) -> Result<HashMap<u64, u32>> {
-        let medios = Self::medios(&self.con())?;
+        let medios = medios(&self.con())?;
         let totales = medios.into_iter().map(|(id, m)| (id, m.episodios));
         Ok(totales.filter_map(|(id, n)| Some((id, n?))).collect())
     }
@@ -393,14 +365,18 @@ impl Bd {
     /// es su secuela: los que faltan y, aparte, los que conviene volver a mirar.
     pub fn medios_por_pedir(&self) -> Result<(Vec<u64>, Vec<u64>)> {
         // Con el último episodio que hay de cada uno.
+        let con = self.con();
         let mut ultimos: BTreeMap<u64, u32> = BTreeMap::new();
-        for a in self.biblioteca()? {
-            if let Some(id) = a.media_id {
+        for i in identificados(&con)? {
+            for id in i.depende_de {
+                ultimos.entry(id).or_default();
+            }
+            if let Some(id) = i.archivo.media_id {
                 let ultimo = ultimos.entry(id).or_default();
-                *ultimo = a.episodios().map_or(0, |eps| *eps.end()).max(*ultimo);
+                let suyo = i.archivo.episodios().map_or(0, |eps| *eps.end());
+                *ultimo = suyo.max(*ultimo);
             }
         }
-        let con = self.con();
         let mut st = con.prepare("SELECT id, episodios, fecha FROM medios")?;
         let conocidos: HashMap<u64, (Option<u32>, i64)> = st
             .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
@@ -475,6 +451,32 @@ impl Bd {
         insertar_regla(&self.con(), r)
     }
 
+    /// Guarda lo que el usuario dice de un archivo y de los demás a los que alcance (ver
+    /// `identificar::vincular`). None si no hay tal archivo.
+    pub fn vincular(&self, v: &Vincular) -> Result<Option<ResultadoVincular>> {
+        let mut con = self.con();
+        let tx = con.transaction()?;
+        let antes = identificados(&tx)?;
+        let Some(cambio) = identificar::vincular(&antes, &reglas(&tx)?, v) else {
+            return Ok(None);
+        };
+        for r in &cambio.borrar {
+            tx.execute(
+                "DELETE FROM reglas WHERE alcance = ?1 AND valor = ?2",
+                [alcance_texto(r.alcance), &r.valor],
+            )?;
+        }
+        for r in &cambio.guardar {
+            insertar_regla(&tx, r)?;
+        }
+        let ahora = identificados(&tx)?;
+        tx.commit()?;
+        Ok(Some(ResultadoVincular {
+            cambiados: cambio.cambiados(&antes, &ahora),
+            aparte: cambio.aparte,
+        }))
+    }
+
     /// Tras mover un archivo: su regla de archivo pasa a la ruta nueva con la identificación
     /// que tenía, y su análisis de subtítulos también.
     pub fn archivo_movido(&self, desde: &str, hasta: &str, base: &Base) -> Result<()> {
@@ -484,17 +486,8 @@ impl Bd {
             "DELETE FROM reglas WHERE alcance = 'archivo' AND valor = ?1",
             [desde],
         )?;
-        if base.media_id.is_some() || base.ignorado {
-            insertar_regla(
-                &tx,
-                &Regla {
-                    alcance: Alcance::Archivo,
-                    valor: hasta.to_string(),
-                    media_id: base.media_id,
-                    titulo: base.titulo.clone(),
-                    desfase: base.desfase,
-                },
-            )?;
+        if let Some(regla) = base.regla(hasta) {
+            insertar_regla(&tx, &regla)?;
         }
         tx.execute(
             "UPDATE OR REPLACE pistas SET ruta = ?2 WHERE ruta = ?1",
@@ -504,12 +497,10 @@ impl Bd {
         Ok(())
     }
 
-    /// ¿Hay ya una regla para esa carpeta?
-    pub fn hay_regla_carpeta(&self, carpeta: &str) -> Result<bool> {
-        Ok(self
-            .con()
-            .prepare("SELECT 1 FROM reglas WHERE alcance = 'carpeta' AND valor = ?1")?
-            .exists([carpeta])?)
+    /// Lo que se ha dicho de una carpeta, si se ha dicho algo.
+    pub fn regla_de_carpeta(&self, carpeta: &str) -> Result<Option<Regla>> {
+        let mut reglas = reglas(&self.con())?.into_iter();
+        Ok(reglas.find(|r| r.cual() == (Alcance::Carpeta, carpeta)))
     }
 
     pub fn busqueda(&self, clave: &str) -> Result<Option<Busqueda>> {
@@ -554,114 +545,8 @@ impl Bd {
 
     /// La biblioteca con la identificación base de cada archivo (ver `Base`).
     pub fn biblioteca_con_base(&self) -> Result<Vec<(Archivo, Base)>> {
-        let con = self.con();
-        let reglas: Vec<Regla> = {
-            let mut st =
-                con.prepare("SELECT alcance, valor, media_id, titulo, desfase FROM reglas")?;
-            st.query_map([], |r| {
-                let alcance: String = r.get(0)?;
-                Ok((alcance, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-            })?
-            .filter_map(|r| r.ok())
-            .filter_map(|(a, valor, media_id, titulo, desfase)| {
-                Some(Regla {
-                    alcance: alcance_desde(&a)?,
-                    valor,
-                    media_id,
-                    titulo,
-                    desfase,
-                })
-            })
-            .collect()
-        };
-        let medios = Self::medios(&con)?;
-        // Subtítulos analizados con ffprobe (válidos si el archivo no ha cambiado).
-        let pistas: HashMap<String, (u64, i64, String)> = {
-            let mut st = con.prepare("SELECT ruta, tamano, modificado, json FROM pistas")?;
-            st.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))?
-                .collect::<Result<_, _>>()?
-        };
-        let busquedas: HashMap<String, (u64, Option<String>)> = {
-            let mut st = con.prepare(
-                "SELECT clave, media_id, titulo FROM busquedas WHERE media_id IS NOT NULL",
-            )?;
-            st.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
-                .collect::<Result<_, _>>()?
-        };
-        let mut st = con.prepare(
-            "SELECT ruta, tamano, modificado, analisis, clave, clave_carpeta
-             FROM archivos ORDER BY ruta",
-        )?;
-        let filas = st.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, u64>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, String>(5)?,
-            ))
-        })?;
-        let mut archivos = Vec::new();
-        for fila in filas {
-            let (ruta, tamaño, modificado, analisis, clave, clave_carpeta) = fila?;
-            let analisis: Analisis = serde_json::from_str(&analisis).unwrap_or_default();
-            let mut archivo = Archivo {
-                ruta,
-                tamaño,
-                modificado,
-                analisis,
-                media_id: None,
-                titulo_anime: None,
-                episodio: None,
-                origen: None,
-                ignorado: false,
-                descargando: None,
-                subs: None,
-            };
-            let mut desfase = 0;
-            if let Some(regla) = regla_para(&reglas, &archivo.ruta, &clave) {
-                desfase = regla.desfase;
-                archivo.origen = Some(Origen::Regla);
-                archivo.media_id = regla.media_id;
-                archivo.titulo_anime = regla.titulo.clone();
-                archivo.ignorado = regla.media_id.is_none();
-                // En la carpeta de una serie, el episodio de un especial no es de la serie.
-                let ajeno = archivo.analisis.extra && regla.alcance == Alcance::Carpeta;
-                archivo.episodio = archivo
-                    .analisis
-                    .episodio
-                    .filter(|_| !archivo.ignorado && !ajeno)
-                    .and_then(|e| u32::try_from(i64::from(e) + i64::from(regla.desfase)).ok())
-                    .filter(|&e| e > 0);
-            } else if archivo.analisis.extra {
-                // Openings, endings, especiales…: ignorados sin necesidad de regla.
-                archivo.ignorado = true;
-            } else if let Some((id, titulo)) = busquedas
-                .get(&clave)
-                .or_else(|| busquedas.get(&clave_carpeta))
-            {
-                archivo.origen = Some(Origen::Automatico);
-                archivo.media_id = Some(*id);
-                archivo.titulo_anime = titulo.clone();
-                archivo.episodio = archivo.analisis.episodio;
-            }
-            let base = Base {
-                media_id: archivo.media_id,
-                titulo: archivo.titulo_anime.clone(),
-                desfase,
-                ignorado: archivo.ignorado,
-            };
-            pasar_a_secuela(&mut archivo, &medios);
-            if let Some((t, m, json)) = pistas.get(&archivo.ruta)
-                && (*t, *m) == (archivo.tamaño, archivo.modificado)
-            {
-                archivo.subs = serde_json::from_str(json).ok();
-            }
-            archivos.push((archivo, base));
-        }
-        numerar_los_de_uno(&mut archivos, &medios);
-        Ok(archivos)
+        let identificados = identificados(&self.con())?.into_iter();
+        Ok(identificados.map(|i| (i.archivo, i.base)).collect())
     }
 
     /// Archivos cuyos subtítulos no se han analizado (o que han cambiado desde entonces).
@@ -1048,137 +933,94 @@ fn solo_configuracion(s: &Seguimiento) -> Seguimiento {
     }
 }
 
-/// Numeración continua entre temporadas (p. ej. Erai-raws «01 ~ 24» con el título de la 1.ª):
-/// si el episodio pasa del total del anime, corresponde a su secuela. Se repite para series
-/// con más de dos temporadas.
-fn pasar_a_secuela(archivo: &mut Archivo, medios: &HashMap<u64, InfoMedio>) {
-    for _ in 0..10 {
-        let (Some(id), Some(ep)) = (archivo.media_id, archivo.episodio) else {
-            return;
-        };
-        let Some(InfoMedio {
-            episodios: Some(total),
-            secuela: Some(secuela),
-            ..
-        }) = medios.get(&id)
-        else {
-            return;
-        };
-        if ep <= *total || *total == 0 {
-            return;
-        }
-        archivo.media_id = Some(*secuela);
-        archivo.episodio = Some(ep - total);
-        archivo.titulo_anime = medios.get(secuela).map(|m| m.titulo.clone());
-    }
+fn medios(con: &Connection) -> Result<HashMap<u64, InfoMedio>> {
+    let mut st = con.prepare("SELECT id, episodios, titulo, secuela FROM medios")?;
+    let filas = st.query_map([], |r| {
+        Ok(InfoMedio {
+            id: r.get(0)?,
+            episodios: r.get(1)?,
+            titulo: r.get(2)?,
+            secuela: r.get(3)?,
+        })
+    })?;
+    Ok(filas.filter_map(|f| f.ok()).map(|m| (m.id, m)).collect())
 }
 
-/// Las películas y los especiales de un solo episodio no llevan número en el nombre: su episodio 1
-/// es el archivo más grande, y los que se llamen como él. (Lo demás serán extras de la edición.)
-fn numerar_los_de_uno(archivos: &mut [(Archivo, Base)], medios: &HashMap<u64, InfoMedio>) {
-    let de_uno = |id: &u64| medios.get(id).is_some_and(|m| m.episodios == Some(1));
-    // De cada anime, el mayor de los que no tienen número (None: ya hay uno que sí).
-    let mut mayores: HashMap<u64, Option<(u64, String)>> = HashMap::new();
-    for (a, _) in archivos.iter().filter(|(a, _)| !a.analisis.extra) {
-        let Some(id) = a.media_id.filter(de_uno) else {
-            continue;
+fn reglas(con: &Connection) -> Result<Vec<Regla>> {
+    let mut st = con.prepare("SELECT alcance, valor, media_id, titulo, desfase FROM reglas")?;
+    let filas = st.query_map([], |r| {
+        let alcance: String = r.get(0)?;
+        let regla = |alcance| -> rusqlite::Result<Regla> {
+            Ok(Regla {
+                alcance,
+                valor: r.get(1)?,
+                media_id: r.get(2)?,
+                titulo: r.get(3)?,
+                desfase: r.get(4)?,
+            })
         };
-        let este = (a.tamaño, nombre::normalizar(&a.analisis.titulo));
-        mayores
-            .entry(id)
-            .and_modify(|m| *m = m.take().map(|m| m.max(este.clone())))
-            .or_insert(Some(este));
-        if a.episodio.is_some() {
-            mayores.insert(id, None);
-        }
-    }
-    for (a, _) in archivos.iter_mut().filter(|(a, _)| !a.analisis.extra) {
-        let mayor = a.media_id.and_then(|id| mayores.get(&id)?.as_ref());
-        if mayor.is_some_and(|(_, titulo)| *titulo == nombre::normalizar(&a.analisis.titulo)) {
-            a.episodio = Some(1);
-        }
-    }
+        alcance_desde(&alcance).map(regla).transpose()
+    })?;
+    // Las de un alcance que no se conoce (de una versión posterior) no cuentan.
+    Ok(filas
+        .filter_map(Result::transpose)
+        .collect::<Result<_, _>>()?)
 }
 
-/// Cambiar al modificar el análisis de nombres: fuerza a reanalizar la biblioteca al arrancar.
-const VERSION_ANALISIS: &str = "4";
+/// Todos los archivos, por orden, cada uno con lo que se ha decidido de él.
+fn identificados(con: &Connection) -> Result<Vec<Identificado>> {
+    let mut st =
+        con.prepare("SELECT clave, media_id, titulo FROM busquedas WHERE media_id IS NOT NULL")?;
+    let busquedas = st.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
+    let identificador = Identificador {
+        reglas: reglas(con)?,
+        busquedas: busquedas.collect::<Result<_, _>>()?,
+        medios: medios(con)?,
+    };
+    // Subtítulos analizados con ffprobe (válidos si el archivo no ha cambiado).
+    let mut st = con.prepare("SELECT ruta, tamano, modificado, json FROM pistas")?;
+    let pistas = st.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))?;
+    let pistas: HashMap<String, (u64, i64, String)> = pistas.collect::<Result<_, _>>()?;
+    let mut st = con.prepare(
+        "SELECT ruta, tamano, modificado, analisis, clave, clave_carpeta
+         FROM archivos ORDER BY ruta",
+    )?;
+    let filas = st.query_map([], |r| {
+        let (ruta, tamaño, modificado): (String, _, _) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        let subs = pistas
+            .get(&ruta)
+            .filter(|(t, m, _)| (*t, *m) == (tamaño, modificado))
+            .and_then(|(_, _, json)| serde_json::from_str(json).ok());
+        Ok(Fila {
+            archivo: Archivo {
+                ruta,
+                tamaño,
+                modificado,
+                analisis: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default(),
+                media_id: None,
+                titulo_anime: None,
+                episodio: None,
+                origen: None,
+                ignorado: false,
+                descargando: None,
+                subs,
+            },
+            clave: r.get(4)?,
+            clave_carpeta: r.get(5)?,
+        })
+    })?;
+    Ok(identificador.identificar(filas.collect::<Result<_, _>>()?))
+}
 
 /// Cambiar al modificar `nyaa::subs_por_pagina` o `pistas::clasificar`: borra las
 /// comprobaciones guardadas. (5: «ESP» y «Sub_Esp» son español.)
 const VERSION_COMPROBACIONES: &str = "5";
 
-/// Resultado de analizar la ruta de un archivo.
-pub struct AnalisisRuta {
-    pub analisis: Analisis,
-    pub clave: String,
-    /// Clave del título de la carpeta que lo contiene ("" si no hay carpeta o no aporta nada).
-    pub clave_carpeta: String,
-    texto_carpeta: String,
-}
-
-impl AnalisisRuta {
-    /// Pares (clave, texto) que hay que buscar en AniList para este archivo.
-    pub fn busquedas(&self) -> Vec<(String, String)> {
-        if self.analisis.extra {
-            return Vec::new();
-        }
-        let mut v = vec![(self.clave.clone(), self.analisis.busqueda())];
-        if !self.clave_carpeta.is_empty() {
-            v.push((self.clave_carpeta.clone(), self.texto_carpeta.clone()));
-        }
-        v
-    }
-}
-
-/// Analiza el nombre del archivo y, como alternativa, el de su carpeta
-/// (p. ej. «KiseKoi - S02E01.mkv» dentro de «Sono Bisque Doll wa Koi o Suru (Season 02)»).
-pub fn analizar_ruta(ruta: &str) -> AnalisisRuta {
-    let (carpeta, nombre_archivo) = ruta.rsplit_once('/').unwrap_or(("", ruta));
-    let analisis = nombre::analizar(nombre_archivo);
-    let c = analisis.clave();
-    let (mut clave_carpeta, mut texto_carpeta) = (String::new(), String::new());
-    if let Some(dir) = carpeta.rsplit('/').next().filter(|d| !d.is_empty()) {
-        let mut a = nombre::analizar(dir);
-        // Si el archivo indica la temporada (S02E01), vale también para la carpeta.
-        if a.temporada.is_none() {
-            a.temporada = analisis.temporada;
-        }
-        let cc = a.clave();
-        if !cc.is_empty() && cc != c && !a.extra {
-            clave_carpeta = cc;
-            texto_carpeta = a.busqueda();
-        }
-    }
-    AnalisisRuta {
-        analisis,
-        clave: c,
-        clave_carpeta,
-        texto_carpeta,
-    }
-}
-
-/// Regla aplicable a un archivo: la de archivo gana a la de título, y esta a la de carpeta
-/// (entre carpetas, la más profunda).
-fn regla_para<'a>(reglas: &'a [Regla], ruta: &str, clave: &str) -> Option<&'a Regla> {
-    let por = |alcance: Alcance, valor: &str| {
-        reglas
-            .iter()
-            .find(|r| r.alcance == alcance && r.valor == valor)
-    };
-    por(Alcance::Archivo, ruta)
-        .or_else(|| por(Alcance::Titulo, clave))
-        .or_else(|| {
-            reglas
-                .iter()
-                .filter(|r| r.alcance == Alcance::Carpeta)
-                .filter(|r| r.valor.is_empty() || ruta.starts_with(&format!("{}/", r.valor)))
-                .max_by_key(|r| r.valor.len())
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aw_comun::api::Origen;
+    use aw_comun::nombre;
     use aw_comun::subs::Exigencia;
 
     fn disco(ruta: &str) -> EnDisco {

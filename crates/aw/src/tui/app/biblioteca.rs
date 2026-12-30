@@ -1,7 +1,7 @@
 //! Sección «Biblioteca»: archivos del servidor y diálogo para vincularlos a un anime.
 
 use aw_comun::anilist::Titulo;
-use aw_comun::api::{Alcance, Vincular};
+use aw_comun::api::{Alcance, ResultadoVincular, Vincular};
 
 use super::busqueda::{ESPERA_BUSQUEDA, Vuelta};
 use super::orden::OrdenBiblioteca;
@@ -98,6 +98,8 @@ fn datos_del_candidato(
 
 pub struct Vinculo {
     pub archivo: Archivo,
+    /// Las rutas de los que se llaman igual, con la suya. Vacío si su nombre no dice el título.
+    iguales: HashSet<String>,
     pub paso: PasoVinculo,
     pub consulta: Campo,
     pub candidatos: Vec<Candidato>,
@@ -118,11 +120,37 @@ pub struct Vinculo {
 impl Vinculo {
     /// A qué se puede aplicar. Un archivo suelto no tiene carpeta: sería toda la biblioteca.
     pub fn alcances(&self) -> Vec<Alcance> {
-        let suelto = aw_comun::api::carpeta_de(&self.archivo.ruta).is_empty();
-        let todos = Alcance::TODOS.into_iter();
-        todos
-            .filter(|&a| !(suelto && a == Alcance::Carpeta))
-            .collect()
+        let se_puede = |a: &Alcance| match a {
+            Alcance::Titulo => !self.iguales.is_empty(),
+            Alcance::Carpeta => !self.archivo.carpeta().is_empty(),
+            Alcance::Archivo => true,
+        };
+        Alcance::TODOS.into_iter().filter(se_puede).collect()
+    }
+
+    /// Los archivos a los que se aplicaría. Si «- 13» va a ser el episodio 1, los de antes no
+    /// entran: son de otro anime.
+    fn alcanzados<'a>(
+        &self,
+        alcance: Alcance,
+        archivos: &'a [Archivo],
+    ) -> impl Iterator<Item = &'a Archivo> {
+        let (este, desfase) = (&self.archivo.ruta, self.desfase());
+        let carpeta = format!("{}/", self.archivo.carpeta());
+        archivos.iter().filter(move |a| {
+            let toca = match alcance {
+                Alcance::Titulo => self.iguales.contains(&a.ruta),
+                Alcance::Carpeta => a.ruta.starts_with(&carpeta),
+                Alcance::Archivo => false,
+            };
+            let an = &a.analisis;
+            let cuenta = an.episodio.is_none() || an.episodio_con(desfase).is_some();
+            a.ruta == *este || (toca && cuenta)
+        })
+    }
+
+    pub fn cuantos(&self, alcance: Alcance, archivos: &[Archivo]) -> usize {
+        self.alcanzados(alcance, archivos).count()
     }
 
     pub fn elegido(&self) -> Option<&Candidato> {
@@ -153,18 +181,14 @@ impl Vinculo {
     pub fn se_pasan(&self, archivos: &[Archivo]) -> Option<(usize, u32)> {
         let total = self.elegido()?.episodios.filter(|&n| n > 0)?;
         let (alcance, desfase) = (self.alcance_elegido(), i64::from(self.desfase()));
-        let (este, clave) = (&self.archivo, self.archivo.analisis.clave());
-        let carpeta = format!("{}/", este.carpeta());
         let se_pasa = |a: &&Archivo| {
             let ultimo = a.analisis.episodio_fin.or(a.analisis.episodio);
             ultimo.is_some_and(|ep| i64::from(ep) + desfase > i64::from(total))
         };
-        let se_aplica = |a: &&Archivo| match alcance {
-            Alcance::Titulo => a.analisis.clave() == clave,
-            Alcance::Carpeta => a.ruta.starts_with(&carpeta) && !a.analisis.extra,
-            Alcance::Archivo => a.ruta == este.ruta,
-        };
-        let cuantos = archivos.iter().filter(se_pasa).filter(se_aplica).count();
+        // El número de un extra no es el de un episodio, salvo que se diga de él.
+        let cuenta = |a: &&Archivo| alcance != Alcance::Carpeta || !a.analisis.extra;
+        let alcanzados = self.alcanzados(alcance, archivos).filter(cuenta);
+        let cuantos = alcanzados.filter(se_pasa).count();
         (cuantos > 0).then_some((cuantos, total))
     }
 
@@ -399,14 +423,35 @@ impl App {
         }
     }
 
-    pub(super) fn vinculado(&mut self, r: Result<(), String>) {
-        match r {
-            Ok(()) => {
-                self.avisar(t!("Vinculado").into());
-                self.refrescar_biblioteca();
-            }
-            Err(e) => self.avisar_error(t!("No se pudo vincular: %{e}", e = e).into()),
+    /// Con el título del anime elegido (None: se han ignorado).
+    pub(super) fn vinculado(
+        &mut self,
+        titulo: Option<String>,
+        r: Result<Option<ResultadoVincular>, String>,
+    ) {
+        let r = match r {
+            Ok(r) => r,
+            Err(e) => return self.avisar_error(t!("No se pudo vincular: %{e}", e = e).into()),
+        };
+        let mut texto = match (r.map(|r| r.cambiados), titulo) {
+            // Un servidor de una versión anterior no dice cuántos.
+            (None, _) => t!("Vinculado").into(),
+            (Some(0), _) => t!("No ha cambiado nada: ya estaba así").into(),
+            (Some(n), None) => plural!("Ignorado(s) %{n} archivo(s)", n = n),
+            (Some(n), Some(titulo)) => plural!(
+                "Vinculado(s) %{n} archivo(s) a «%{titulo}»",
+                n = n,
+                titulo = titulo
+            ),
+        };
+        if let Some(n) = r.map(|r| r.aparte).filter(|&n| n > 0) {
+            texto.push_str(&plural!(
+                ". Y %{n} más está(n) vinculado(s) a otro anime: no se toca(n)",
+                n = n
+            ));
         }
+        self.avisar(texto);
+        self.refrescar_biblioteca();
     }
 
     fn buscar_en_anilist(&mut self, v: &mut Vinculo) {
@@ -550,8 +595,13 @@ impl App {
             .or(archivo.analisis.episodio)
             .map(|e| e.to_string())
             .unwrap_or_default();
+        let clave = archivo.analisis.clave();
+        let se_llama_igual = |a: &&Archivo| !clave.is_empty() && a.analisis.clave() == clave;
+        let iguales = self.archivos.iter().filter(se_llama_igual);
+        let iguales = iguales.map(|a| a.ruta.clone()).collect();
         let mut v = Box::new(Vinculo {
             archivo,
+            iguales,
             paso: PasoVinculo::Buscar,
             consulta: Campo::con_valor(consulta),
             candidatos: Vec::new(),
@@ -579,9 +629,10 @@ impl App {
             titulo_anime: c.media_id.map(|_| c.preferido.clone()),
             desfase: v.desfase(),
         };
+        let titulo = c.media_id.map(|_| c.titulo.clone());
         self.al_servidor(
             move |s| async move { s.vincular(&peticion).await },
-            Mensaje::Vinculado,
+            |r| Mensaje::Vinculado(titulo, r),
         );
     }
 
@@ -904,7 +955,7 @@ mod tests {
         assert!(!app.cargando_biblioteca);
         // Vincular algo sí: la que está en camino puede no saberlo.
         app.refrescar_biblioteca();
-        app.vinculado(Ok(()));
+        app.vinculado(None, Ok(None));
         app.recibir(con_archivos(vec![]));
         assert!(app.cargando_biblioteca);
         app.recibir(con_archivos(vec![]));
@@ -1105,12 +1156,62 @@ mod tests {
         assert_eq!(app.biblioteca.pestaña, PestañaBiblioteca::Todos);
     }
 
+    /// Se ve a cuántos archivos se va a aplicar y, después, qué ha cambiado.
+    #[tokio::test]
+    async fn se_dice_a_cuantos_se_vincula() {
+        let mut app = app_con(config_con_servidor());
+        let mut segunda = pruebas::entrada(7, "Serie 2");
+        segunda.media.episodios = Some(12);
+        app.mi_lista.entradas = vec![segunda];
+        let serie = (1..=24).map(|n| archivo(&format!("Serie/[A] Serie - {n:02}.mkv")));
+        app.archivos = serie
+            .chain([archivo("Serie/[A] Serie - NCED 2.mkv")])
+            .collect();
+        app.seccion = Seccion::Biblioteca;
+        app.biblioteca.pestaña = PestañaBiblioteca::Todos;
+        // El 13.
+        app.biblioteca.tabla.select(Some(12));
+        pulsar(&mut app, KeyCode::Enter);
+        pulsar(&mut app, KeyCode::Char('2'));
+        pulsar(&mut app, KeyCode::Enter);
+        let p = pantalla(&mut app, 160, 30);
+        assert!(p.contains("24 archivos, y los que lleguen después"), "{p}");
+        assert!(p.contains("25 archivos: «Serie» y sus subcarpetas"), "{p}");
+        assert!(p.contains("y 12 archivos pasan de ahí"), "{p}");
+        // Si es el episodio 1, los doce de antes son de otro anime.
+        pulsar(&mut app, KeyCode::Char('1'));
+        let p = pantalla(&mut app, 160, 30);
+        assert!(p.contains("12 archivos, y los que lleguen después"), "{p}");
+        assert!(p.contains("12 archivos: «Serie» y sus subcarpetas"), "{p}");
+        assert!(!p.contains("pasan de ahí"), "{p}");
+
+        let mut aviso = |titulo: Option<&str>, r: Option<(usize, usize)>| {
+            let r = r.map(|(cambiados, aparte)| ResultadoVincular { cambiados, aparte });
+            app.recibir(Mensaje::Vinculado(titulo.map(Into::into), Ok(r)));
+            app.aviso.take().unwrap().texto
+        };
+        assert_eq!(
+            aviso(Some("Serie 2"), Some((12, 0))),
+            "Vinculados 12 archivos a «Serie 2»"
+        );
+        assert_eq!(aviso(None, Some((1, 0))), "Ignorado 1 archivo");
+        let algunos =
+            "Vinculado 1 archivo a «Serie 2». Y 3 más están vinculados a otro anime: no se tocan";
+        assert_eq!(aviso(Some("Serie 2"), Some((1, 3))), algunos);
+        assert_eq!(
+            aviso(Some("Serie 2"), Some((0, 0))),
+            "No ha cambiado nada: ya estaba así"
+        );
+        assert_eq!(aviso(Some("Serie 2"), None), "Vinculado");
+    }
+
     #[tokio::test]
     async fn un_archivo_suelto_no_ofrece_vincular_su_carpeta() {
         let mut app = app_con(config_con_servidor());
         app.archivos = vec![
             archivo("Serie/[A] Uno - 01.mkv"),
             archivo("[B] Dos - 01.mkv"),
+            archivo("Serie/S02E01.mkv"),
         ];
         app.seccion = Seccion::Biblioteca;
         let mut alcances = |fila| {
@@ -1126,6 +1227,8 @@ mod tests {
         assert_eq!(alcances(0), Alcance::TODOS);
         // Su carpeta es la biblioteca entera.
         assert_eq!(alcances(1), [Alcance::Titulo, Alcance::Archivo]);
+        // Su nombre no dice el título.
+        assert_eq!(alcances(2), [Alcance::Carpeta, Alcance::Archivo]);
     }
 
     #[test]

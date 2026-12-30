@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use aw_comun::anilist::{self, Cambios, Cliente, Entrada, Estado, Ficha, ResultadoBusqueda};
 use aw_comun::api::{
-    Archivo, Biblioteca, Descarga, PlanOrganizar, ResultadoBorrar, ResultadoOrganizar, Seguimiento,
+    Archivo, Biblioteca, Descarga, PlanOrganizar, ResultadoBorrar, ResultadoOrganizar,
+    ResultadoVincular, Seguimiento,
 };
 use aw_comun::nyaa;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -79,7 +80,8 @@ pub enum Mensaje {
     Ficha(u64, Box<Result<Ficha, anilist::Error>>),
     Portada(u64, Result<DynamicImage, String>),
     Biblioteca(Result<Biblioteca, String>),
-    Vinculado(Result<(), String>),
+    /// Se ha vinculado algo a un anime (su título) o se ha ignorado (None).
+    Vinculado(Option<String>, Result<Option<ResultadoVincular>, String>),
     /// Resultados de búsqueda en AniList para el diálogo de vincular (con su número de petición).
     Resultados(u64, Result<Vec<ResultadoBusqueda>, String>),
     Reproductor {
@@ -738,7 +740,7 @@ impl App {
                 self.portadas.insert(id, carga);
             }
             Mensaje::Biblioteca(r) => self.biblioteca_recibida(r),
-            Mensaje::Vinculado(r) => self.vinculado(r),
+            Mensaje::Vinculado(titulo, r) => self.vinculado(titulo, r),
             Mensaje::Resultados(n, r) => self.resultados_recibidos(n, r),
             Mensaje::Reproductor {
                 media_id,

@@ -33,6 +33,16 @@ impl Analisis {
         Some(desde..=self.episodio_fin.unwrap_or(desde))
     }
 
+    /// El episodio, si se cuenta de otra forma: con -12, el 13 es el 1 y del 1 al 12 no hay
+    /// ninguno, que son de otro anime.
+    pub fn episodio_con(&self, desfase: i32) -> Option<u32> {
+        let ep = self.episodio?;
+        match desfase {
+            0 => Some(ep),
+            _ => ep.checked_add_signed(desfase).filter(|&ep| ep > 0),
+        }
+    }
+
     /// Texto para buscar en AniList (añade «Season N» si la temporada es > 1 y no lo dice ya:
     /// «Mob Psycho 100 II»).
     pub fn busqueda(&self) -> String {
@@ -50,12 +60,15 @@ impl Analisis {
         }
     }
 
-    /// Clave con la que se agrupan los archivos de una misma serie. Los especiales («S00E02») van
-    /// aparte: vincular la serie no es vincularlos a ellos, ni al revés.
+    /// Clave con la que se agrupan los archivos de una misma serie. Los especiales («S00E02») y
+    /// los demás extras («NCED 2») van aparte: vincular la serie no es vincularlos a ellos, ni al
+    /// revés. Vacía si el nombre no dice de qué serie es («S02E05»).
     pub fn clave(&self) -> String {
         let clave = normalizar(&self.busqueda());
         match self.temporada {
+            _ if normalizar(&self.titulo).is_empty() => String::new(),
             Some(0) => format!("{clave} season 0"),
+            _ if self.extra => format!("{clave} extra"),
             _ => clave,
         }
     }

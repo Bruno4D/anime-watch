@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use aw_comun::api::{
-    Alcance, Biblioteca, Borrar, CodigoVinculacion, Dispositivo, Estado as EstadoApi, PREFIJO_API,
+    Biblioteca, Borrar, CodigoVinculacion, Dispositivo, Estado as EstadoApi, PREFIJO_API,
     PREFIJO_VER, PeticionSesionAnilist, PeticionVinculacion, ResultadoBorrar, Seguimiento,
     SesionAnilist, Vinculado, Vincular, Visto,
 };
@@ -21,7 +21,6 @@ use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 
 use crate::Estado;
-use crate::bd::Regla;
 use crate::buscador::Consulta;
 use crate::cabecera;
 use crate::dispositivos::{self, Identidad};
@@ -576,26 +575,19 @@ async fn dejar_de_seguir(
 async fn vincular(
     State(estado): State<Arc<Estado>>,
     Json(v): Json<Vincular>,
-) -> Result<StatusCode, ErrorApi> {
-    let Some(clave) = estado.bd.clave_de(&v.ruta)? else {
-        return Ok(StatusCode::NOT_FOUND);
+) -> Result<Response, ErrorApi> {
+    let Some(r) = estado.bd.vincular(&v)? else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
     };
-    let valor = match v.alcance {
-        Alcance::Archivo => v.ruta.clone(),
-        Alcance::Titulo => clave,
-        Alcance::Carpeta => aw_comun::api::carpeta_de(&v.ruta).to_string(),
-    };
-    estado.bd.guardar_regla(&Regla {
-        alcance: v.alcance,
-        valor,
-        media_id: v.media_id,
-        titulo: v.titulo_anime,
-        desfase: v.desfase,
-    })?;
-    tracing::info!("vinculado {} ({:?}) → {:?}", v.ruta, v.alcance, v.media_id);
+    let (cambiados, a) = (r.cambiados, v.media_id);
+    tracing::info!(
+        "vinculado {} ({:?}) → {a:?}: {cambiados} archivo(s)",
+        v.ruta,
+        v.alcance
+    );
     // Por si los episodios del archivo siguen la numeración de temporadas anteriores.
     estado.aviso_emparejar.notify_one();
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(r).into_response())
 }
 
 async fn borrar(

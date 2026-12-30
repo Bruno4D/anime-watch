@@ -16,7 +16,7 @@ use aw_comun::api::{
 };
 use tracing::{info, warn};
 
-use crate::bd::{Base, Regla};
+use crate::identificar::{Base, Regla};
 use crate::qbit::{Torrent, nombre_carpeta};
 use crate::{Estado, disco};
 
@@ -281,7 +281,7 @@ fn aplicar(
         }
     }
     for (c, (id, titulo)) in carpetas_nuevas {
-        if !bd.hay_regla_carpeta(&c).unwrap_or(true) {
+        if matches!(bd.regla_de_carpeta(&c), Ok(None)) {
             let _ = bd.guardar_regla(&Regla {
                 alcance: aw_comun::api::Alcance::Carpeta,
                 valor: c,

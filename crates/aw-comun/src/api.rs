@@ -420,7 +420,7 @@ impl std::fmt::Display for Motivo {
 }
 
 /// A qué archivos se aplica una vinculación.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Alcance {
     /// Solo este archivo.
@@ -454,6 +454,16 @@ pub struct Vincular {
     /// Se suma al episodio del nombre (p. ej. -24 si la 2.ª temporada sigue numerando desde 25).
     #[serde(default)]
     pub desfase: i32,
+}
+
+/// Qué ha pasado al vincular.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResultadoVincular {
+    /// Cuántos archivos son ahora de otro anime, o de otro episodio.
+    pub cambiados: usize,
+    /// Cuántos más se llaman igual, o están en la misma carpeta, pero se vincularon aparte a
+    /// otro: se quedan como estaban.
+    pub aparte: usize,
 }
 
 /// Petición de descargar un torrent de nyaa o nekoBT con qBittorrent.

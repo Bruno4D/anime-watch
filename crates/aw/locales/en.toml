@@ -333,6 +333,10 @@ _version = 1
 "solo latino" = "Latin American only"
 "sin español" = "no Spanish"
 "Vinculado" = "Linked"
+"Vinculado(s) %{n} archivo(s) a «%{titulo}»" = "Linked %{n} file(s) to “%{titulo}”"
+"Ignorado(s) %{n} archivo(s)" = "Ignored %{n} file(s)"
+"No ha cambiado nada: ya estaba así" = "Nothing has changed: it was already like that"
+". Y %{n} más está(n) vinculado(s) a otro anime: no se toca(n)" = ". Another %{n} linked to a different anime: left alone"
 "No se pudo vincular: %{e}" = "Could not link: %{e}"
 "%{n} ep(s)" = "%{n} ep(s)"
 "Ignorar (no es un episodio: opening, extra…)" = "Ignore (not an episode: opening, extra…)"
@@ -538,10 +542,9 @@ _version = 1
 "Archivo" = "File"
 "Episodio en AniList" = "Episode on AniList"
 "Aplicar a" = "Apply to"
-"vinculado a mano" = "linked by hand"
 "vinculado por el título" = "linked by title"
-"también los que lleguen después" = "including those that arrive later"
-"«%{carpeta}» y sus subcarpetas" = "“%{carpeta}” and its subfolders"
+"%{n} archivo(s), y los que lleguen después" = "%{n} file(s), and any that arrive later"
+"%{n} archivo(s): «%{carpeta}» y sus subcarpetas" = "%{n} file(s): “%{carpeta}” and its subfolders"
 
 # tui/vista/buscar.rs
 "%{t} eps" = "%{t} eps"
