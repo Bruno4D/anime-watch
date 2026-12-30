@@ -11,6 +11,21 @@ pub(super) fn dibujar_biblioteca(f: &mut Frame, app: &mut App, area: Rect) {
     dibujar_detalle(f, detalle_de(app, app.archivo_seleccionado()), detalle);
 }
 
+/// Cuánto queda en el disco del servidor, si se sabe y cabe.
+fn texto_del_espacio(app: &App, sitio: usize) -> Option<Cow<'static, str>> {
+    let e = app.espacio?;
+    let [libre, total] = [e.libre, e.total].map(crate::servidor::texto_tamaño);
+    let textos = [
+        t!(
+            " %{libre} libres de %{total} ",
+            libre = libre,
+            total = total
+        ),
+        t!(" %{libre} libres ", libre = libre),
+    ];
+    textos.into_iter().find(|t| ancho_de(t) <= sitio)
+}
+
 /// A la derecha de las pestañas: lo marcado, lo que está haciendo el servidor o lo que le falta.
 pub(super) fn estado(app: &App) -> Line<'static> {
     let marcados = &app.biblioteca.marcados;
@@ -102,19 +117,17 @@ fn dibujar_archivos(f: &mut Frame, app: &mut App, area: Rect) {
         .collect();
 
     let vacio = filas.is_empty();
-    let mut marco = marco_tabla(app, &app.biblioteca.pestaña.nombre(), area.width);
-    if let Some(e) = app.espacio {
-        let espacio = Line::from(t!(
-            " %{libre} libres de %{total} ",
-            libre = crate::servidor::texto_tamaño(e.libre),
-            total = crate::servidor::texto_tamaño(e.total)
-        ));
-        let espacio = if app.espacio_bajo() {
-            espacio.red()
+    let pestaña = app.biblioteca.pestaña.nombre();
+    let mut marco = marco_tabla(app, &pestaña, area.width);
+    // Sin tapar el título.
+    let sitio = usize::from(area.width.saturating_sub(2)).saturating_sub(ancho_de(&pestaña) + 2);
+    if let Some(espacio) = texto_del_espacio(app, sitio) {
+        let color = if app.espacio_bajo() {
+            Color::Red
         } else {
-            espacio.gray()
+            Color::Gray
         };
-        marco = marco.title_top(espacio.right_aligned());
+        marco = marco.title_top(Line::from(espacio).fg(color).right_aligned());
     }
     let columnas = [
         Columna::elastica(titulo_con_indicador(t!("Archivo")), 3),

@@ -890,6 +890,15 @@ mod tests {
         app.seccion = Seccion::Biblioteca;
         let p = pantalla(&mut app, 120, 20);
         assert!(p.contains("4.0 GB libres de 1000.0 GB"), "{p}");
+        // Sin sitio, lo que quepa sin tapar el título.
+        app.biblioteca.pestaña = PestañaBiblioteca::SinIdentificar;
+        let mut titulo = |ancho| {
+            let p = pantalla(&mut app, ancho, 20);
+            let marco = p.lines().find(|l| l.contains('╭')).unwrap();
+            marco.trim_matches(['"', '╭', '─', '╮']).trim().to_string()
+        };
+        assert_eq!(titulo(40), "Sin identificar ────── 4.0 GB libres");
+        assert_eq!(titulo(30), "Sin identificar");
         // Si se libera espacio y vuelve a bajar, se avisa otra vez.
         app.recibir(Mensaje::Biblioteca(Ok(con(50 * gb))));
         app.recibir(Mensaje::Biblioteca(Ok(con(3 * gb))));
