@@ -506,7 +506,7 @@ fn dibujar_resultados(f: &mut Frame, app: &mut App, area: Rect) {
             };
             let mut titulo = Vec::new();
             if let Some(e) = app.anime_de_torrent(r) {
-                let episodios = r.analisis.episodios();
+                let episodios = t.episodios(r);
                 let nuevo = episodios.is_none_or(|ep| *ep.end() > e.progreso);
                 let color = if nuevo { Color::Green } else { Color::Gray };
                 titulo.push(Span::raw(MARCA_VIENDO).fg(color).bold());

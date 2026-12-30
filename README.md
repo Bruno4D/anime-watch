@@ -424,7 +424,8 @@ diálogo para vincularlo:
 
 Openings, endings y especiales (`S00E02`, `Serie - 12.5`) salen como «extra»: no son episodios de la
 serie, así que verlos no cambia tu progreso. Un especial que tenga su propia entrada en AniList se
-puede vincular a ella con `Intro`.
+puede vincular a ella con `Intro`. Las películas, y lo que tenga un solo episodio, cuentan como el 1
+aunque el nombre no lleve número.
 
 **Borrar episodios del servidor**: `espacio` marca archivos, `*` marca todos los que se ven
 (combínalo con `/`), y `d` o `Supr` borra los marcados (o el elegido, si no hay ninguno). Desde

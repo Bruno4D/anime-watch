@@ -645,6 +645,7 @@ impl Bd {
             }
             archivos.push((archivo, base));
         }
+        numerar_los_de_uno(&mut archivos, &medios);
         Ok(archivos)
     }
 
@@ -1057,6 +1058,33 @@ fn pasar_a_secuela(archivo: &mut Archivo, medios: &HashMap<u64, InfoMedio>) {
     }
 }
 
+/// Las películas y los especiales de un solo episodio no llevan número en el nombre: su episodio 1
+/// es el archivo más grande, y los que se llamen como él. (Lo demás serán extras de la edición.)
+fn numerar_los_de_uno(archivos: &mut [(Archivo, Base)], medios: &HashMap<u64, InfoMedio>) {
+    let de_uno = |id: &u64| medios.get(id).is_some_and(|m| m.episodios == Some(1));
+    // De cada anime, el mayor de los que no tienen número (None: ya hay uno que sí).
+    let mut mayores: HashMap<u64, Option<(u64, String)>> = HashMap::new();
+    for (a, _) in archivos.iter().filter(|(a, _)| !a.analisis.extra) {
+        let Some(id) = a.media_id.filter(de_uno) else {
+            continue;
+        };
+        let este = (a.tamaño, nombre::normalizar(&a.analisis.titulo));
+        mayores
+            .entry(id)
+            .and_modify(|m| *m = m.take().map(|m| m.max(este.clone())))
+            .or_insert(Some(este));
+        if a.episodio.is_some() {
+            mayores.insert(id, None);
+        }
+    }
+    for (a, _) in archivos.iter_mut().filter(|(a, _)| !a.analisis.extra) {
+        let mayor = a.media_id.and_then(|id| mayores.get(&id)?.as_ref());
+        if mayor.is_some_and(|(_, titulo)| *titulo == nombre::normalizar(&a.analisis.titulo)) {
+            a.episodio = Some(1);
+        }
+    }
+}
+
 /// Cambiar al modificar el análisis de nombres: fuerza a reanalizar la biblioteca al arrancar.
 const VERSION_ANALISIS: &str = "4";
 
@@ -1256,6 +1284,65 @@ mod tests {
         assert_eq!(ep(25), (99999, 1));
         let ep13 = b.iter().find(|a| a.analisis.episodio == Some(13)).unwrap();
         assert_eq!(ep13.titulo_anime.as_deref(), Some("Akagami 21258"));
+    }
+
+    #[test]
+    fn las_peliculas_son_su_unico_episodio() {
+        let bd = Bd::en_memoria().unwrap();
+        let archivo = |ruta: &str, tamaño| EnDisco {
+            tamaño,
+            ..disco(ruta)
+        };
+        bd.sincronizar(&[
+            archivo("[A] Look Back - Movie [1080p].mkv", 900),
+            archivo("[B] Look Back (BD 720p).mkv", 500),
+            // Los extras que no se reconocen por el nombre, en la carpeta de la película.
+            archivo("[A] Suzume [BD]/Suzume.mkv", 900),
+            archivo("[A] Suzume [BD]/Entrevista al director.mkv", 200),
+            archivo("[A] Suzume [BD]/NCED.mkv", 20),
+            archivo("[A] Mugenjou Hen - Movie 01.mkv", 900),
+            archivo("[A] Mugenjou Hen - Movie 02.mkv", 900),
+            archivo("[A] Serie larga [1080p].mkv", 900),
+        ])
+        .unwrap();
+        for (clave, id) in [
+            ("look back", 1),
+            ("suzume", 2),
+            ("mugenjou hen", 3),
+            ("serie larga", 5),
+        ] {
+            bd.guardar_busqueda(clave, Some(id), None).unwrap();
+        }
+        let visto = |ruta: &str| {
+            let b = bd.biblioteca().unwrap();
+            let a = b.iter().find(|a| a.ruta.contains(ruta)).unwrap();
+            (a.media_id, a.episodio)
+        };
+        // Mientras no se sabe cuántos episodios tienen, tampoco cuál es.
+        assert_eq!(visto("[A] Look Back"), (Some(1), None));
+        for (id, episodios, secuela) in [
+            (1, 1, None),
+            (2, 1, None),
+            (3, 1, Some(4)),
+            (4, 1, None),
+            (5, 12, None),
+        ] {
+            bd.guardar_medio(&InfoMedio {
+                id,
+                episodios: Some(episodios),
+                titulo: String::new(),
+                secuela,
+            })
+            .unwrap();
+        }
+        assert_eq!(visto("[A] Look Back"), (Some(1), Some(1)));
+        assert_eq!(visto("[B] Look Back"), (Some(1), Some(1)));
+        assert_eq!(visto("Suzume.mkv"), (Some(2), Some(1)));
+        assert_eq!(visto("Entrevista"), (Some(2), None));
+        assert_eq!(visto("NCED"), (None, None));
+        assert_eq!(visto("Movie 01"), (Some(3), Some(1)));
+        assert_eq!(visto("Movie 02"), (Some(4), Some(1)));
+        assert_eq!(visto("Serie larga"), (Some(5), None));
     }
 
     #[test]

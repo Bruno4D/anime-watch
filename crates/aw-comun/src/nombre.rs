@@ -149,7 +149,7 @@ re!(
     EXTRA_SOLO,
     r"(?i)^(?:NC\s?(?:OP|ED)s?(?:\b|\d).*|Creditless\b.*|(?:OP|ED|PV|CM|Preview|Trailer|Teaser|Menu)\s*\d*)$"
 );
-re!(PELICULA, r"(?i)\s+[-–]\s+Movie(?:\s+\d{1,2})?$");
+re!(PELICULA, r"(?i)\s+[-–]\s+Movie(?:\s+(\d{1,2}))?$");
 re!(LOTE_FINAL, r"(?i)[\s,–-]+(?:batch|complete)$");
 re!(
     LOTE_ETIQUETA,
@@ -330,8 +330,10 @@ pub fn analizar(nombre: &str) -> Analisis {
     // «S00E02»: un especial, no el episodio 2.
     a.extra |= a.temporada == Some(0);
 
-    // Películas: «Título - Movie», «Título - Movie 01».
+    // Películas: «Título - Movie», «Título - Movie 01». El número hace de episodio, y si es de
+    // la segunda, pasará a su secuela.
     if let Some(c) = PELICULA.captures(&a.titulo) {
+        a.episodio = a.episodio.or(numero(c.get(1)));
         a.titulo = a.titulo[..c.get(0).unwrap().start()].to_string();
     }
 
@@ -668,6 +670,7 @@ mod tests {
             "[Erai-raws] Kimetsu no Yaiba - Mugenjou Hen - Movie 01 [1080p CR WEBRip HEVC AAC][MultiSub][8E47462C].mkv",
         );
         assert_eq!(r.titulo, "Kimetsu no Yaiba - Mugenjou Hen");
+        assert_eq!(r.episodio, Some(1));
     }
 
     #[test]

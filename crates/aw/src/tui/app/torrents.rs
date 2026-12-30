@@ -1,6 +1,8 @@
 //! Sección «Torrents»: búsqueda en nekoBT y nyaa con comprobación de subtítulos en español,
 //! descarga en qBittorrent (a una carpeta por serie) y descargas en curso.
 
+use std::ops::RangeInclusive;
+
 use aw_comun::api::{Descarga, PeticionDescarga, Seguimiento, Terminado};
 use aw_comun::nyaa::{Fuente, Resultado};
 use aw_comun::subs::{Comprobacion, Subs};
@@ -118,6 +120,8 @@ pub struct VistaTorrents {
     pub de_mi_lista: HashMap<u64, u64>,
     /// De qué anime es cada torrent, si se sabe seguro (id de nyaa → id de AniList).
     anime: HashMap<u64, u64>,
+    /// Los que son un anime entero, y de cuántos episodios (id de nyaa → total).
+    enteros: HashMap<u64, u32>,
     /// Ya se ha hecho la primera búsqueda (lo último publicado) al abrir la sección.
     cargado: bool,
     pub descargas: Vec<Descarga>,
@@ -158,6 +162,13 @@ impl VistaTorrents {
         matches!(self.comprobaciones.get(&id), Some(Carga::Cargando))
     }
 
+    /// Los episodios que trae un torrent. Sin número en el título son todos: una película o una
+    /// temporada entera.
+    pub fn episodios(&self, r: &Resultado) -> Option<RangeInclusive<u32>> {
+        let todos = || self.enteros.get(&r.id).map(|total| 1..=*total);
+        r.analisis.episodios().or_else(todos)
+    }
+
     /// ¿Contiene el resultado el episodio buscado (suelto o dentro de un lote)?
     pub fn tiene_episodio(&self, r: &Resultado) -> bool {
         let Some((ep, o)) = self.objetivo.as_ref().and_then(|o| Some((o.episodio?, o))) else {
@@ -167,7 +178,7 @@ impl VistaTorrents {
         if self.anime.get(&r.id).is_some_and(|id| *id != o.media_id) {
             return false;
         }
-        r.analisis.episodios().is_some_and(|e| e.contains(&ep))
+        self.episodios(r).is_some_and(|e| e.contains(&ep))
     }
 
     /// Ordena los resultados: siempre primero lo que estás viendo y, después, tus grupos
@@ -471,6 +482,14 @@ impl App {
             .iter()
             .filter_map(|r| Some((r.id, r.anilist.or_else(|| anime_exacto(&claves, r))?)))
             .collect();
+        self.torrents.enteros = resultados
+            .iter()
+            .filter(|r| r.analisis.episodio.is_none() && !r.analisis.extra)
+            .filter_map(|r| {
+                let anime = self.torrents.anime.get(&r.id)?;
+                Some((r.id, self.datos_anime(*anime)?.episodios?))
+            })
+            .collect();
         let claves = self.claves_lista(true);
         self.torrents.de_mi_lista = self
             .torrents
@@ -614,7 +633,7 @@ impl App {
             });
         }
         let hay = self.descargados.get(t.anime.get(&r.id)?)?;
-        let mut episodios = r.analisis.episodios()?;
+        let mut episodios = t.episodios(r)?;
         episodios
             .all(|ep| hay.contains_key(&ep))
             .then_some(YaEsta::EnServidor)
@@ -1823,6 +1842,9 @@ mod tests {
                 de(6, "[A] Sayonara Lara - 01 ~ 04 [1080p]", "a6"),
                 // Otra temporada: no se sabe que sea esa.
                 de(7, "[A] Sayonara Lara S2 - 03 [1080p]", "a7"),
+                // La temporada entera, y un especial.
+                de(8, "[A] Sayonara Lara [BD 1080p]", "a8"),
+                de(9, "[A] Sayonara Lara S00E03 [1080p]", "a9"),
             ]),
         );
         let baja = |hash, progreso| descarga(hash, progreso, "downloading");
@@ -1838,6 +1860,13 @@ mod tests {
         assert_eq!(ya(&app, 5), Some(YaEsta::EnServidor));
         assert_eq!(ya(&app, 6), None);
         assert_eq!(ya(&app, 7), None);
+        assert_eq!(ya(&app, 8), None);
+        assert_eq!(ya(&app, 9), None);
+        // De tres episodios: ya están todos.
+        app.mi_lista.entradas[0].media.episodios = Some(3);
+        app.calcular_de_mi_lista();
+        assert_eq!(ya(&app, 8), Some(YaEsta::EnServidor));
+        assert_eq!(ya(&app, 9), None);
         let p = pantalla(&mut app, 120, 30);
         assert!(p.contains("★ ✓ [A] Sayonara Lara - 03"), "{p}");
         assert!(p.contains("★ ⬇ 45% [A] Sayonara Lara - 05"), "{p}");
