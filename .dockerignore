@@ -1,4 +1,8 @@
 target
 .git
+.github
 PENDIENTE.md
-**/*.db
+# Aquí están la configuración de verdad (token, contraseña de qBittorrent) y los datos.
+despliegue
+**/config.toml
+**/*.db*

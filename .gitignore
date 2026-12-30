@@ -6,5 +6,9 @@ config.toml
 *.conf
 .env
 
+# Los datos de los contenedores (despliegue/docker/LEEME.md)
+/despliegue/docker/datos/
+/despliegue/docker/qbittorrent/
+
 # Notas propias
 PENDIENTE.md

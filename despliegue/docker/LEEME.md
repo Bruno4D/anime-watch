@@ -3,11 +3,12 @@
 Para tener el servidor en un NAS o en cualquier máquina con Docker, junto a qBittorrent.
 
 1. Copia esta carpeta donde quieras tenerla y haz tu configuración a partir del ejemplo:
-   `cp config.ejemplo.toml config.toml` (`config.toml` no se sube a git). En
-   `compose.yaml`, cambia las dos `/ruta/a/tu/anime` por la carpeta de tu anime. Pon en
-   `user:`, `PUID` y `PGID` el usuario dueño de esa carpeta (`id -u`, `id -g`). Si la copias
-   fuera del repositorio, cambia `build: ../..` por la ruta al repositorio. Crea la carpeta
-   de datos antes de arrancar (`mkdir datos`), para que sea de tu usuario y no de root.
+   `cp config.ejemplo.toml config.toml` (ni `config.toml` ni las carpetas de datos se suben a
+   git ni entran en la imagen). En `compose.yaml`, cambia las dos `/ruta/a/tu/anime` por la
+   carpeta de tu anime. Pon en `user:`, `PUID` y `PGID` el usuario dueño de esa carpeta
+   (`id -u`, `id -g`). Si la copias fuera del repositorio, cambia `build: ../..` por la ruta al
+   repositorio. Crea la carpeta de datos antes de arrancar (`mkdir datos`), para que sea de tu
+   usuario y no de root.
 2. Genera el token y ponlo en `config.toml`:
 
    ```sh
