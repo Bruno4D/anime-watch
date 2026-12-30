@@ -371,7 +371,7 @@ impl App {
             return;
         };
         let hace_dos_dias = aw_comun::ahora() - 2 * 86400;
-        let mut sin: Vec<String> = Vec::new();
+        let mut sin: Vec<Cow<str>> = Vec::new();
         for a in &self.archivos {
             let Some(c) = &a.subs else { continue };
             if !vistos.insert(cual(a)) {
@@ -384,10 +384,6 @@ impl App {
                     .map(|e| e.media.titulo.visible().to_string())
                     .or(a.titulo_anime.clone())
                     .unwrap_or_else(|| a.analisis.titulo.clone());
-                let ep = a
-                    .episodio
-                    .map(|e| t!(" ep %{ep}", ep = e).into_owned())
-                    .unwrap_or_default();
                 let que = if self.config_descargas.subs == aw_comun::subs::Exigencia::Ingles {
                     t!("sin inglés")
                 } else if c.subs == Subs::Latino {
@@ -395,7 +391,15 @@ impl App {
                 } else {
                     t!("sin español")
                 };
-                sin.push(format!("«{titulo}»{ep} ({que})"));
+                sin.push(match a.episodio {
+                    Some(ep) => t!(
+                        "«%{titulo}» ep %{ep} (%{que})",
+                        titulo = titulo,
+                        ep = ep,
+                        que = que
+                    ),
+                    None => t!("«%{titulo}» (%{que})", titulo = titulo, que = que),
+                });
             }
         }
         self.subs_vistos = Some(vistos);

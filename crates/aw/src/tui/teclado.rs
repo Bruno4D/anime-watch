@@ -865,7 +865,8 @@ impl Teclado {
                     .filter_map(|t| match Combo::leer(t) {
                         Some(c) if prohibida(def.contexto, &c).is_none() => Some(c),
                         _ => {
-                            avisos.push(format!("{}.{} = «{t}»", def.contexto.clave(), def.clave));
+                            let (contexto, accion) = (def.contexto.clave(), def.clave);
+                            avisos.push(format!("{contexto}.{accion} = \"{t}\""));
                             None
                         }
                     })

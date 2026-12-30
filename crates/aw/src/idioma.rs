@@ -165,10 +165,12 @@ mod traducciones {
             .filter(|(k, v)| huecos(k) != huecos(v))
             .map(|(k, _)| k)
             .collect();
+        // En inglés, las comillas son “estas”.
+        let comillas: Vec<_> = en.values().filter(|v| v.contains(['«', '»'])).collect();
         assert!(
-            faltan.is_empty() && sobran.is_empty() && huecos_mal.is_empty(),
+            faltan.is_empty() && sobran.is_empty() && huecos_mal.is_empty() && comillas.is_empty(),
             "{crate_dir}/locales/en.toml:\n  sin traducir: {faltan:#?}\n  sobran: {sobran:#?}\n  \
-             huecos distintos: {huecos_mal:#?}"
+             huecos distintos: {huecos_mal:#?}\n  comillas: {comillas:#?}"
         );
     }
 

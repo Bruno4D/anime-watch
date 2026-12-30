@@ -937,7 +937,12 @@ impl App {
             );
             self.ofrecer_nota(id, antes);
         } else if !self.se_ve_el_progreso() {
-            self.avisar(format!("«{titulo}»: {progreso}"));
+            let texto = t!(
+                "«%{titulo}»: %{progreso}",
+                titulo = titulo,
+                progreso = progreso
+            );
+            self.avisar(texto.into());
         }
     }
 

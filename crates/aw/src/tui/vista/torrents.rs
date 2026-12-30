@@ -427,7 +427,10 @@ pub(super) fn dibujar_confirmar_seguir(f: &mut Frame, app: &App, c: &ConfirmarSe
             lineas.push(dato(nombre, texto_seguimiento(n).bold()));
             lineas.push(dato(
                 t!("Búsqueda"),
-                format!("«{} {}»", n.grupo, n.consulta),
+                t!(
+                    "«%{busqueda}»",
+                    busqueda = format!("{} {}", n.grupo, n.consulta)
+                ),
             ));
             let explicacion = if n.subs == Exigencia::Ninguna {
                 t!(
