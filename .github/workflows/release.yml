@@ -35,7 +35,7 @@ jobs:
             nombre: aw-macos-arm64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -49,7 +49,7 @@ jobs:
           [[ "${{ matrix.target }}" == *windows* ]] && origen="$origen.exe"
           mkdir -p dist
           cp "$origen" "dist/${{ matrix.nombre }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.nombre }}
           path: dist/${{ matrix.nombre }}
@@ -58,7 +58,7 @@ jobs:
     needs: compilar
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
