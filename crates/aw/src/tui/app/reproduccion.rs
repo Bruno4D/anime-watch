@@ -3,6 +3,7 @@
 use super::*;
 use crate::posiciones;
 use crate::reproductor::{Evento, Video};
+use crate::textos::plural;
 
 /// Menú para gestionar los episodios descargados: verlos o borrarlos.
 pub struct ElegirEpisodio {
@@ -286,9 +287,13 @@ impl App {
             Evento::Posicion(s) => self.posiciones.apuntar(media_id, episodio, s),
             Evento::Cerrado => {
                 self.reproduciendo = None;
+                let sin_marcar = self.sin_marcar.take();
                 if matches!(self.modo, Modo::SalirTrasVer) {
                     self.modo = Modo::Normal;
                     return self.salir();
+                }
+                if let Some(motivo) = sin_marcar {
+                    self.avisar_error(motivo);
                 }
                 if !self.reproductor.sigue_la_posicion() && media_id != 0 {
                     self.avisar(
@@ -314,7 +319,9 @@ impl App {
     }
 
     /// Pone el progreso en `episodio` si estaba por debajo (con los cambios de estado automáticos).
+    /// Si no se puede, el motivo se dice al cerrar el reproductor, que ahora tapa la ventana.
     fn marcar_visto(&mut self, media_id: u64, episodio: u32) {
+        self.sin_marcar = self.por_que_no_se_marca(media_id, episodio);
         let antes = self.entrada(media_id).map(|e| e.estado);
         // El cambio de estado puede sacarla de la pestaña.
         let cambio = self.conservando_fila(Seccion::Lista, |app| {
@@ -338,6 +345,34 @@ impl App {
             .into(),
         });
         self.ofrecer_nota(media_id, antes);
+    }
+
+    fn por_que_no_se_marca(&self, media_id: u64, episodio: u32) -> Option<String> {
+        // Un archivo sin identificar se abre solo para verlo.
+        if media_id == 0 {
+            return None;
+        }
+        let titulo = self.titulo_visible(media_id);
+        let Some(e) = self.entrada(media_id) else {
+            return Some(
+                t!(
+                    "«%{titulo}» no está en tu lista: el episodio %{ep} no se ha marcado como visto",
+                    titulo = titulo,
+                    ep = episodio
+                )
+                .into(),
+            );
+        };
+        let total = e
+            .media
+            .episodios
+            .filter(|_| e.media.no_llega_al(episodio))?;
+        Some(plural!(
+            "«%{titulo}» solo tiene %{n} episodio(s): el %{ep} no se ha marcado como visto. ¿Está bien vinculado?",
+            titulo = titulo,
+            n = total,
+            ep = episodio
+        ))
     }
 }
 
@@ -492,6 +527,30 @@ mod tests {
         assert_eq!(app.entrada(7).unwrap().progreso, 4);
         app.evento_reproductor(7, 4, Evento::Cerrado);
         assert_eq!(app.reproduciendo, None);
+    }
+
+    #[test]
+    fn al_cerrar_se_dice_por_que_no_se_ha_marcado() {
+        let ver = |app: &mut App, media_id: u64, ep: u32| {
+            app.evento_reproductor(media_id, ep, Evento::Visto);
+            // Mientras el vídeo tapa la ventana no se vería.
+            assert!(app.aviso.is_none());
+            app.evento_reproductor(media_id, ep, Evento::Cerrado);
+            app.aviso.take().map(|a| a.texto)
+        };
+        // Mal vinculado: el anime no llega a ese episodio, y no se da por terminado.
+        let mut app = casi_terminado();
+        let motivo = ver(&mut app, 7, 13).unwrap();
+        assert!(
+            motivo.starts_with("«Dandadan» solo tiene 12 episodios: el 13 no se ha marcado"),
+            "{motivo}"
+        );
+        assert_eq!(app.entrada(7).unwrap().progreso, 11);
+        let motivo = ver(&mut app, 99, 1).unwrap();
+        assert!(motivo.contains("no está en tu lista"), "{motivo}");
+        // Volver a ver uno, o un archivo sin identificar: nada que decir.
+        assert_eq!(ver(&mut app, 7, 3), None);
+        assert_eq!(ver(&mut app, 0, 0), None);
     }
 
     #[test]

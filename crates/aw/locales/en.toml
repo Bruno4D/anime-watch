@@ -406,6 +406,8 @@ _version = 1
 "Reproduciendo «%{titulo}», episodio %{ep}%{desde}" = "Playing “%{titulo}”, episode %{ep}%{desde}"
 "«%{titulo}»: episodio %{ep} visto" = "“%{titulo}”: episode %{ep} watched"
 "«%{titulo}»: episodio %{ep} visto, pasa a %{estado}" = "“%{titulo}”: episode %{ep} watched, moves to %{estado}"
+"«%{titulo}» no está en tu lista: el episodio %{ep} no se ha marcado como visto" = "“%{titulo}” is not in your list: episode %{ep} has not been marked as watched"
+"«%{titulo}» solo tiene %{n} episodio(s): el %{ep} no se ha marcado como visto. ¿Está bien vinculado?" = "“%{titulo}” only has %{n} episode(s): %{ep} has not been marked as watched. Is it linked right?"
 
 # tui/app/torrents.rs
 "Necesita la interfaz web de qBittorrent: actívala con `aw configurar`" = "Needs the qBittorrent web UI: enable it with `aw configurar`"
@@ -513,6 +515,8 @@ _version = 1
 "título detectado «%{busqueda}»" = "detected title “%{busqueda}”"
 "episodios %{e}-%{fin}" = "episodes %{e}-%{fin}"
 "episodio %{e}" = "episode %{e}"
+" en el nombre, %{ep} en AniList" = " in the name, %{ep} on AniList"
+", pero el anime solo tiene %{n}" = ", but the anime only has %{n}"
 "grupo %{g}" = "group %{g}"
 "sin pistas de subtítulos" = "no subtitle tracks"
 " Vincular archivo · 1/2: elegir anime " = " Link file · 1/2: choose anime "
@@ -520,6 +524,8 @@ _version = 1
 "no contarán como episodios ni aparecerán en «Sin identificar»" = "won't count as episodes or show up in “Unidentified”"
 "  (en el nombre pone %{en_nombre})" = "  (the name says %{en_nombre})"
 "Cámbialo si la serie sigue numerando desde la temporada anterior." = "Change it if the series keeps numbering from the previous season."
+"Solo tiene %{n} episodio(s): los que pasen de ahí contarán como de «%{secuela}»." = "It only has %{n} episode(s): the ones past that will count as “%{secuela}”."
+"⚠ Solo tiene %{n} episodio(s), y %{n2} archivo(s) pasa(n) de ahí. ¿Es este el anime?" = "⚠ It only has %{n} episode(s), and %{n2} file(s) go past that. Is this the right anime?"
 " Vista previa " = " Preview "
 "Escribe el título del anime." = "Type the anime's title."
 "Sin resultados. Prueba con otro título." = "No results. Try another title."

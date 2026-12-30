@@ -408,6 +408,7 @@ async fn biblioteca(State(estado): State<Arc<Estado>>) -> Result<Json<Biblioteca
         terminados: estado.bd.terminados()?,
         qbit_interfaz_web: estado.qbit.interfaz_web(),
         espacio,
+        totales: estado.bd.totales()?,
     }))
 }
 

@@ -320,6 +320,8 @@ pub struct App {
     servidor: Option<Servidor>,
     pub estado_servidor: EstadoServidor,
     pub archivos: Vec<Archivo>,
+    /// Cuántos episodios tiene cada anime de la biblioteca, según el servidor.
+    totales: HashMap<u64, u32>,
     /// Episodios en el servidor por anime.
     pub descargados: Descargados,
     pub emparejando: usize,
@@ -351,6 +353,8 @@ pub struct App {
     reproductor: Arc<dyn reproductor::Reproductor>,
     /// Anime y episodio que se está viendo en mpv.
     pub reproduciendo: Option<(u64, u32)>,
+    /// Por qué no se ha marcado lo que se acaba de ver, si no se ha podido.
+    sin_marcar: Option<String>,
     /// Por dónde ibas en los episodios a medias.
     posiciones: Posiciones,
     /// Guardar en config.toml lo que se cambia en Opciones (no en las pruebas).
@@ -411,6 +415,7 @@ impl App {
             },
             servidor,
             archivos: Vec::new(),
+            totales: HashMap::new(),
             descargados: HashMap::new(),
             emparejando: 0,
             ffprobe: None,
@@ -435,6 +440,7 @@ impl App {
             config_interfaz: config.interfaz.clone(),
             config_reproductor: config.reproductor.clone(),
             reproduciendo: None,
+            sin_marcar: None,
             posiciones: Posiciones::default(),
             guardar_config: false,
             aviso: None,
@@ -866,8 +872,19 @@ impl App {
             visible: titulo.clone(),
             titulo,
             romaji: None,
-            episodios: None,
+            episodios: self.totales.get(&media_id).copied(),
         })
+    }
+
+    /// Si un archivo pasa del último episodio de su anime, cuántos tiene: estará mal vinculado.
+    pub fn se_pasa(&self, a: &Archivo) -> Option<u32> {
+        let total = self
+            .datos_anime(a.media_id?)?
+            .episodios
+            .filter(|&n| n > 0)?;
+        a.episodios()
+            .filter(|eps| *eps.end() > total)
+            .map(|_| total)
     }
 
     /// Título de un anime tal como se muestra, esté o no en tu lista.

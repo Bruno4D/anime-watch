@@ -136,6 +136,7 @@ pub fn biblioteca(archivos: Vec<Archivo>) -> Biblioteca {
         terminados: vec![],
         qbit_interfaz_web: true,
         espacio: None,
+        totales: Default::default(),
     }
 }
 

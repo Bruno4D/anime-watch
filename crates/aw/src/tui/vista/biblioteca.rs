@@ -85,11 +85,17 @@ fn dibujar_archivos(f: &mut Frame, app: &mut App, area: Rect) {
                 }
                 _ => Span::raw(""),
             };
+            let ep = Span::raw(a.episodio.map(|e| e.to_string()).unwrap_or_default());
+            let ep = if app.se_pasa(a).is_some() {
+                ep.yellow()
+            } else {
+                ep
+            };
             [
                 vec![icono, nombre].into(),
                 subs.into(),
                 anime.into(),
-                a_la_derecha(a.episodio.map(|e| e.to_string()).unwrap_or_default()),
+                a_la_derecha(ep),
                 Span::styled(textos::fecha_hora(a.modificado), tenue).into(),
             ]
         })
@@ -139,29 +145,27 @@ fn dibujar_archivos(f: &mut Frame, app: &mut App, area: Rect) {
 fn detalle_de(app: &App, a: Option<&Archivo>) -> Vec<Line<'static>> {
     let Some(a) = a else { return vec![] };
     let an = &a.analisis;
-    let mut datos =
-        vec![t!("título detectado «%{busqueda}»", busqueda = an.busqueda()).to_string()];
+    let mut datos: Vec<Span> =
+        vec![t!("título detectado «%{busqueda}»", busqueda = an.busqueda()).into()];
     match a.origen {
         Some(Origen::Automatico) => datos.push(t!("vinculado por el título").into()),
         Some(Origen::Regla) if !a.ignorado => datos.push(t!("vinculado a mano").into()),
         _ => {}
     }
-    if let Some(e) = an.episodio {
-        datos.push(match an.episodio_fin {
-            Some(fin) => t!("episodios %{e}-%{fin}", e = e, fin = fin).into(),
-            None => t!("episodio %{e}", e = e).into(),
-        });
-    }
+    datos.extend(episodio_de(app, a));
     if let Some(g) = &an.grupo {
         datos.push(t!("grupo %{g}", g = g).into());
     }
     if let Some(r) = &an.resolucion {
-        datos.push(r.clone());
+        datos.push(r.clone().into());
     }
-    datos.push(crate::servidor::texto_tamaño(a.tamaño));
+    datos.push(crate::servidor::texto_tamaño(a.tamaño).into());
     let mut lineas = vec![
         Line::from(a.ruta.clone()).bold(),
-        Line::from(datos.join(" · ")),
+        Line::from_iter(datos.into_iter().enumerate().flat_map(|(i, dato)| {
+            let separador = (i > 0).then(|| Span::raw(" · "));
+            separador.into_iter().chain([dato])
+        })),
     ];
     if let Some(c) = &a.subs {
         let (texto, color) = etiqueta_subs(c, app.config_descargas().subs);
@@ -176,6 +180,27 @@ fn detalle_de(app: &App, a: Option<&Archivo>) -> Vec<Line<'static>> {
         ]));
     }
     lineas
+}
+
+/// Qué episodio es un archivo: el de su nombre y, si es otro, el que le toca en AniList. En
+/// amarillo si su anime no llega a él.
+fn episodio_de(app: &App, a: &Archivo) -> Option<Span<'static>> {
+    let en_nombre = a.analisis.episodio?;
+    let mut texto = match a.analisis.episodio_fin {
+        Some(fin) => t!("episodios %{e}-%{fin}", e = en_nombre, fin = fin),
+        None => t!("episodio %{e}", e = en_nombre),
+    }
+    .into_owned();
+    if let Some(ep) = a.episodio.filter(|&ep| ep != en_nombre) {
+        texto.push_str(&t!(" en el nombre, %{ep} en AniList", ep = ep));
+    }
+    Some(match app.se_pasa(a) {
+        Some(total) => {
+            texto.push_str(&t!(", pero el anime solo tiene %{n}", n = total));
+            Span::raw(texto).yellow()
+        }
+        None => Span::raw(texto),
+    })
 }
 
 /// Diálogo de vincular: casi a pantalla completa, con la lista a la izquierda y una vista
@@ -289,12 +314,29 @@ pub(super) fn dibujar_vincular(f: &mut Frame, app: &mut App, v: &mut Vinculo) {
                 );
                 lineas.push(Line::default());
                 lineas.push(campo);
-                lineas.push(
-                    Line::from(t!(
+                let secuela = c.media_id.and_then(|id| match app.fichas.get(&id) {
+                    Some(Carga::Lista(f)) => f.relations.secuela(),
+                    _ => None,
+                });
+                lineas.push(match (v.se_pasan(&app.archivos), secuela) {
+                    (None, _) => Line::from(t!(
                         "Cámbialo si la serie sigue numerando desde la temporada anterior."
                     ))
                     .dark_gray(),
-                );
+                    // El servidor los reparte.
+                    (Some((_, total)), Some(secuela)) => Line::from(plural!(
+                        "Solo tiene %{n} episodio(s): los que pasen de ahí contarán como de «%{secuela}».",
+                        n = total,
+                        secuela = secuela.title.visible()
+                    ))
+                    .gray(),
+                    (Some((cuantos, total)), None) => Line::from(plural!(
+                        "⚠ Solo tiene %{n} episodio(s), y %{n2} archivo(s) pasa(n) de ahí. ¿Es este el anime?",
+                        n = total,
+                        n2 = cuantos
+                    ))
+                    .yellow(),
+                });
             }
             lineas.push(Line::default());
             lineas.push(dato(t!("Aplicar a"), ""));

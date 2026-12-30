@@ -259,6 +259,13 @@ pub struct Media {
     pub etiquetas: Vec<Etiqueta>,
 }
 
+impl Media {
+    /// ¿Tiene menos episodios que ese? (Si no se sabe cuántos, no.)
+    pub fn no_llega_al(&self, episodio: u32) -> bool {
+        self.episodios.is_some_and(|n| n > 0 && episodio > n)
+    }
+}
+
 /// Un episodio en el calendario de emisiones.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Programado {
@@ -318,8 +325,12 @@ impl Entrada {
     }
 
     /// Se ha visto el episodio `episodio`: sube el progreso si iba por debajo. Volver a ver el
-    /// 1 de algo completado lo pasa a Reviendo. None si no cambia nada.
+    /// 1 de algo completado lo pasa a Reviendo. None si no cambia nada; tampoco si el anime no
+    /// llega a ese episodio: el archivo será de otro.
     pub fn ver_episodio(&mut self, episodio: u32) -> Option<Cambios> {
+        if self.media.no_llega_al(episodio) {
+            return None;
+        }
         if self.estado == Estado::Completed && episodio == 1 {
             self.estado = Estado::Repeating;
             self.progreso = 1;
@@ -461,6 +472,22 @@ pub struct Nombre {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Relaciones {
     pub edges: Vec<Relacion>,
+}
+
+impl Relaciones {
+    /// La secuela: mejor la temporada de TV que una película o una OVA.
+    pub fn secuela(&self) -> Option<&NodoRelacion> {
+        let secuelas = self
+            .edges
+            .iter()
+            .filter(|r| r.tipo == "SEQUEL" && r.node.tipo == "ANIME");
+        let secuela = secuelas.min_by_key(|r| match r.node.format.as_deref() {
+            Some("TV") => 0,
+            Some("TV_SHORT" | "ONA") => 1,
+            _ => 2,
+        });
+        secuela.map(|r| &r.node)
+    }
 }
 
 /// Episodios y secuela de un anime (ver [`Cliente::info_medio`]).
@@ -1089,23 +1116,11 @@ impl Cliente {
         } }"#;
         let r: R = self.consulta(QUERY, json!({ "id": media_id })).await?;
         let m = r.media;
-        // Secuela: preferir la temporada de TV a películas u OVAs.
-        let secuela = m
-            .relations
-            .edges
-            .iter()
-            .filter(|e| e.tipo == "SEQUEL" && e.node.tipo == "ANIME")
-            .min_by_key(|r| match r.node.format.as_deref() {
-                Some("TV") => 0,
-                Some("TV_SHORT" | "ONA") => 1,
-                _ => 2,
-            })
-            .map(|r| r.node.id);
         Ok(InfoMedio {
             id: m.id,
             episodios: m.episodes,
             titulo: m.title.preferido,
-            secuela,
+            secuela: m.relations.secuela().map(|n| n.id),
         })
     }
 
@@ -1288,6 +1303,9 @@ mod tests {
         assert!(e.ver_episodio(2).is_none());
         assert!(e.ver_episodio(3).is_none());
         assert_eq!(e.ver_episodio(5).unwrap().progreso, Some(5));
+        // Un archivo mal vinculado: de los 12 no es ninguno, y no se dan por vistos todos.
+        assert!(e.ver_episodio(13).is_none());
+        assert_eq!((e.progreso, e.estado), (5, Estado::Current));
         // Volver a ver el 1 de algo completado: Reviendo.
         let mut e = entrada(Estado::Completed, 12, Some(12));
         assert!(e.ver_episodio(2).is_none());

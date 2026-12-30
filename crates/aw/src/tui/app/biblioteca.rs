@@ -1,5 +1,6 @@
 //! Sección «Biblioteca»: archivos del servidor y diálogo para vincularlos a un anime.
 
+use aw_comun::anilist::Titulo;
 use aw_comun::api::{Alcance, Vincular};
 
 use super::busqueda::{ESPERA_BUSQUEDA, Vuelta};
@@ -65,6 +66,34 @@ pub struct Candidato {
     preferido: String,
     pub detalle: String,
     pub en_lista: bool,
+    /// Cuántos tiene, si se sabe.
+    episodios: Option<u32>,
+}
+
+impl Candidato {
+    fn new(titulo: &Titulo, media_id: u64, episodios: Option<u32>, detalle: &[String]) -> Self {
+        Self {
+            media_id: Some(media_id),
+            titulo: titulo.visible().to_string(),
+            preferido: titulo.preferido.clone(),
+            detalle: detalle.join(" · "),
+            en_lista: false,
+            episodios,
+        }
+    }
+}
+
+/// Lo que se sabe de un candidato, para distinguirlo de los que se llaman parecido: qué es, de
+/// qué año y cuántos episodios tiene.
+fn datos_del_candidato(
+    formato: Option<&str>,
+    año: Option<i32>,
+    episodios: Option<u32>,
+) -> Vec<String> {
+    let mut v = vec![crate::textos::formato(formato.unwrap_or("")).to_string()];
+    v.extend(año.map(|a| a.to_string()));
+    v.extend(episodios.map(|n| plural!("%{n} ep(s)", n = n)));
+    v
 }
 
 pub struct Vinculo {
@@ -98,6 +127,45 @@ impl Vinculo {
 
     pub fn elegido(&self) -> Option<&Candidato> {
         self.candidatos.get(self.lista.selected()?)
+    }
+
+    fn alcance_elegido(&self) -> Alcance {
+        self.alcances()[self.alcance.selected().unwrap_or(0)]
+    }
+
+    /// Lo que se suma al episodio del nombre para tener el de AniList.
+    fn desfase(&self) -> i32 {
+        let en_nombre = self
+            .archivo
+            .analisis
+            .episodio
+            .filter(|_| self.pide_episodio());
+        match (en_nombre, self.episodio.parse::<i64>()) {
+            (Some(en_nombre), Ok(destino)) if destino > 0 => {
+                (destino - i64::from(en_nombre)) as i32
+            }
+            _ => 0,
+        }
+    }
+
+    /// Cuántos de los archivos a los que se va a aplicar pasan del último episodio del anime
+    /// elegido, y cuántos episodios tiene. None: ninguno, o no se sabe.
+    pub fn se_pasan(&self, archivos: &[Archivo]) -> Option<(usize, u32)> {
+        let total = self.elegido()?.episodios.filter(|&n| n > 0)?;
+        let (alcance, desfase) = (self.alcance_elegido(), i64::from(self.desfase()));
+        let (este, clave) = (&self.archivo, self.archivo.analisis.clave());
+        let carpeta = format!("{}/", este.carpeta());
+        let se_pasa = |a: &&Archivo| {
+            let ultimo = a.analisis.episodio_fin.or(a.analisis.episodio);
+            ultimo.is_some_and(|ep| i64::from(ep) + desfase > i64::from(total))
+        };
+        let se_aplica = |a: &&Archivo| match alcance {
+            Alcance::Titulo => a.analisis.clave() == clave,
+            Alcance::Carpeta => a.ruta.starts_with(&carpeta) && !a.analisis.extra,
+            Alcance::Archivo => a.ruta == este.ruta,
+        };
+        let cuantos = archivos.iter().filter(se_pasa).filter(se_aplica).count();
+        (cuantos > 0).then_some((cuantos, total))
     }
 
     /// Lo que se dice si no hay ningún anime que elegir. (Si no se ha podido buscar, ya se ve
@@ -209,6 +277,7 @@ impl App {
                 if primera && self.seccion == Seccion::Biblioteca {
                     self.entrar_en_biblioteca();
                 }
+                self.totales = b.totales;
                 self.emparejando = b.emparejando;
                 self.ffprobe = b.ffprobe;
                 self.seguimientos_recibidos(b.seguimientos, b.terminados);
@@ -433,16 +502,12 @@ impl App {
                 .into_iter()
                 .take(6)
             {
+                let m = &e.media;
+                let mut datos = datos_del_candidato(m.formato.as_deref(), m.año, m.episodios);
+                datos.push(e.estado.nombre().into());
                 c.push(Candidato {
-                    media_id: Some(e.media.id),
-                    titulo: e.media.titulo.visible().to_string(),
-                    preferido: e.media.titulo.preferido.clone(),
-                    detalle: format!(
-                        "{} · {}",
-                        crate::textos::formato(e.media.formato.as_deref().unwrap_or("")),
-                        e.estado.nombre()
-                    ),
                     en_lista: true,
+                    ..Candidato::new(&m.titulo, m.id, m.episodios, &datos)
                 });
             }
         }
@@ -450,20 +515,10 @@ impl App {
             if c.iter().any(|x| x.media_id == Some(r.id)) {
                 continue;
             }
-            let mut detalle =
-                vec![crate::textos::formato(r.format.as_deref().unwrap_or("")).to_string()];
-            if let Some(a) = r.season_year {
-                detalle.push(a.to_string());
-            }
-            if let Some(n) = r.episodes {
-                detalle.push(plural!("%{n} ep(s)", n = n));
-            }
+            let datos = datos_del_candidato(r.format.as_deref(), r.season_year, r.episodes);
             c.push(Candidato {
-                media_id: Some(r.id),
-                titulo: r.titulo.visible().to_string(),
-                preferido: r.titulo.preferido.clone(),
-                detalle: detalle.join(" · "),
                 en_lista: self.entrada(r.id).is_some(),
+                ..Candidato::new(&r.titulo, r.id, r.episodes, &datos)
             });
         }
         c.push(Candidato {
@@ -472,6 +527,7 @@ impl App {
             preferido: String::new(),
             detalle: String::new(),
             en_lista: false,
+            episodios: None,
         });
         let pos = elegido
             .and_then(|id| c.iter().position(|x| x.media_id == id))
@@ -516,23 +572,12 @@ impl App {
 
     fn confirmar_vincular(&mut self, v: &Vinculo) {
         let Some(c) = v.elegido() else { return };
-        let alcance = v.alcances()[v.alcance.selected().unwrap_or(0)];
-        let desfase = match (
-            v.pide_episodio(),
-            v.archivo.analisis.episodio,
-            v.episodio.parse::<i64>(),
-        ) {
-            (true, Some(en_nombre), Ok(destino)) if destino > 0 => {
-                (destino - i64::from(en_nombre)) as i32
-            }
-            _ => 0,
-        };
         let peticion = Vincular {
             ruta: v.archivo.ruta.clone(),
-            alcance,
+            alcance: v.alcance_elegido(),
             media_id: c.media_id,
             titulo_anime: c.media_id.map(|_| c.preferido.clone()),
-            desfase,
+            desfase: v.desfase(),
         };
         self.al_servidor(
             move |s| async move { s.vincular(&peticion).await },
@@ -940,6 +985,98 @@ mod tests {
             pulsar(&mut app, KeyCode::Down);
         }
         assert_eq!(elegido(&app), Some(None));
+    }
+
+    #[tokio::test]
+    async fn avisa_si_los_episodios_no_caben_en_el_anime() {
+        let mut app = app_con(config_con_servidor());
+        let mut ova = pruebas::entrada(7, "Serie Zoku OVA");
+        ova.media.episodios = Some(1);
+        ova.media.formato = Some("OVA".into());
+        ova.media.año = Some(2016);
+        app.mi_lista.entradas = vec![ova, pruebas::entrada(8, "Larga")];
+        let mut archivos: Vec<Archivo> = (1..=4)
+            .map(|ep| archivo(&format!("Zoku/[A] Serie Zoku - 0{ep}.mkv")))
+            .collect();
+        archivos.push(archivo("Zoku/[A] Serie Zoku S2 OVA.mkv"));
+        app.archivos = archivos;
+        app.seccion = Seccion::Biblioteca;
+        app.biblioteca.pestaña = PestañaBiblioteca::Todos;
+        app.biblioteca.tabla.select(Some(0));
+        pulsar(&mut app, KeyCode::Enter);
+        // Se ve qué es cada uno, aunque sea de tu lista.
+        assert!(pantalla(&mut app, 160, 30).contains("OVA · 2016 · 1 ep · Viendo"));
+        // Este cabe, pero no los demás que se llaman igual.
+        pulsar(&mut app, KeyCode::Enter);
+        let aviso = "⚠ Solo tiene 1 episodio, y 3 archivos pasan de ahí.";
+        let p = pantalla(&mut app, 160, 30);
+        assert!(p.contains(aviso), "{p}");
+        // Los de la carpeta, tampoco; él solo, sí.
+        pulsar(&mut app, KeyCode::Down);
+        assert!(pantalla(&mut app, 160, 30).contains(aviso));
+        pulsar(&mut app, KeyCode::Down);
+        let p = pantalla(&mut app, 160, 30);
+        assert!(
+            !p.contains("Solo tiene") && p.contains("Cámbialo si"),
+            "{p}"
+        );
+        // Con el número cambiado cuenta lo que quedaría.
+        pulsar(&mut app, KeyCode::Up);
+        pulsar(&mut app, KeyCode::Up);
+        pulsar(&mut app, KeyCode::Backspace);
+        pulsar(&mut app, KeyCode::Char('9'));
+        assert!(pantalla(&mut app, 160, 30).contains("y 4 archivos pasan de ahí"));
+        // Si tiene secuela, el servidor los pasa a ella.
+        let ficha = serde_json::from_value(serde_json::json!({
+            "id": 7, "title": { "userPreferred": "Serie Zoku OVA" },
+            "startDate": {}, "endDate": {}, "studios": { "nodes": [] }, "siteUrl": "",
+            "coverImage": {}, "relations": { "edges": [{ "relationType": "SEQUEL", "node": {
+                "id": 9, "type": "ANIME", "title": { "userPreferred": "Serie Kan" } } }] },
+        }));
+        app.fichas.insert(7, Carga::Lista(ficha.unwrap()));
+        let p = pantalla(&mut app, 160, 30);
+        assert!(p.contains("contarán como de «Serie Kan»"), "{p}");
+    }
+
+    #[test]
+    fn un_episodio_que_no_cabe_se_ve_en_su_fila() {
+        let mut app = app_con(config_con_servidor());
+        let mut e = pruebas::entrada(7, "Corta");
+        e.media.episodios = Some(12);
+        app.mi_lista.entradas = vec![e];
+        let de = |nombre: &str, ep: u32| Archivo {
+            media_id: Some(7),
+            episodio: Some(ep),
+            ..archivo(nombre)
+        };
+        // De los que no están en tu lista, los dice el servidor.
+        let ajeno = Archivo {
+            media_id: Some(9),
+            titulo_anime: Some("Una OVA".into()),
+            ..archivo("[B] Otra - 05.mkv")
+        };
+        app.recibir(Mensaje::Biblioteca(Ok(Biblioteca {
+            totales: HashMap::from([(9, 1), (7, 100)]),
+            ..biblioteca(vec![
+                de("[A] Corta - 75.mkv", 63),
+                de("[A] Corta - 12.mkv", 12),
+                ajeno,
+            ])
+        })));
+        app.seccion = Seccion::Biblioteca;
+        app.biblioteca.pestaña = PestañaBiblioteca::Todos;
+        for (fila, detalle) in [
+            "episodio 75 en el nombre, 63 en AniList, pero el anime solo tiene 12 · grupo A",
+            "«Corta» · episodio 12 · grupo A",
+            "episodio 5, pero el anime solo tiene 1 · grupo B",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            app.biblioteca.tabla.select(Some(fila));
+            let p = pantalla(&mut app, 160, 20);
+            assert!(p.contains(detalle), "falta «{detalle}»:\n{p}");
+        }
     }
 
     #[test]

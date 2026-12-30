@@ -105,6 +105,9 @@ pub struct Biblioteca {
     /// Espacio del disco de la biblioteca (None si no se pudo saber).
     #[serde(default)]
     pub espacio: Option<Espacio>,
+    /// Cuántos episodios tiene cada anime, de los que se sabe.
+    #[serde(default)]
+    pub totales: HashMap<u64, u32>,
 }
 
 /// Espacio de un disco, en bytes.
