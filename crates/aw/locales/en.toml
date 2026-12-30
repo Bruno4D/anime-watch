@@ -503,6 +503,7 @@ _version = 1
 "Cierra aw y ejecuta una de estas, luego vuelve a abrirlo:" = "Close aw, run one of these, then open it again:"
 "buscando %{n} serie(s) en AniList… " = "searching AniList for %{n} series… "
 "instala ffmpeg en el servidor para ver los subtítulos " = "install ffmpeg on the server to see the subtitles "
+"extra" = "extra"
 "ignorado" = "ignored"
 "«%{busqueda}»" = "“%{busqueda}”"
 "Añadido" = "Added"

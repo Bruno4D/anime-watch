@@ -167,11 +167,7 @@ impl VistaTorrents {
         if self.anime.get(&r.id).is_some_and(|id| *id != o.media_id) {
             return false;
         }
-        match (r.analisis.episodio, r.analisis.episodio_fin) {
-            (Some(i), Some(f)) => (i..=f).contains(&ep),
-            (Some(i), None) => i == ep,
-            _ => false,
-        }
+        r.analisis.episodios().is_some_and(|e| e.contains(&ep))
     }
 
     /// Ordena los resultados: siempre primero lo que estás viendo y, después, tus grupos
@@ -618,9 +614,8 @@ impl App {
             });
         }
         let hay = self.descargados.get(t.anime.get(&r.id)?)?;
-        let desde = r.analisis.episodio?;
-        let hasta = r.analisis.episodio_fin.unwrap_or(desde);
-        (desde..=hasta)
+        let mut episodios = r.analisis.episodios()?;
+        episodios
             .all(|ep| hay.contains_key(&ep))
             .then_some(YaEsta::EnServidor)
     }
@@ -1219,13 +1214,13 @@ fn nuevo_seguimiento(o: &Objetivo, r: &Resultado, consulta: &str) -> Result<Segu
         .grupo
         .clone()
         .ok_or(t!("El torrent no indica el grupo que lo publica."))?;
-    let ep = a.episodio.ok_or(t!(
-        "No se sabe qué episodio es este torrent: elige uno de un episodio."
-    ))?;
-    let desde = match a.episodio_fin {
-        Some(fin) if fin > ep => fin + 1,
-        _ => ep,
-    };
+    let (ep, fin) = a
+        .episodios()
+        .ok_or(t!(
+            "No se sabe qué episodio es este torrent: elige uno de un episodio."
+        ))?
+        .into_inner();
+    let desde = if fin > ep { fin + 1 } else { ep };
     Ok(Seguimiento {
         media_id: o.media_id,
         titulo_anime: o.titulo.clone(),
@@ -1413,6 +1408,29 @@ mod tests {
             nuevo_seguimiento(&o, &r("[Erai-raws] Sayonara Lara - 01 ~ 08 [1080p]"), "").unwrap();
         assert_eq!(s.desde_episodio, 9);
         assert!(nuevo_seguimiento(&o, &r("Sayonara Lara - 05"), "").is_err());
+        // Un especial no dice por qué episodio va el grupo.
+        let especial = r("[Erai-raws] Sayonara Lara - S00E05 [1080p]");
+        assert!(nuevo_seguimiento(&o, &especial, "").is_err());
+    }
+
+    #[test]
+    fn que_torrents_traen_el_episodio() {
+        let mut app = app();
+        app.torrents.objetivo = Some(Objetivo {
+            media_id: 7,
+            titulo: "Sayonara Lara".into(),
+            episodio: Some(4),
+        });
+        let trae = |t: &str| {
+            let mut r = rss().remove(0);
+            r.analisis = aw_comun::nombre::analizar(t);
+            app.torrents.tiene_episodio(&r)
+        };
+        assert!(trae("[X] Sayonara Lara - 04 [1080p]"));
+        assert!(trae("[X] Sayonara Lara - 01 ~ 08 [1080p]"));
+        assert!(!trae("[X] Sayonara Lara - 05 [1080p]"));
+        assert!(!trae("[X] Sayonara Lara S00E04 [1080p]"));
+        assert!(!trae("[X] Sayonara Lara [1080p]"));
     }
 
     #[test]

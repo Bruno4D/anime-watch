@@ -169,7 +169,8 @@ struct Serie {
 impl Serie {
     fn de(s: &Seguimiento) -> Self {
         Self {
-            titulo: normalizar(&s.titulo_torrent),
+            // Los de antes pueden llevar los dos nombres de la serie: «Romaji | English».
+            titulo: normalizar(nombre::primera_parte(&s.titulo_torrent)),
             temporada: s.temporada,
         }
     }
@@ -234,14 +235,14 @@ fn episodios_que_hay(
     let serie = Serie::de(s);
     for a in biblioteca {
         if a.media_id == Some(s.media_id) || a.ruta.starts_with(&carpeta) {
-            ya.extend(a.analisis.episodio);
+            ya.extend(a.analisis.episodios().into_iter().flatten());
             ya.extend(a.episodio);
         }
     }
     for t in torrents {
         let an = nombre::analizar(&t.name);
         if serie.es(&an) {
-            ya.extend(an.episodio);
+            ya.extend(an.episodios().into_iter().flatten());
         }
     }
     ya
@@ -258,21 +259,25 @@ fn candidatos<'a>(
     let mut por_episodio: BTreeMap<u32, Vec<&Resultado>> = BTreeMap::new();
     for r in resultados {
         let a = &r.analisis;
-        let Some(ep) = a.episodio else { continue };
+        // Uno suelto: de los lotes no se baja solo lo que falta.
+        let Some(ep) = a
+            .episodios()
+            .filter(|e| e.start() == e.end())
+            .map(|e| *e.start())
+        else {
+            continue;
+        };
         let del_grupo = a
             .grupo
             .as_deref()
             .is_some_and(|g| g.eq_ignore_ascii_case(&s.grupo));
         let resolucion = match (&s.resolucion, &a.resolucion) {
-            (Some(quiero), Some(es)) => quiero.eq_ignore_ascii_case(es),
+            (Some(quiero), Some(es)) => nombre::resolucion(quiero) == *es,
             (Some(_), None) => false,
             (None, _) => true,
         };
-        let suelto = a.episodio_fin.is_none_or(|f| f == ep);
         if del_grupo
             && resolucion
-            && suelto
-            && !a.extra
             && !r.remake
             && ep >= s.desde_episodio
             && !ya.contains(&ep)
@@ -580,6 +585,41 @@ mod tests {
         };
         assert!(!completo(&toda(Some(1)), 2, &[], &primera));
         assert!(completo(&toda(Some(2)), 2, &[], &primera));
+    }
+
+    #[test]
+    fn se_escriba_como_se_escriba() {
+        let ids = |s: &Seguimiento, nombres: &[&str]| -> Vec<u64> {
+            let rs: Vec<_> = (1..)
+                .zip(nombres)
+                .map(|(id, n)| resultado(id, n, 5))
+                .collect();
+            let c = candidatos(s, &rs, &HashSet::new());
+            c.values().flatten().map(|r| r.id).collect()
+        };
+        // De cuando se guardaba la resolución como venía, y los dos nombres de la serie.
+        let antiguo = Seguimiento {
+            resolucion: Some("1920x1080".into()),
+            titulo_torrent: "Sayonara Lara | Goodbye Lara".into(),
+            ..seguimiento()
+        };
+        let nombres = [
+            "[Erai-raws] Sayonara Lara - 04 [1080p]",
+            "[Erai-raws] Sayonara Lara | Goodbye Lara - 05 [BD 1920x1080 x265]",
+            "[Erai-raws] Sayonara Lara - 06 [720p]",
+            // Un especial no es el episodio 7.
+            "[Erai-raws] Sayonara Lara - S00E07 [1080p]",
+        ];
+        assert_eq!(ids(&antiguo, &nombres), [1, 2]);
+        assert_eq!(ids(&seguimiento(), &nombres), [1, 2]);
+
+        // De un lote que se está bajando vienen todos; de un especial, ninguno de la serie.
+        let bajando = [
+            torrent("[Erai-raws] Sayonara Lara - 01 ~ 04 [1080p][Batch]", 0.5),
+            torrent("[Erai-raws] Sayonara Lara - S00E07 [1080p].mkv", 0.5),
+        ];
+        let hay = episodios_que_hay(&seguimiento(), &[], &bajando);
+        assert_eq!(hay, (1..=4).collect());
     }
 
     #[test]

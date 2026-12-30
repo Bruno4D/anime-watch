@@ -63,6 +63,7 @@ fn dibujar_archivos(f: &mut Frame, app: &mut App, area: Rect) {
             let nombre = Span::raw(a.nombre().to_string());
             let nombre = if marcado { nombre.red() } else { nombre };
             let anime = match (&a.titulo_anime, a.ignorado) {
+                (_, true) if a.origen.is_none() => Span::styled(t!("extra"), tenue),
                 (_, true) => Span::styled(t!("ignorado"), tenue),
                 (Some(t), _) => Span::raw(match a.media_id {
                     Some(id) => app.titulo_visible_o(id, t),

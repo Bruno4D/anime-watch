@@ -422,6 +422,10 @@ diálogo para vincularlo:
    desde la temporada anterior (p. ej. `S2 - 25`), escribe el episodio real (1) y se aplicará
    el desfase a todos.
 
+Openings, endings y especiales (`S00E02`, `Serie - 12.5`) salen como «extra»: no son episodios de la
+serie, así que verlos no cambia tu progreso. Un especial que tenga su propia entrada en AniList se
+puede vincular a ella con `Intro`.
+
 **Borrar episodios del servidor**: `espacio` marca archivos, `*` marca todos los que se ven
 (combínalo con `/`), y `d` o `Supr` borra los marcados (o el elegido, si no hay ninguno). Desde
 cualquier sección, `x` borra los episodios ya vistos de un anime y `X` el **anime entero**, con los

@@ -50,9 +50,14 @@ pub struct Busqueda {
     pub fecha: i64,
 }
 
-/// Clave con la que se agrupan los archivos de una misma serie.
+/// Clave con la que se agrupan los archivos de una misma serie. Los especiales («S00E02») van
+/// aparte: vincular la serie no es vincularlos a ellos, ni al revés.
 pub fn clave(a: &Analisis) -> String {
-    nombre::normalizar(&a.busqueda())
+    let clave = nombre::normalizar(&a.busqueda());
+    match a.temporada {
+        Some(0) => format!("{clave} season 0"),
+        _ => clave,
+    }
 }
 
 fn alcance_texto(a: Alcance) -> &'static str {
@@ -244,12 +249,22 @@ impl Bd {
             return Ok(false);
         }
         let tx = con.transaction()?;
-        let rutas: Vec<String> = {
-            let mut st = tx.prepare("SELECT ruta FROM archivos")?;
-            st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?
+        let archivos: Vec<(String, String)> = {
+            let mut st = tx.prepare("SELECT ruta, clave FROM archivos")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?
         };
-        for ruta in &rutas {
+        for (ruta, clave_anterior) in &archivos {
             let a = analizar_ruta(ruta);
+            // Lo que vinculaste por el título vale para el título como se lee ahora.
+            if a.clave != *clave_anterior && !a.analisis.extra {
+                tx.execute(
+                    "INSERT OR IGNORE INTO reglas (alcance, valor, media_id, titulo, desfase, creada)
+                     SELECT alcance, ?2, media_id, titulo, desfase, creada FROM reglas
+                     WHERE alcance = 'titulo' AND valor = ?1",
+                    [clave_anterior, &a.clave],
+                )?;
+            }
             tx.execute(
                 "UPDATE archivos SET analisis = ?2, clave = ?3, clave_carpeta = ?4 WHERE ruta = ?1",
                 params![
@@ -596,14 +611,16 @@ impl Bd {
                 archivo.media_id = regla.media_id;
                 archivo.titulo_anime = regla.titulo.clone();
                 archivo.ignorado = regla.media_id.is_none();
+                // En la carpeta de una serie, el episodio de un especial no es de la serie.
+                let ajeno = archivo.analisis.extra && regla.alcance == Alcance::Carpeta;
                 archivo.episodio = archivo
                     .analisis
                     .episodio
-                    .filter(|_| !archivo.ignorado)
+                    .filter(|_| !archivo.ignorado && !ajeno)
                     .and_then(|e| u32::try_from(i64::from(e) + i64::from(regla.desfase)).ok())
                     .filter(|&e| e > 0);
             } else if archivo.analisis.extra {
-                // Openings, endings, avances…: ignorados sin necesidad de regla.
+                // Openings, endings, especiales…: ignorados sin necesidad de regla.
                 archivo.ignorado = true;
             } else if let Some((id, titulo)) = busquedas
                 .get(&clave)
@@ -1041,7 +1058,7 @@ fn pasar_a_secuela(archivo: &mut Archivo, medios: &HashMap<u64, InfoMedio>) {
 }
 
 /// Cambiar al modificar el análisis de nombres: fuerza a reanalizar la biblioteca al arrancar.
-const VERSION_ANALISIS: &str = "3";
+const VERSION_ANALISIS: &str = "4";
 
 /// Cambiar al modificar `nyaa::subs_por_pagina` o `pistas::clasificar`: borra las
 /// comprobaciones guardadas. (4: subtítulos en inglés.)
@@ -1084,7 +1101,7 @@ pub fn analizar_ruta(ruta: &str) -> AnalisisRuta {
             a.temporada = analisis.temporada;
         }
         let cc = clave(&a);
-        if !cc.is_empty() && cc != c {
+        if !cc.is_empty() && cc != c && !a.extra {
             clave_carpeta = cc;
             texto_carpeta = a.busqueda();
         }
@@ -1156,6 +1173,49 @@ mod tests {
     }
 
     #[test]
+    fn los_especiales_no_son_episodios_de_la_serie() {
+        let bd = Bd::en_memoria().unwrap();
+        let especial = "Lote/[G] Serie - S00E02 [1080p].mkv";
+        let episodio = "Lote/[G] Serie - S01E02 [1080p].mkv";
+        let ova = "[G] Serie S2 OVA [1080p]/[G] Serie S2 OVA - 01 [1080p].mkv";
+        bd.sincronizar(&[disco(especial), disco(episodio), disco(ova)])
+            .unwrap();
+        for (clave, id) in [("serie", 7), ("serie season 2", 8)] {
+            bd.guardar_busqueda(clave, Some(id), Some("Serie")).unwrap();
+        }
+        let visto = |ruta: &str| {
+            let b = bd.biblioteca().unwrap();
+            let a = b.iter().find(|a| a.ruta == ruta).unwrap();
+            (a.media_id, a.episodio, a.ignorado)
+        };
+        let vincular = |alcance, valor: &str, id| {
+            bd.guardar_regla(&Regla {
+                alcance,
+                valor: valor.into(),
+                media_id: Some(id),
+                titulo: Some("Serie".into()),
+                desfase: 0,
+            })
+            .unwrap();
+        };
+        assert_eq!(visto(episodio), (Some(7), Some(2), false));
+        assert_eq!(visto(especial), (None, None, true));
+        // Ni la carpeta de unas OVA dice que lo de dentro sea la temporada.
+        assert_eq!(visto(ova), (None, None, false));
+        // Lo que se vincula por el título de la serie, o por su carpeta, no es para ellos.
+        vincular(Alcance::Titulo, "serie", 9);
+        assert_eq!(visto(episodio), (Some(9), Some(2), false));
+        assert_eq!(visto(especial), (None, None, true));
+        vincular(Alcance::Carpeta, "Lote", 10);
+        assert_eq!(visto(especial), (Some(10), None, false));
+        // Y al revés: por el suyo, todos los especiales, con su número.
+        let clave = bd.clave_de(especial).unwrap().unwrap();
+        vincular(Alcance::Titulo, &clave, 11);
+        assert_eq!(visto(especial), (Some(11), Some(2), false));
+        assert_eq!(visto(episodio), (Some(9), Some(2), false));
+    }
+
+    #[test]
     fn numeracion_continua_pasa_a_las_secuelas() {
         let bd = Bd::en_memoria().unwrap();
         let carpeta = "[Erai-raws] Akagami no Shirayuki-hime - 01 ~ 24 [1080p]";
@@ -1206,13 +1266,21 @@ mod tests {
         )])
         .unwrap();
         bd.guardar_busqueda("rezero", None, None).unwrap();
-        // Simular una base de datos de una versión anterior.
+        // Simular una base de datos de una versión anterior, con la serie vinculada a mano.
         bd.con()
             .execute(
                 "UPDATE archivos SET clave = 'rezero', clave_carpeta = ''",
                 [],
             )
             .unwrap();
+        bd.guardar_regla(&Regla {
+            alcance: Alcance::Titulo,
+            valor: "rezero".into(),
+            media_id: Some(21355),
+            titulo: Some("Re:Zero".into()),
+            desfase: 0,
+        })
+        .unwrap();
         assert!(bd.reanalizar_si_hace_falta().unwrap());
         assert!(!bd.reanalizar_si_hace_falta().unwrap());
         let clave = bd
@@ -1220,8 +1288,9 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(clave, "re zero kara hajimeru isekai seikatsu");
-        // La búsqueda fallida se olvida para reintentarla.
+        // La búsqueda fallida se olvida para reintentarla; lo vinculado, sigue vinculado.
         assert!(bd.busqueda("rezero").unwrap().is_none());
+        assert_eq!(bd.biblioteca().unwrap()[0].media_id, Some(21355));
     }
 
     #[test]
