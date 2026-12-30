@@ -114,6 +114,8 @@ pub struct Identificado {
     pub archivo: Archivo,
     pub base: Base,
     clave: String,
+    /// Un especial u otro extra que está en la carpeta de un anime: no es un episodio suyo.
+    ajeno: bool,
     /// Se sabe de qué anime es su carpeta, pero su título puede decir que es de otra temporada.
     pub falta_su_titulo: bool,
     /// Los anime cuyos datos hacen falta para decidirlo.
@@ -197,6 +199,7 @@ impl Identificador {
             archivo: fila.archivo,
             base: Base::default(),
             clave: fila.clave,
+            ajeno: extra && regla.is_some_and(|r| r.alcance == Alcance::Carpeta),
             falta_su_titulo: false,
             depende_de: Vec::new(),
         };
@@ -206,14 +209,12 @@ impl Identificador {
             None if extra => i.base.ignorado = true,
             None => self.por_su_titulo(&mut i, &fila.clave_carpeta, numeros),
         }
-        // En la carpeta de una serie, el episodio de un especial no es de la serie.
-        let ajeno = extra && regla.is_some_and(|r| r.alcance == Alcance::Carpeta);
         let (a, base) = (&mut i.archivo, &i.base);
         a.media_id = base.media_id;
         a.titulo_anime = base.titulo.clone();
         a.ignorado = base.ignorado;
         a.episodio = match base.media_id {
-            Some(_) if !ajeno => a.analisis.episodio_con(base.desfase),
+            Some(_) if !i.ajeno => a.analisis.episodio_con(base.desfase),
             _ => None,
         };
         if let (Some(id), Some(ep)) = (a.media_id, a.episodio) {
@@ -304,12 +305,14 @@ impl Identificador {
     /// de la edición.) Un extra solo cuenta si no hay otra cosa: «Serie - 12.5», vinculado al
     /// especial que es.
     fn numerar_los_de_uno(&self, archivos: &mut [Identificado]) {
-        let de_uno = |a: &Archivo| a.media_id.filter(|&id| self.total(id) == Some(1));
+        let es_de_uno = |id: &u64| self.total(*id) == Some(1);
+        let de_uno = |i: &Identificado| i.archivo.media_id.filter(|id| !i.ajeno && es_de_uno(id));
         let titulo = |a: &Archivo| nombre::normalizar(&a.analisis.titulo);
         // De cada anime, el mayor de los que no tienen número (None: ya hay uno que sí).
         let mut mayores: HashMap<u64, Option<(bool, u64, String)>> = HashMap::new();
-        for a in archivos.iter().map(|i| &i.archivo) {
-            let Some(id) = de_uno(a) else { continue };
+        for i in archivos.iter() {
+            let Some(id) = de_uno(i) else { continue };
+            let a = &i.archivo;
             let normal = !a.analisis.extra;
             let mayor = mayores
                 .entry(id)
@@ -321,8 +324,9 @@ impl Identificador {
                 *mayor = std::mem::take(mayor).max((normal, a.tamaño, titulo(a)));
             }
         }
-        for a in archivos.iter_mut().map(|i| &mut i.archivo) {
-            let mayor = de_uno(a).and_then(|id| mayores.get(&id)?.as_ref());
+        for i in archivos {
+            let mayor = de_uno(i).and_then(|id| mayores.get(&id)?.as_ref());
+            let a = &mut i.archivo;
             if mayor.is_some_and(|(normal, _, t)| *normal != a.analisis.extra && *t == titulo(a)) {
                 a.episodio = Some(1);
             }
@@ -440,7 +444,7 @@ pub fn vincular(antes: &[Identificado], reglas: &[Regla], v: &Vincular) -> Optio
 }
 
 /// Cambiar al modificar el análisis de nombres: fuerza a reanalizar la biblioteca al arrancar.
-pub const VERSION_ANALISIS: &str = "5";
+pub const VERSION_ANALISIS: &str = "6";
 
 /// Resultado de analizar la ruta de un archivo.
 pub struct AnalisisRuta {
@@ -739,6 +743,11 @@ mod tests {
             .anime(3, "Cine", 1, None);
         assert_eq!(p.son("Cine/Cine.mkv"), de(3, 1..=1));
         assert_eq!(p.son("Cine/Cine - NCED"), [(Some(3), None)]);
+        // Ni aunque solo queden ellos, porque ya se ha visto y borrado.
+        let p = Prueba::new(&["Cine/Cine - NCED.mkv".into()])
+            .regla(Alcance::Carpeta, "Cine", 3)
+            .anime(3, "Cine", 1, None);
+        assert_eq!(p.son("Cine/"), [(Some(3), None)]);
     }
 
     /// Tres temporadas de 12, 12 y 24 episodios, y una carpeta con archivos de la segunda.

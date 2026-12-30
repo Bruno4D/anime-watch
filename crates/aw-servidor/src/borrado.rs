@@ -85,7 +85,8 @@ fn no_volver_a_bajar(bd: &Bd, biblioteca: &[Archivo], borrados: &[String]) -> Re
         let episodios = biblioteca
             .iter()
             .filter(|a| a.media_id == Some(s.media_id) && borrados.contains(&a.ruta))
-            .filter_map(|a| a.analisis.episodio)
+            .filter_map(|a| a.analisis.episodios())
+            .flatten()
             .filter(|ep| *ep >= s.desde_episodio && !s.descargados.contains(ep));
         for ep in episodios {
             bd.anotar_auto_descarga(s.media_id, ep, 0)?;
@@ -170,6 +171,7 @@ mod tests {
             "Lote/[G] Lote - 01.mkv",
             "Lote/[G] Lote - 02.mkv",
             "A medias/[G] A medias - 01.mkv",
+            "Serie/[G] Serie S00E03.mkv",
         ];
         for a in archivos {
             fs::create_dir_all(raiz.join(a).parent().unwrap()).unwrap();
@@ -235,6 +237,8 @@ mod tests {
         let quitar = |h: &str| vec![format!("delete hashes={h}&deleteFiles=false")];
         assert_eq!(borrar(&[0]).await, quitar("uno"));
         assert_eq!(borrar(&[1]).await, quitar("dos"));
+        // Un especial no es el episodio 3, que aún se tiene que bajar.
+        assert!(borrar(&[5]).await.is_empty());
         assert_eq!(estado.bd.seguimientos().unwrap()[0].descargados, [1, 2]);
         // Un lote, cuando ya no le queda ninguno.
         assert!(borrar(&[2]).await.is_empty());

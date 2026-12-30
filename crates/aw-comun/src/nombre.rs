@@ -343,9 +343,10 @@ pub fn analizar(nombre: &str) -> Analisis {
     }
     a.episodio_fin = a.episodio_fin.filter(|&fin| Some(fin) > a.episodio);
 
-    // Extras: «Título - NCOP», «Título - NCED 2», «Título - PV»…
+    // Extras: «Título - NCOP», «Título - NCED 2», «Título - PV»… Su número no es de un episodio.
     if let Some(c) = EXTRA.captures(&a.titulo) {
         a.extra = true;
+        (a.episodio, a.episodio_fin) = (None, None);
         a.titulo = a.titulo[..c.get(0).unwrap().start()].to_string();
     } else if a.episodio.is_none() && EXTRA_SOLO.is_match(&a.titulo) {
         a.extra = true;
@@ -865,6 +866,11 @@ mod tests {
                 "Captain Tsubasa · extra",
             ),
             ("[X] Serie - 12.5 [1080p].mkv", "Serie · extra · 1080p · X"),
+            // Es el segundo que hay, no el del episodio 2.
+            (
+                "[X] Serie - NCED 2 [1080p].mkv",
+                "Serie · extra · 1080p · X",
+            ),
             // Con sus OVA, sigue siendo la temporada.
             (
                 "[X] Lucky Star S01 + OVA [BD 1080p]",

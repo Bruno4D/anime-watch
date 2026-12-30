@@ -1182,7 +1182,7 @@ mod tests {
         pulsar(&mut app, KeyCode::Char('1'));
         let p = pantalla(&mut app, 160, 30);
         assert!(p.contains("12 archivos, y los que lleguen después"), "{p}");
-        assert!(p.contains("12 archivos: «Serie» y sus subcarpetas"), "{p}");
+        assert!(p.contains("13 archivos: «Serie» y sus subcarpetas"), "{p}");
         assert!(!p.contains("pasan de ahí"), "{p}");
 
         let mut aviso = |titulo: Option<&str>, r: Option<(usize, usize)>| {
