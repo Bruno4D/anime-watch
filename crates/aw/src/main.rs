@@ -266,7 +266,7 @@ async fn ejecutar(orden: Option<Orden>, consola_propia: bool) -> Result<()> {
 
 /// Con `[local]`, arranca el servidor dentro de `aw` y lo deja en `config.servidor`.
 async fn conexion(mut config: Config) -> Result<Config> {
-    let Some(local) = config.local.take() else {
+    let Some(local) = &config.local else {
         return Ok(config);
     };
     if config.servidor.is_some() {
@@ -278,7 +278,7 @@ async fn conexion(mut config: Config) -> Result<Config> {
             )
         );
     }
-    config.servidor = Some(local::conectar(&local).await?);
+    config.servidor = Some(local::conectar(local).await?);
     Ok(config)
 }
 

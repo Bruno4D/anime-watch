@@ -194,25 +194,25 @@ impl App {
         let tamaño = servidor::texto_tamaño(bytes);
         let titulo = match &que {
             QueBorrar::Vistos(t) => plural!(
-                "¿Borrar del servidor %{n} episodio(s) visto(s) de «%{t}» (%{tamaño})?",
+                "¿Borrar %{n} episodio(s) visto(s) de «%{t}» (%{tamaño})?",
                 n = n,
                 t = t,
                 tamaño = tamaño
             ),
             QueBorrar::Episodios(t) => plural!(
-                "¿Borrar del servidor %{n} archivo(s) de «%{t}» (%{tamaño})?",
+                "¿Borrar %{n} archivo(s) de «%{t}» (%{tamaño})?",
                 n = n,
                 t = t,
                 tamaño = tamaño
             ),
             QueBorrar::Anime(t) => plural!(
-                "¿Borrar del servidor TODO «%{t}»: %{n} archivo(s), %{tamaño}?",
+                "¿Borrar TODO «%{t}»: %{n} archivo(s), %{tamaño}?",
                 t = t,
                 n = n,
                 tamaño = tamaño
             ),
             QueBorrar::Archivos => plural!(
-                "¿Borrar %{n} archivo(s) del servidor (%{tamaño})?",
+                "¿Borrar %{n} archivo(s) (%{tamaño})?",
                 n = n,
                 tamaño = tamaño
             ),
@@ -401,8 +401,42 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::super::pruebas::{app_con_servidor, archivo_de, pulsar};
+    use super::super::pruebas::{app_con_servidor, archivo_de, pantalla, pulsar};
     use super::*;
+
+    /// Con el anime en este PC no hay más disco que el suyo: que quede claro qué se borra.
+    #[test]
+    fn dice_de_donde_se_borra() {
+        let mut app = app_con_servidor();
+        for (conexion, titulo) in [
+            (Conexion::Servidor("http://x".into()), "Borrar del servidor"),
+            (Conexion::Local("~/Anime".into()), "Borrar de este PC"),
+        ] {
+            let en_este_pc = matches!(conexion, Conexion::Local(_));
+            app.conexion = conexion;
+            pulsar(&mut app, KeyCode::Char('x'));
+            let p = pantalla(&mut app, 100, 24);
+            assert!(p.contains(titulo), "{p}");
+            assert!(p.contains("¿Borrar 2 episodios vistos de «Serie»"), "{p}");
+            pulsar(&mut app, KeyCode::Esc);
+            // Lo mismo, con lo que hay que arreglar en su disco.
+            app.espacio_avisado = false;
+            app.aviso = None;
+            app.noticias.clear();
+            app.espacio = Some(aw_comun::api::Espacio {
+                libre: 1 << 30,
+                total: 100 << 30,
+            });
+            app.revisar_espacio();
+            app.ffprobe = Some(false);
+            app.ir_a(Seccion::Biblioteca);
+            let p = pantalla(&mut app, 100, 24);
+            assert!(p.contains("Queda poco espacio en el disco"), "{p}");
+            assert_eq!(p.contains("instala ffmpeg para"), en_este_pc, "{p}");
+            assert_eq!(p.contains("en el disco del servidor"), !en_este_pc, "{p}");
+            app.ir_a(Seccion::Lista);
+        }
+    }
 
     #[test]
     fn borrar_vistos_pide_confirmacion_y_se_puede_cancelar() {

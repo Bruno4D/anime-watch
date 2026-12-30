@@ -1168,14 +1168,11 @@ fn dibujar_confirmacion(f: &mut Frame, app: &App, c: &Confirmacion) {
     lineas.push(
         Line::from(if app.qbit_interfaz_web {
             t!(
-                "Se borra del disco del servidor, con los subtítulos externos, y los torrents que \
-                 se queden sin vídeos se quitan de qBittorrent. No se puede deshacer."
+                "Se borra del disco, con los subtítulos externos, y los torrents que se queden \
+                 sin vídeos se quitan de qBittorrent. No se puede deshacer."
             )
         } else {
-            t!(
-                "Se borra del disco del servidor, con los subtítulos externos. No se puede \
-                 deshacer."
-            )
+            t!("Se borra del disco, con los subtítulos externos. No se puede deshacer.")
         })
         .red(),
     );
@@ -1183,8 +1180,12 @@ fn dibujar_confirmacion(f: &mut Frame, app: &App, c: &Confirmacion) {
         .peligrosa(C::Confirmar, A::Si, t!("borrar"))
         .otra_tecla(t!("cancelar"));
     let ancho = ancho_dialogo(f);
-    let marco = ventana(t!(" Borrar del servidor "), pistas, ancho)
-        .border_style(Style::new().fg(Color::Red));
+    let titulo = if app.en_este_pc() {
+        t!(" Borrar de este PC ")
+    } else {
+        t!(" Borrar del servidor ")
+    };
+    let marco = ventana(titulo, pistas, ancho).border_style(Style::new().fg(Color::Red));
     dibujar_dialogo(f, marco, lineas, ancho);
 }
 

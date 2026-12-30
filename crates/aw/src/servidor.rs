@@ -53,10 +53,10 @@ pub fn aviso_de_version(antiguedad: Ordering, local: bool) -> Option<Cow<'static
             "este aw es de antes que el servidor: conviene actualizarlo"
         )),
         Ordering::Less if local => Some(t!(
-            "el servidor local en marcha es de antes que este aw: cierra los otros aw o reinicia el servicio"
+            "el servidor en marcha es de antes que este aw: cierra los otros aw o reinícialo"
         )),
         Ordering::Less => Some(t!(
-            "el servidor es de antes que este aw: actualízalo, o habrá cosas que no vayan bien"
+            "el servidor es de antes que este aw: actualízalo, o habrá cosas que fallen"
         )),
     }
 }

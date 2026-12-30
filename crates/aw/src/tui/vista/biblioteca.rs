@@ -49,7 +49,12 @@ pub(super) fn estado(app: &App) -> Line<'static> {
         ))
         .fg(ACENTO)
     } else if app.ffprobe == Some(false) {
-        Line::from(t!("instala ffmpeg en el servidor para ver los subtítulos ")).yellow()
+        Line::from(if app.en_este_pc() {
+            t!("instala ffmpeg para ver los subtítulos ")
+        } else {
+            t!("instala ffmpeg en el servidor para ver los subtítulos ")
+        })
+        .yellow()
     } else {
         Line::default()
     }

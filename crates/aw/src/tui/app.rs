@@ -502,6 +502,12 @@ impl App {
         self.servidor.is_some()
     }
 
+    /// ¿Está el anime en este PC (modo local)? El servidor va por dentro: decirle «el disco del
+    /// servidor» a quien no tiene otro equipo confunde.
+    pub fn en_este_pc(&self) -> bool {
+        matches!(self.conexion, Conexion::Local(_))
+    }
+
     /// ¿Se ve una sección que no sirve de nada sin servidor, y no lo hay?
     pub fn falta_servidor(&self) -> bool {
         matches!(self.seccion, Seccion::Biblioteca | Seccion::Torrents) && !self.tiene_servidor()

@@ -352,11 +352,20 @@ impl App {
         }
         self.espacio_avisado = true;
         if let Some(e) = self.espacio {
-            let texto = t!(
-                "Queda poco espacio en el disco del servidor: %{libre} libres de %{total}",
-                libre = servidor::texto_tamaño(e.libre),
-                total = servidor::texto_tamaño(e.total)
-            );
+            let [libre, total] = [e.libre, e.total].map(servidor::texto_tamaño);
+            let texto = if self.en_este_pc() {
+                t!(
+                    "Queda poco espacio en el disco: %{libre} libres de %{total}",
+                    libre = libre,
+                    total = total
+                )
+            } else {
+                t!(
+                    "Queda poco espacio en el disco del servidor: %{libre} libres de %{total}",
+                    libre = libre,
+                    total = total
+                )
+            };
             self.noticia(texto.into(), true);
         }
     }
