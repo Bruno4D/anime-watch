@@ -26,8 +26,8 @@ pub const SIN_INTERFAZ_WEB: &str = "esto necesita la interfaz web de qBittorrent
 const ESPERA_ARCHIVOS: Duration = Duration::from_secs(15);
 
 /// Si no acepta la contraseña, cuánto se tarda en volver a probarla: al quinto fallo qBittorrent
-/// no deja probar más en una hora, tampoco con la buena.
-const ENTRE_RECHAZOS: Duration = Duration::from_secs(60);
+/// no deja probar más en una hora, tampoco con la buena. Que dé tiempo a corregirla.
+const ENTRE_RECHAZOS: Duration = Duration::from_secs(5 * 60);
 
 pub struct Qbit {
     http: reqwest::Client,
@@ -36,7 +36,8 @@ pub struct Qbit {
     contraseña: Option<String>,
     /// Cookie de sesión tras iniciar sesión.
     sesion: Mutex<Option<String>>,
-    /// Cuándo y por qué no dejó entrar la última vez. Quien lo tiene cogido está iniciando sesión.
+    /// Si no ha dejado entrar, cuándo volver a probar y por qué. Quien lo tiene cogido está
+    /// iniciando sesión.
     rechazo: tokio::sync::Mutex<Option<(Instant, &'static str)>>,
     interfaz_web: bool,
 }
@@ -136,8 +137,8 @@ impl Qbit {
         if self.sesion() != anterior {
             return Ok(());
         }
-        if let Some((cuando, motivo)) = *rechazo
-            && cuando.elapsed() < ENTRE_RECHAZOS
+        if let Some((hasta, motivo)) = *rechazo
+            && Instant::now() < hasta
         {
             bail!(motivo);
         }
@@ -172,7 +173,7 @@ impl Qbit {
             }
             _ => bail!("qBittorrent respondió {estado} al iniciar sesión"),
         };
-        *rechazo = Some((Instant::now(), motivo));
+        *rechazo = Some((Instant::now() + ENTRE_RECHAZOS, motivo));
         bail!(motivo)
     }
 
@@ -620,8 +621,7 @@ mod tests {
             assert_eq!(intentos.load(Ordering::SeqCst), 1, "nueva: {nueva}");
             // Pasado un rato vuelve a probar, y si ya está bloqueado, lo dice.
             intentos.store(5, Ordering::SeqCst);
-            let hace_rato = Instant::now().checked_sub(ENTRE_RECHAZOS).unwrap();
-            qbit.rechazo.lock().await.as_mut().unwrap().0 = hace_rato;
+            qbit.rechazo.lock().await.as_mut().unwrap().0 = Instant::now();
             let e = qbit.torrents().await.unwrap_err().to_string();
             assert!(e.contains("demasiadas veces"), "{e}");
             assert_eq!(intentos.load(Ordering::SeqCst), 6);
