@@ -40,6 +40,8 @@ pub struct Consulta<'a> {
     pub en_nekobt: &'a str,
     /// En nekoBT, solo los torrents de este anime de AniList.
     pub anilist: Option<u64>,
+    /// Sin mirar en nyaa.
+    pub solo_nekobt: bool,
 }
 
 fn no_responde(e: reqwest::Error) -> anyhow::Error {
@@ -109,7 +111,8 @@ impl Buscador {
     }
 
     /// Busca a la vez en nekoBT (si hay clave) y en nyaa, y junta los resultados con los de
-    /// nekoBT primero. Que falle una de las dos no impide usar la otra.
+    /// nekoBT primero. Que falle una de las dos no impide usar la otra, salvo si solo se quería
+    /// nekoBT.
     pub async fn buscar(&self, c: &Consulta<'_>) -> Result<Vec<Resultado>> {
         let clave = format!("{c:?}").to_lowercase();
         if let Some((cuando, rs)) = self
@@ -129,15 +132,22 @@ impl Buscador {
                 .filter(|_| c.categoria == nyaa::CAT_ANIME)?;
             Some(nekobt.buscar(c.en_nekobt, c.anilist).await)
         };
-        let (de_nekobt, de_nyaa) = tokio::join!(en_nekobt, self.buscar_en_nyaa(c));
-        let rs = match (de_nekobt, de_nyaa) {
-            (None, nyaa) => nyaa?,
-            (Some(Ok(nekobt)), Ok(nyaa)) => nekobt::juntar(nekobt, nyaa),
-            (Some(Ok(nekobt)), Err(e)) => {
+        let en_nyaa = async {
+            if c.solo_nekobt {
+                return None;
+            }
+            Some(self.buscar_en_nyaa(c).await)
+        };
+        let rs = match tokio::join!(en_nekobt, en_nyaa) {
+            (Some(nekobt), None) => nekobt?,
+            (None, Some(nyaa)) => nyaa?,
+            (None, None) => bail!("para buscar en nekoBT hace falta su clave en [nekobt]"),
+            (Some(Ok(nekobt)), Some(Ok(nyaa))) => nekobt::juntar(nekobt, nyaa),
+            (Some(Ok(nekobt)), Some(Err(e))) => {
                 warn!("se busca solo en nekoBT: {e:#}");
                 nekobt
             }
-            (Some(Err(e)), nyaa) => {
+            (Some(Err(e)), Some(nyaa)) => {
                 warn!("se busca solo en nyaa: {e:#}");
                 nyaa?
             }
@@ -175,5 +185,77 @@ impl Buscador {
         let c = nyaa::subs_por_pagina(&descripcion, &archivos);
         bd.guardar_comprobacion(id, &c)?;
         Ok(c)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use aw_comun::nyaa::Fuente;
+
+    use super::*;
+    use crate::nekobt::pruebas::servir;
+
+    /// Un nyaa de mentira con un torrent que también está en nekoBT (que de él solo dice que lleva
+    /// inglés), y cuántas veces se le ha preguntado.
+    async fn nyaa() -> (String, Arc<AtomicUsize>) {
+        let veces: Arc<AtomicUsize> = Default::default();
+        let v = veces.clone();
+        let responder = move || async move {
+            v.fetch_add(1, Ordering::Relaxed);
+            let hash = "a".repeat(40);
+            format!(
+                "<rss><item><title>[Erai-raws] Sayonara Lara - 09 [1080p][MultiSub]</title>\
+                 <link>https://nyaa.si/download/9.torrent</link>\
+                 <guid>https://nyaa.si/view/9</guid><nyaa:infoHash>{hash}</nyaa:infoHash></item></rss>"
+            )
+        };
+        let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", escucha.local_addr().unwrap());
+        let rutas = axum::Router::new().fallback(responder);
+        tokio::spawn(axum::serve(escucha, rutas).into_future());
+        (base, veces)
+    }
+
+    fn consulta(solo_nekobt: bool) -> Consulta<'static> {
+        Consulta {
+            en_nyaa: "lara",
+            categoria: nyaa::CAT_ANIME,
+            en_nekobt: "lara",
+            anilist: None,
+            solo_nekobt,
+        }
+    }
+
+    #[tokio::test]
+    async fn solo_en_nekobt() {
+        let busqueda = include_str!("../../aw-comun/tests/datos/nekobt_busqueda.json");
+        let (config, _) = servir(busqueda.into(), vec![], 0).await;
+        let (base, veces) = nyaa().await;
+        let b = Buscador::new(Some(base.clone()), &config);
+        let fuentes = |rs: &[Resultado]| rs.iter().map(|r| r.fuente).collect::<Vec<_>>();
+        // En las dos, el repetido sale con los datos de nyaa.
+        let rs = b.buscar(&consulta(false)).await.unwrap();
+        assert_eq!(fuentes(&rs), [Fuente::Nekobt, Fuente::Nekobt, Fuente::Nyaa],);
+        // Solo en nekoBT salen todos los suyos, también ese, y a nyaa ni se le pregunta.
+        let rs = b.buscar(&consulta(true)).await.unwrap();
+        assert_eq!(fuentes(&rs), [Fuente::Nekobt; 3]);
+        assert_eq!(veces.load(Ordering::Relaxed), 1);
+        // Si no se puede, se dice: lo de nyaa no es lo que se ha pedido.
+        let sin_clave = Buscador::new(Some(base.clone()), &Default::default());
+        let e = sin_clave.buscar(&consulta(true)).await.unwrap_err();
+        assert!(e.to_string().contains("hace falta su clave"), "{e}");
+        let mala = ConfigNekobt {
+            clave: Some("mala".into()),
+            ..config
+        };
+        let e = Buscador::new(Some(base), &mala)
+            .buscar(&consulta(true))
+            .await;
+        let e = e.unwrap_err().to_string();
+        assert!(e.contains("rechazó la clave"), "{e}");
+        assert_eq!(veces.load(Ordering::Relaxed), 1);
     }
 }

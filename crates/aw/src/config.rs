@@ -114,6 +114,9 @@ pub struct ConfigDescargas {
     /// Avisar si en el disco de la biblioteca quedan menos de estos GB libres (0: nunca).
     #[serde(default = "por_defecto_aviso_espacio")]
     pub aviso_espacio_gb: u64,
+    /// En Torrents, buscar solo en nekoBT y no en nyaa.
+    #[serde(default)]
+    pub solo_nekobt: bool,
 }
 
 fn por_defecto_aviso_espacio() -> u64 {
@@ -127,6 +130,7 @@ impl Default for ConfigDescargas {
             resolucion: None,
             subs: Default::default(),
             aviso_espacio_gb: por_defecto_aviso_espacio(),
+            solo_nekobt: false,
         }
     }
 }

@@ -52,6 +52,12 @@ async fn sirve_la_biblioteca_en_un_puerto_local() {
     assert_eq!(c, aw_servidor::compilacion());
     assert!(c.huella.len() == 16 && c.fecha > 1_798_000_000, "{c:?}");
 
+    // Buscar solo en nekoBT sin su clave no acaba en nyaa: se dice lo que falta.
+    let buscar = format!("{api}/nyaa/buscar?q=lara&solo_nekobt=true");
+    let r = http.get(buscar).bearer_auth(&token).send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(r.text().await.unwrap().contains("[nekobt]"));
+
     // Al vincular se dice cuántos han cambiado.
     let vincular = async |ruta: &str| {
         let v = Vincular {

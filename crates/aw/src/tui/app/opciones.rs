@@ -30,6 +30,7 @@ pub enum Opcion {
     Subs,
     Resolucion,
     Grupos,
+    BuscarEn,
     AvisoEspacio,
     Teclas,
 }
@@ -55,7 +56,7 @@ impl Apartado {
 }
 
 impl Opcion {
-    pub const TODAS: [Opcion; 17] = [
+    pub const TODAS: [Opcion; 18] = [
         Opcion::Idioma,
         Opcion::Titulos,
         Opcion::Seccion,
@@ -71,6 +72,7 @@ impl Opcion {
         Opcion::Subs,
         Opcion::Resolucion,
         Opcion::Grupos,
+        Opcion::BuscarEn,
         Opcion::AvisoEspacio,
         Opcion::Teclas,
     ];
@@ -88,9 +90,11 @@ impl Opcion {
             Opcion::Umbral | Opcion::Retroceso | Opcion::Olvidar | Opcion::Reproductor => {
                 Apartado::Reproduccion
             }
-            Opcion::Subs | Opcion::Resolucion | Opcion::Grupos | Opcion::AvisoEspacio => {
-                Apartado::Descargas
-            }
+            Opcion::Subs
+            | Opcion::Resolucion
+            | Opcion::Grupos
+            | Opcion::BuscarEn
+            | Opcion::AvisoEspacio => Apartado::Descargas,
             Opcion::Teclas => Apartado::Teclado,
         }
     }
@@ -112,6 +116,7 @@ impl Opcion {
             Opcion::Subs => t!("Subtítulos exigidos"),
             Opcion::Resolucion => t!("Resolución preferida"),
             Opcion::Grupos => t!("Grupos preferidos"),
+            Opcion::BuscarEn => t!("Buscar torrents en"),
             Opcion::AvisoEspacio => t!("Avisar si quedan libres menos de"),
             Opcion::Teclas => t!("Teclas"),
         }
@@ -165,6 +170,9 @@ impl Opcion {
             ),
             Opcion::Resolucion => t!("Los torrents de esta resolución salen antes en Torrents."),
             Opcion::Grupos => t!("Sus torrents salen antes en Torrents, en este orden."),
+            Opcion::BuscarEn => t!(
+                "Dónde busca la sección Torrents. Las descargas automáticas miran siempre en las dos."
+            ),
             Opcion::AvisoEspacio => t!(
                 "Espacio libre en el disco de la biblioteca (se ve arriba a la derecha en la \
                  Biblioteca). Con descargas automáticas se puede llenar sin que te enteres."
@@ -317,6 +325,8 @@ impl App {
                     g.join(", ")
                 }
             }
+            Opcion::BuscarEn if self.config_descargas.solo_nekobt => t!("solo nekoBT").into(),
+            Opcion::BuscarEn => t!("nekoBT y nyaa").into(),
             Opcion::AvisoEspacio => match self.config_descargas.aviso_espacio_gb {
                 0 => t!("nunca avisar").into(),
                 n => format!("{n} GB"),
@@ -348,6 +358,7 @@ impl App {
             Opcion::Subs => self.config_descargas.subs == Exigencia::default(),
             Opcion::Resolucion => self.config_descargas.resolucion.is_none(),
             Opcion::Grupos => self.config_descargas.grupos_preferidos.is_empty(),
+            Opcion::BuscarEn => !self.config_descargas.solo_nekobt,
             Opcion::AvisoEspacio => {
                 self.config_descargas.aviso_espacio_gb
                     == crate::config::ConfigDescargas::default().aviso_espacio_gb
@@ -406,7 +417,7 @@ impl App {
         }
     }
 
-    fn cambiar_opcion(&mut self, o: Opcion, d: isize) {
+    pub(super) fn cambiar_opcion(&mut self, o: Opcion, d: isize) {
         let i = &mut self.config_interfaz;
         let r = &mut self.config_reproductor;
         match o {
@@ -437,6 +448,9 @@ impl App {
                 self.config_descargas.resolucion =
                     ciclo(&RESOLUCIONES, actual, d).map(String::from);
             }
+            Opcion::BuscarEn => {
+                self.config_descargas.solo_nekobt = !self.config_descargas.solo_nekobt
+            }
             Opcion::AvisoEspacio => {
                 let d_ = &mut self.config_descargas.aviso_espacio_gb;
                 *d_ = escala(&AVISOS_ESPACIO, *d_, d);
@@ -464,6 +478,7 @@ impl App {
             Opcion::Olvidar => r.olvidar_dias = dr.olvidar_dias,
             Opcion::Reproductor => r.programa = dr.programa,
             Opcion::Subs => self.config_descargas.subs = Exigencia::default(),
+            Opcion::BuscarEn => self.config_descargas.solo_nekobt = false,
             Opcion::AvisoEspacio => {
                 self.config_descargas.aviso_espacio_gb =
                     crate::config::ConfigDescargas::default().aviso_espacio_gb
@@ -505,6 +520,8 @@ impl App {
                 // De lo que haya repetido, la copia que se reproduce.
                 self.descargados = servidor::agrupar(&self.archivos, self.config_descargas.subs);
             }
+            // Se vuelve a buscar al ir a Torrents.
+            Opcion::BuscarEn => self.torrents.por_buscar(),
             Opcion::AvisoEspacio => {
                 self.espacio_avisado = false;
                 self.revisar_espacio();
@@ -546,6 +563,11 @@ impl App {
                 ("reproductor", "programa", r.programa.as_str().into())
             }
             Opcion::Subs => ("descargas", "subs", en_toml(&self.config_descargas.subs)),
+            Opcion::BuscarEn => (
+                "descargas",
+                "solo_nekobt",
+                self.config_descargas.solo_nekobt.into(),
+            ),
             Opcion::AvisoEspacio => (
                 "descargas",
                 "aviso_espacio_gb",

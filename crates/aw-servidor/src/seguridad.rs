@@ -680,6 +680,7 @@ mod tests {
             categoria,
             en_nekobt: "",
             anilist: None,
+            solo_nekobt: false,
         };
         let mut rs = b.buscar(&nyaa("", "1_0")).await.unwrap();
         rs.truncate(12);

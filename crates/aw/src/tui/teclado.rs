@@ -246,6 +246,7 @@ impl Accion {
             Pausar => t!("pausar / reanudar"),
             EpisodioInicial => t!("cambiar el primer episodio"),
             Grupos => t!("grupos preferidos"),
+            SoloNekobt => t!("buscar solo en nekoBT, o también en nyaa"),
             Temporada => t!("temporada actual"),
             Hoy => t!("hoy"),
             Abrir => t!("abrir"),
@@ -334,6 +335,7 @@ pub enum Accion {
     Pausar,
     EpisodioInicial,
     Grupos,
+    SoloNekobt,
     Temporada,
     Hoy,
     Abrir,
@@ -531,6 +533,7 @@ pub const DEFS: &[Def] = &[
         &["S"],
     ),
     d(C::Torrents, A::Orden, "orden", &["o"]),
+    d(C::Torrents, A::SoloNekobt, "solo_nekobt", &["f"]),
     d(C::Torrents, A::Grupos, "grupos", &["P"]),
     d(C::Torrents, A::Recargar, "repetir_busqueda", &["r"]),
     // Buscar

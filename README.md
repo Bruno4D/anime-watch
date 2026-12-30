@@ -469,6 +469,8 @@ de cuál sale cada torrent. Sin clave de nekoBT se busca solo en nyaa (ver [neko
 - `P` abre tus **grupos preferidos**: `a` añade (propone el grupo del torrent seleccionado),
   `d` quita, `Mayús+↑/↓` cambia el orden y `Esc` guarda en `[descargas]` de la config, sin
   tocar el resto del archivo.
+- `f` busca **solo en nekoBT**, sin mirar en nyaa; otra vez, en las dos. Se recuerda para la próxima
+  vez y también está en Opciones (F6). Las descargas automáticas miran siempre en las dos.
 - `/` empieza una búsqueda nueva, sin anime asociado, y `e` corrige la que hay sin perderlo.
 - La columna **Subs** indica si hay subtítulos en español:
   - `✔ CAST` castellano **confirmado** leyendo la página del torrent (p. ej. Erai-raws lista
@@ -499,6 +501,7 @@ de cuál sale cada torrent. Sin clave de nekoBT se busca solo en nyaa (ver [neko
 [descargas]
 grupos_preferidos = ["Erai-raws"]
 resolucion = "1080p"
+# solo_nekobt = true        # Torrents busca solo en nekoBT (`f`)
 ```
 
 El servidor necesita acceso a la web de qBittorrent: ver `[qbittorrent]` en

@@ -421,6 +421,20 @@ impl Teclas<'_> {
             self.una(c, A::Orden, t!("elegir el orden"))
                 .en_barra(t!("orden"));
         }
+        if c.tiene(A::SoloNekobt) {
+            // En la barra, lo que pasa al pulsarla.
+            let corto = if self.app.config_descargas().solo_nekobt {
+                t!("nekoBT y nyaa")
+            } else {
+                t!("solo nekoBT")
+            };
+            self.una(
+                c,
+                A::SoloNekobt,
+                t!("buscar solo en nekoBT, o también en nyaa"),
+            )
+            .en_barra(corto);
+        }
         if c.tiene(A::Grupos) {
             self.una(
                 c,

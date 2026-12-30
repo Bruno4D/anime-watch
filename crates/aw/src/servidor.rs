@@ -184,10 +184,12 @@ impl Servidor {
     }
 
     /// Con `anilist`, en nekoBT se buscan los torrents de ese anime, se llamen como se llamen.
+    /// Con `solo_nekobt` no se mira en nyaa.
     pub async fn nyaa_buscar(
         &self,
         consulta: &str,
         anilist: Option<u64>,
+        solo_nekobt: bool,
     ) -> Result<Vec<Resultado>> {
         let q: String = consulta
             .bytes()
@@ -199,8 +201,12 @@ impl Servidor {
             })
             .collect();
         let anime = anilist.map_or(String::new(), |id| format!("&anilist={id}"));
-        self.get(&format!("/nyaa/buscar?q={q}{anime}"), Some(ESPERA_NYAA))
-            .await
+        let donde = if solo_nekobt { "&solo_nekobt=true" } else { "" };
+        let ruta = format!("/nyaa/buscar?q={q}{anime}{donde}");
+        let mut rs: Vec<Resultado> = self.get(&ruta, Some(ESPERA_NYAA)).await?;
+        // Un servidor de antes no lo entiende y manda también los de nyaa.
+        rs.retain(|r| !solo_nekobt || r.fuente == Fuente::Nekobt);
+        Ok(rs)
     }
 
     /// Con `forzar`, el servidor vuelve a leer la página aunque ya la tuviera comprobada.
@@ -457,6 +463,35 @@ mod tests {
                 "el servidor respondió 502 Bad Gateway"
             );
         }
+    }
+
+    /// Un servidor de antes no entiende «solo nekoBT» y manda los de las dos webs.
+    #[tokio::test]
+    async fn buscar_solo_en_nekobt() {
+        use axum::extract::RawQuery;
+        let de_nekobt = include_str!("../../aw-comun/tests/datos/nekobt_busqueda.json");
+        let de_nyaa = include_str!("../../aw-comun/tests/datos/nyaa_rss.xml");
+        let mut todos = aw_comun::nekobt::parsear_busqueda(de_nekobt, None).unwrap();
+        let n = todos.len();
+        todos.extend(aw_comun::nyaa::parsear_rss(de_nyaa));
+        let total = todos.len();
+        assert!(n > 0 && total > n);
+        let buscar = move |RawQuery(q): RawQuery| async move {
+            let pide = "q=lara%2012&anilist=7";
+            let q = q.unwrap();
+            assert!(q == pide || q == format!("{pide}&solo_nekobt=true"), "{q}");
+            axum::Json(todos)
+        };
+        let rutas = axum::Router::new().route("/api/nyaa/buscar", axum::routing::get(buscar));
+        let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", escucha.local_addr().unwrap());
+        tokio::spawn(axum::serve(escucha, rutas).into_future());
+        let s = Servidor::new(&url, "t");
+        let rs = s.nyaa_buscar("lara 12", Some(7), true).await.unwrap();
+        assert_eq!(rs.len(), n);
+        assert!(rs.iter().all(|r| r.fuente == Fuente::Nekobt));
+        let rs = s.nyaa_buscar("lara 12", Some(7), false).await.unwrap();
+        assert_eq!(rs.len(), total);
     }
 
     #[test]

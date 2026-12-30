@@ -144,6 +144,11 @@ impl VistaTorrents {
         !self.cargado || self.error.is_some()
     }
 
+    /// Lo que se ve ya no vale: hay que volver a buscarlo al entrar en la sección.
+    pub(super) fn por_buscar(&mut self) {
+        self.cargado = false;
+    }
+
     /// ¿Se ve lo último publicado, y no una búsqueda?
     pub fn lo_ultimo(&self) -> bool {
         self.buscado.is_empty()
@@ -300,10 +305,17 @@ impl App {
         self.torrents.repetida = false;
         self.torrents.buscando = true;
         self.torrents.error = None;
+        let solo_nekobt = self.config_descargas.solo_nekobt;
         self.al_servidor(
-            move |s| async move { s.nyaa_buscar(&consulta, anilist).await },
+            move |s| async move { s.nyaa_buscar(&consulta, anilist, solo_nekobt).await },
             move |r| Mensaje::Nyaa(n, r),
         );
+    }
+
+    /// Lo mismo otra vez, sin perder la fila elegida.
+    fn repetir_torrents(&mut self) {
+        self.buscar_torrents();
+        self.torrents.repetida = true;
     }
 
     pub(super) fn nyaa_recibido(&mut self, n: u64, r: Result<Vec<Resultado>, String>) {
@@ -1176,9 +1188,10 @@ impl App {
                     self.abrir_en_el_navegador(&url);
                 }
             }
-            Accion::Recargar => {
-                self.buscar_torrents();
-                self.torrents.repetida = true;
+            Accion::Recargar => self.repetir_torrents(),
+            Accion::SoloNekobt => {
+                self.cambiar_opcion(Opcion::BuscarEn, 1);
+                self.repetir_torrents();
             }
             Accion::Seguir => self.preparar_seguir(),
             Accion::GestionarAutomaticas => self.gestionar_automaticas(),
@@ -1755,6 +1768,40 @@ mod tests {
         r.fecha = fecha;
         r.analisis = aw_comun::nombre::analizar(titulo);
         r
+    }
+
+    #[tokio::test]
+    async fn solo_en_nekobt() {
+        let mut app = app();
+        let dos = || {
+            let r = |id, titulo| resultado(id, titulo, 900 - id as i64);
+            vec![r(1, "[X] Uno - 01 [1080p]"), r(2, "[X] Dos - 01 [1080p]")]
+        };
+        app.nyaa_recibido(0, Ok(dos()));
+        pulsar(&mut app, KeyCode::Down);
+        let p = pantalla(&mut app, 160, 30);
+        assert!(p.contains("Lo último publicado · 2"), "{p}");
+        assert!(p.contains("solo nekoBT"), "{p}");
+        // Se vuelve a buscar en el momento, sin perder la fila.
+        pulsar(&mut app, KeyCode::Char('f'));
+        assert!(app.config_descargas.solo_nekobt && app.torrents.buscando);
+        let n = app.torrents.peticion;
+        assert!(n > 0);
+        app.nyaa_recibido(n, Ok(dos()));
+        assert_eq!(app.torrents.seleccionado().unwrap().id, 2);
+        let p = pantalla(&mut app, 160, 30);
+        assert!(p.contains("Lo último en nekoBT · 2"), "{p}");
+        assert!(p.contains("nekoBT y nyaa"), "{p}");
+        // Si allí no hay nada, se dice cómo buscar en las dos.
+        app.nyaa_recibido(n, Ok(vec![]));
+        let p = pantalla(&mut app, 160, 30);
+        assert!(p.contains("Pulsa f para buscar también en nyaa"), "{p}");
+        // Desde Opciones es lo mismo: al ir a Torrents se busca otra vez.
+        assert_eq!(app.valor_opcion(Opcion::BuscarEn), "solo nekoBT");
+        assert!(!app.torrents.falta_buscar());
+        app.cambiar_opcion(Opcion::BuscarEn, 1);
+        assert_eq!(app.valor_opcion(Opcion::BuscarEn), "nekoBT y nyaa");
+        assert!(app.torrents.falta_buscar());
     }
 
     #[tokio::test]

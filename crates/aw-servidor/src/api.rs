@@ -421,6 +421,9 @@ struct ConsultaNyaa {
     /// Anime de AniList que se busca: en nekoBT se filtra por él y no por el texto.
     #[serde(default)]
     anilist: Option<u64>,
+    /// Sin mirar en nyaa.
+    #[serde(default)]
+    solo_nekobt: bool,
 }
 
 async fn nyaa_buscar(
@@ -439,6 +442,7 @@ async fn nyaa_buscar(
         categoria,
         en_nekobt: if c.anilist.is_some() { "" } else { c.q.trim() },
         anilist: c.anilist,
+        solo_nekobt: c.solo_nekobt,
     };
     Ok(Json(estado.buscador.buscar(&consulta).await?).into_response())
 }
