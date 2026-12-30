@@ -9,11 +9,13 @@ mod vista;
 pub(crate) use app::pruebas;
 pub(crate) use app::{Grupo, Orden, Seccion};
 
-use std::time::Duration;
+use std::io::Write;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use crossterm::event::Event;
 use ratatui_image::picker::Picker;
+use ratatui_image::picker::cap_parser::QueryStdioOptions;
 use rust_i18n::t;
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
@@ -26,10 +28,7 @@ pub async fn ejecutar(sesion: Sesion, config: Config) -> Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel();
 
     let mut terminal = ratatui::init();
-    // Detectar el protocolo de imágenes del terminal (kitty, sixel…) antes de leer eventos.
-    // Si no hay ninguno (p. ej. Alacritty) se dibuja con medios bloques de colores.
-    let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
-    let mut app = App::new(sesion, config, tx, picker).con_datos_guardados();
+    let mut app = App::new(sesion, config, tx, imagenes()).con_datos_guardados();
     app.refrescar();
     app.refrescar_biblioteca();
     let mut eventos = eventos();
@@ -92,6 +91,23 @@ pub async fn ejecutar(sesion: Sesion, config: Config) -> Result<()> {
     resultado
 }
 
+/// Pregunta al terminal cómo enseñar imágenes (kitty, sixel…). Hay que hacerlo antes de leer
+/// eventos. Si no hay ninguna forma (p. ej. Alacritty) se dibujan con medios bloques de colores.
+fn imagenes() -> Picker {
+    let opciones = QueryStdioOptions::default();
+    let (inicio, espera) = (Instant::now(), opciones.timeout);
+    let picker = Picker::from_query_stdio_with_options(opciones);
+    // Si nadie contesta (un tmux sin ventana delante), ratatui-image se queda leyendo y se comería
+    // la primera tecla. A esto sí contesta el propio tmux, y con ello deja de leer.
+    if cfg!(unix) && inicio.elapsed() >= espera {
+        let mut salida = std::io::stdout();
+        if salida.write_all(b"\x1b[5n").is_ok() && salida.flush().is_ok() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    picker.unwrap_or_else(|_| Picker::halfblocks())
+}
+
 /// Las teclas y demás eventos del terminal. Se leen en un hilo aparte porque, si la ventana
 /// desaparece, crossterm sigue intentándolo sin fin y no devuelve nunca el control.
 fn eventos() -> mpsc::UnboundedReceiver<std::io::Result<Event>> {
@@ -108,7 +124,7 @@ fn eventos() -> mpsc::UnboundedReceiver<std::io::Result<Event>> {
     rx
 }
 
-/// Termina cuando el sistema pide/// Termina cuando el sistema pide a aw que se cierre: se ha cerrado la ventana del terminal o la
+/// Termina cuando el sistema pide a aw que se cierre: se ha cerrado la ventana del terminal o la
 /// sesión, o alguien lo ha matado. Sin atenderlo, aw moriría en el acto con cambios sin enviar.
 #[cfg(unix)]
 async fn cierre() {
